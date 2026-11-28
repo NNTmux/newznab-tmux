@@ -14,5 +14,8 @@ Path-scoped and standing agent rules for NNTmux. Hand-written entries live here;
 | `app/Services/{TraktService,TvdbClient}.php` | [movie-processing.md](./movie-processing.md) | Movie lookups: Trakt title search with aliases, TVDB as last search and gap-filler |
 | `app/Services/{OmdbClient,MdbListClient}.php` | [movie-processing.md](./movie-processing.md) | Rotten Tomatoes score from MDBList then OMDb; never blank a stored score; failures are not misses |
 | `app/Console/Commands/{RelinkLocalTvEpisodes,RepairTvReleaseLinks,ReprocessUnmatchedTvReleases,ReprocessMissingEpisodes}.php` | [tv-processing.md](./tv-processing.md) | Local relink first, API requeue last |
+| `app/Services/Tmux/**` | [tmux.md](./tmux.md) | Glyphs as `\u{}` escapes; session-scoped look, never `set -g`; server version from `#{version}`; worker-reported pane state |
+| `config/tmux.{php,conf}` | [tmux.md](./tmux.md) | `tmux.conf` only loads when NNTmux starts the server; look lives in `config/tmux.php` `theme` |
+| `app/{Services/RedisMonitorService,Support/TerminalFrame}.php` | [tmux.md](./tmux.md) | Self-redrawing panes draw through `TerminalFrame` and measure the terminal on every draw |
 
 Before editing, also `grep -rin 'keyword' .ai/rules` for related notes.

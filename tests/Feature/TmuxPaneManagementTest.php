@@ -317,11 +317,76 @@ SH;
         Process::assertRanTimes(fn (PendingProcess $process): bool => in_array('respawn-pane', $process->command, true), 1);
     }
 
+    public function test_disabled_pane_prints_its_reason_without_a_shell_and_is_marked_idle(): void
+    {
+        Process::fake(function (PendingProcess $process) {
+            if (in_array('#{session_id}', $process->command, true)) {
+                return Process::result('$1');
+            }
+            if (in_array('list-panes', $process->command, true)) {
+                return Process::result("%9\tirc_scraper\t1\n");
+            }
+
+            return Process::result();
+        });
+        $runner = new TmuxTaskRunner('test-session');
+        $runner->beginCycle();
+
+        $this->assertTrue($runner->runIRCScraper(['constants' => ['run_ircscraper' => 0]]));
+
+        Process::assertRan(function (PendingProcess $process): bool {
+            $command = $process->command;
+            $printf = array_search('printf', $command, true);
+
+            return in_array('respawn-pane', $command, true) && $printf !== false
+                && array_slice($command, $printf + 1, 1) === ['%s\n']
+                && str_contains((string) end($command), 'IRC Scraper has been disabled: disabled in settings');
+        });
+        Process::assertRan(fn (PendingProcess $process): bool => array_slice($process->command, 2) === [
+            'set-option', '-p', '-t', '%9', '@nntmux_state', 'idle', ';',
+            'set-option', '-p', '-t', '%9', '@nntmux_reason', 'disabled in settings', ';',
+            'set-option', '-p', '-u', '-t', '%9', '@nntmux_exit',
+        ]);
+    }
+
+    public function test_window_tab_is_flagged_once_while_a_worker_fails_and_cleared_when_it_recovers(): void
+    {
+        $lastExit = '1';
+        Process::fake(function (PendingProcess $process) use (&$lastExit) {
+            if (in_array('#{session_id}', $process->command, true)) {
+                return Process::result('$1');
+            }
+            if (in_array('list-panes', $process->command, true)) {
+                return Process::result("%9\tbinaries\t0\t\t10\t0\t@1\t0\n%10\tpost_movies\t0\t\t11\t0\t@2\t{$lastExit}\n");
+            }
+
+            return Process::result();
+        });
+        $runner = new TmuxTaskRunner('test-session');
+
+        $runner->beginCycle();
+        $runner->beginCycle();
+        $lastExit = '0';
+        $runner->beginCycle();
+        $runner->beginCycle();
+
+        Process::assertRanTimes(fn (PendingProcess $process): bool => in_array('@nntmux_alert', $process->command, true), 2);
+        Process::assertRan(fn (PendingProcess $process): bool => array_slice($process->command, 2) === [
+            'set-option', '-w', '-t', '@2', '@nntmux_alert', '1', ';',
+            'set-option', '-w', '-u', '-t', '@1', '@nntmux_alert',
+        ]);
+        Process::assertRan(fn (PendingProcess $process): bool => array_slice($process->command, 2) === [
+            'set-option', '-w', '-u', '-t', '@1', '@nntmux_alert', ';',
+            'set-option', '-w', '-u', '-t', '@2', '@nntmux_alert',
+        ]);
+    }
+
     public function test_multiple_commands_preserve_an_earlier_failure_after_later_success_and_cooldown(): void
     {
         $runner = new TmuxTaskRunner('test-session');
         $batch = (new \ReflectionMethod($runner, 'batchCommand'))->invoke($runner, ['exit 7', 'printf "later success"']);
-        $process = new \Symfony\Component\Process\Process(['bash', '-c', $runner->buildCommand($batch, ['sleep' => 0])]);
+        // Without TMUX_PANE the worker must not report its state to whichever tmux pane runs the test suite.
+        $process = new \Symfony\Component\Process\Process(['bash', '-c', $runner->buildCommand($batch, ['sleep' => 0])], null, ['TMUX' => false, 'TMUX_PANE' => false]);
         $process->run();
         $this->assertSame(7, $process->getExitCode());
         $this->assertStringContainsString('later success', $process->getOutput());

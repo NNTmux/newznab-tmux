@@ -12,6 +12,9 @@ use App\Services\Tmux\TmuxLayoutBuilder;
 use App\Services\Tmux\TmuxPaneManager;
 use App\Services\Tmux\TmuxSessionManager;
 use App\Services\Tmux\TmuxTaskRunner;
+use App\Services\Tmux\TmuxTheme;
+use App\Services\Tmux\TmuxThemeApplier;
+use App\Services\Tmux\TmuxVersion;
 use Illuminate\Console\OutputStyle;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -137,6 +140,107 @@ class TmuxRuntimeTest extends TestCase
         yield 'UTF-8 locale' => ['C.UTF-8'];
     }
 
+    public function test_theme_styles_only_the_nntmux_session_and_keeps_icon_titles(): void
+    {
+        config(['tmux.fonts.use_nerd_fonts' => true, 'tmux.theme.enabled' => true]);
+        $this->tmux(['new-session', '-d', '-s', 'unrelated', 'sleep', '60']);
+        $globalStatusStyle = $this->tmuxOutput(['show-options', '-g', '-v', 'status-style']);
+        $sessions = new TmuxSessionManager('themed');
+        $layout = new class($sessions) extends TmuxLayoutBuilder
+        {
+            protected function createOptionalWindows(): void {}
+        };
+        $this->assertTrue($layout->buildLayout(TmuxMode::Full->value), (string) $layout->lastError());
+        $theme = new TmuxTheme((array) config('tmux.theme'), TmuxVersion::parse($this->tmuxOutput(['display-message', '-p', '#{version}'])), true);
+
+        $applier = new TmuxThemeApplier($sessions);
+
+        $this->assertTrue($applier->apply(), (string) $applier->lastError());
+        foreach (['status-style', 'status-left', 'status-right', 'prefix2'] as $option) {
+            $this->assertSame($theme->sessionOptions()[$option], $this->tmuxOutput(['show-options', '-v', '-t', '=themed:', $option]), $option);
+        }
+        $windows = array_unique(array_column((new TmuxPaneManager('themed'))->paneSnapshot(), 'window'));
+        $this->assertCount(4, $windows);
+        foreach ($windows as $window) {
+            foreach (['pane-border-status', 'pane-border-format', 'remain-on-exit-format', 'allow-rename'] as $option) {
+                $this->assertSame($theme->windowOptions()[$option], $this->tmuxOutput(['show-options', '-w', '-v', '-t', $window, $option]), $option);
+            }
+        }
+        $this->assertSame($globalStatusStyle, $this->tmuxOutput(['show-options', '-g', '-v', 'status-style']));
+        $this->assertSame('off', $this->tmuxOutput(['show-options', '-A', '-w', '-v', '-t', '=unrelated:', 'pane-border-status']));
+        $this->assertStringContainsString('client-attached', $this->tmuxOutput(['show-hooks', '-t', '=themed:']));
+        $this->assertStringContainsString('display-menu', $this->tmuxOutput(['list-keys', '-T', 'prefix', 'N']));
+        $titles = $sessions->listPanes();
+        $this->assertSame("\u{f0379} Monitor", $titles['0:0']);
+        $this->assertContains("\u{f008} Movies", $titles);
+    }
+
+    public function test_pane_border_follows_a_worker_from_running_to_sleeping_to_idle(): void
+    {
+        $sessions = new TmuxSessionManager('badges');
+        $pane = (string) $sessions->createSession();
+        $panes = new TmuxPaneManager('badges');
+        $this->assertTrue($panes->setPaneRole($pane, TmuxPaneRole::Binaries));
+        $this->assertTrue($panes->setPaneTitle($pane, 'Binaries'));
+        $theme = new TmuxTheme((array) config('tmux.theme'), TmuxVersion::parse($this->tmuxOutput(['display-message', '-p', '#{version}'])), false);
+        foreach (['pane-border-format', 'remain-on-exit-format'] as $option) {
+            $this->tmux(['set-option', '-w', '-t', $pane, $option, $theme->windowOptions()[$option]]);
+        }
+        $this->assertSame('Binaries ○ stopped', $this->paneBorder($pane));
+        $runner = new TmuxTaskRunner('badges');
+        $gate = $this->temporaryFile();
+        unlink($gate);
+        $worker = 'while [ ! -e '.escapeshellarg($gate).' ]; do sleep 0.05; done; exit 7';
+
+        $this->assertTrue($panes->respawnPane($pane, ['bash', '-c', $runner->buildCommand($worker, ['sleep' => 30])]));
+        $this->await(fn (): bool => $this->paneBorder($pane) === 'Binaries ● running');
+
+        touch($gate);
+        $this->await(fn (): bool => $this->paneBorder($pane) === 'Binaries ◐ sleeping ✖ exit 7');
+
+        $this->assertTrue($panes->respawnPane($pane, ['true'], kill: true));
+        $this->await(function () use ($panes, $pane): bool {
+            $panes->refresh();
+
+            return ! $panes->isAlive($pane);
+        });
+        $runner->beginCycle();
+        $this->assertTrue($runner->runTask('Binaries', ['role' => TmuxPaneRole::Binaries, 'command' => 'true', 'enabled' => false]));
+        $this->await(fn (): bool => $this->paneBorder($pane) === 'Binaries ○ idle: disabled in settings');
+        // tmux writes the footer into the pane when the message exits, so the state must already be set by then.
+        $this->await(fn (): bool => str_contains($this->tmuxOutput(['capture-pane', '-p', '-t', $pane]), 'idle since'));
+    }
+
+    public function test_status_bar_shows_the_published_summary_and_marks_a_failing_window(): void
+    {
+        $sessions = new TmuxSessionManager('status');
+        $pane = (string) $sessions->createSession('Monitor');
+        $panes = new TmuxPaneManager('status');
+        $window = $panes->paneSnapshot()[$pane]['window'];
+        $theme = new TmuxTheme((array) config('tmux.theme'), TmuxVersion::parse($this->tmuxOutput(['display-message', '-p', '#{version}'])), false);
+        $this->tmux(['set-option', '-t', $sessions->target(), 'status-right', $theme->sessionOptions()['status-right']]);
+        $this->tmux(['set-option', '-w', '-t', $window, 'window-status-format', $theme->windowOptions()['window-status-format']]);
+        $rendered = fn (string $option): string => trim((string) preg_replace('/#\[[^\]]*\]/', '', $this->tmuxOutput(['display-message', '-p', '-t', $pane, "#{E:{$option}}"])));
+        $this->assertSame('0 Monitor', $rendered('window-status-format'));
+        $withoutSummary = $rendered('status-right');
+        $this->assertStringNotContainsString('queue', $withoutSummary);
+        $this->assertSame($this->tmuxOutput(['display-message', '-p', '-t', $pane, '#{window_width}x#{window_height}']), implode('x', (array) $panes->paneSize($pane)));
+        $this->assertNull($panes->paneSize('%999999'));
+
+        $this->assertTrue($panes->publishSummary('releases 10 · queue 5; done'));
+        $this->assertTrue($panes->markWindowAlerts([$window], []));
+
+        $this->assertStringStartsWith('releases 10 · queue 5; done', $rendered('status-right'));
+        $this->assertSame('0 Monitor ✖', $rendered('window-status-format'));
+
+        $this->assertTrue($panes->markWindowAlerts([], [$window]));
+        $this->assertSame('0 Monitor', $rendered('window-status-format'));
+
+        // Nothing to report: the segment disappears instead of leaving an empty gap.
+        $this->assertTrue($panes->publishSummary(''));
+        $this->assertSame($withoutSummary, $rendered('status-right'));
+    }
+
     public function test_default_socket_session_is_visible_to_a_plain_tmux_client(): void
     {
         $directory = sys_get_temp_dir().'/'.$this->socket;
@@ -228,6 +332,8 @@ class TmuxRuntimeTest extends TestCase
             return $panes->paneSnapshot()[$id]['dead'] && str_contains(file_get_contents($log), 'worker stderr');
         });
         $this->assertSame(7, $panes->paneSnapshot()[$id]['exit_code']);
+        $this->assertSame(7, $panes->paneSnapshot()[$id]['last_exit']);
+        $this->assertSame($log, $this->tmuxOutput(['display-message', '-p', '-t', $id, '#{@nntmux_log}']));
         $this->assertStringContainsString('worker stdout', file_get_contents($log));
         $this->assertStringContainsString(date('Y-m-d'), file_get_contents($log));
     }
@@ -452,6 +558,25 @@ PHP;
     {
         $process = new Process(TmuxCommand::arguments($arguments));
         $process->mustRun();
+    }
+
+    /** @param list<string> $arguments */
+    private function tmuxOutput(array $arguments): string
+    {
+        $process = new Process(TmuxCommand::arguments($arguments));
+        $process->mustRun();
+
+        return rtrim($process->getOutput(), "\n");
+    }
+
+    /**
+     * The pane border text as tmux would draw it, without the colour directives.
+     */
+    private function paneBorder(string $pane): string
+    {
+        $rendered = $this->tmuxOutput(['display-message', '-p', '-t', $pane, '#{E:pane-border-format}']);
+
+        return trim((string) preg_replace('/#\[[^\]]*\]/', '', $rendered));
     }
 
     private function temporaryFile(): string

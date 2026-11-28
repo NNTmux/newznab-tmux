@@ -35,38 +35,41 @@ class TmuxLayoutBuilder
      * Pane name icons mapping - uses Nerd Font symbols
      * Requires a Nerd Font to display properly (FiraCode NF, JetBrains Mono NF, etc.)
      *
+     * Keep every glyph as a "\u{...}" escape: raw private-use characters have
+     * been silently stripped from this file by tooling before.
+     *
      * @var array<string, mixed>
      */
     protected array $paneIcons = [
         // Core processing
-        'Monitor' => ['icon' => '󰍹', 'label' => 'Monitor'],
-        'update_binaries' => ['icon' => '', 'label' => 'Binaries'],
-        'backfill' => ['icon' => '󰑓', 'label' => 'Backfill'],
-        'update_releases' => ['icon' => '', 'label' => 'Releases'],
-        'sequential' => ['icon' => '󰒿', 'label' => 'Sequential'],
+        'Monitor' => ['icon' => "\u{f0379}", 'label' => 'Monitor'],
+        'update_binaries' => ['icon' => "\u{f019}", 'label' => 'Binaries'],
+        'backfill' => ['icon' => "\u{f0453}", 'label' => 'Backfill'],
+        'update_releases' => ['icon' => "\u{f187}", 'label' => 'Releases'],
+        'sequential' => ['icon' => "\u{f04bf}", 'label' => 'Sequential'],
 
         // Utilities
-        'fixReleaseNames' => ['icon' => '󰯃', 'label' => 'Fix Names'],
-        'removeCrapReleases' => ['icon' => '󰆴', 'label' => 'Remove Crap'],
+        'fixReleaseNames' => ['icon' => "\u{f0bc3}", 'label' => 'Fix Names'],
+        'removeCrapReleases' => ['icon' => "\u{f01b4}", 'label' => 'Remove Crap'],
 
         // Postprocessing
-        'postprocessing_additional' => ['icon' => '', 'label' => 'Additional'],
-        'postprocessing_tv' => ['icon' => '󰟴', 'label' => 'TV/Anime'],
-        'postprocessing_amazon' => ['icon' => '', 'label' => 'Metadata'],
-        'postprocessing_movies' => ['icon' => '', 'label' => 'Movies'],
+        'postprocessing_additional' => ['icon' => "\u{f085}", 'label' => 'Additional'],
+        'postprocessing_tv' => ['icon' => "\u{f07f4}", 'label' => 'TV/Anime'],
+        'postprocessing_amazon' => ['icon' => "\u{f02c}", 'label' => 'Metadata'],
+        'postprocessing_movies' => ['icon' => "\u{f008}", 'label' => 'Movies'],
 
         // IRC
-        'scrapeIRC' => ['icon' => '󰻞', 'label' => 'IRC Scraper'],
+        'scrapeIRC' => ['icon' => "\u{f0ede}", 'label' => 'IRC Scraper'],
 
         // Monitoring tools
-        'htop' => ['icon' => '', 'label' => 'htop'],
-        'nmon' => ['icon' => '󰨇', 'label' => 'nmon'],
-        'vnstat' => ['icon' => '󰛳', 'label' => 'vnstat'],
-        'tcptrack' => ['icon' => '󱘖', 'label' => 'tcptrack'],
-        'bwm-ng' => ['icon' => '󰾆', 'label' => 'bwm-ng'],
-        'mytop' => ['icon' => '', 'label' => 'mytop'],
-        'redis' => ['icon' => '', 'label' => 'Redis'],
-        'bash' => ['icon' => '', 'label' => 'Console'],
+        'htop' => ['icon' => "\u{f0e4}", 'label' => 'htop'],
+        'nmon' => ['icon' => "\u{f0a07}", 'label' => 'nmon'],
+        'vnstat' => ['icon' => "\u{f06f3}", 'label' => 'vnstat'],
+        'tcptrack' => ['icon' => "\u{f1616}", 'label' => 'tcptrack'],
+        'bwm-ng' => ['icon' => "\u{f0f86}", 'label' => 'bwm-ng'],
+        'mytop' => ['icon' => "\u{f1c0}", 'label' => 'mytop'],
+        'redis' => ['icon' => "\u{e76d}", 'label' => 'Redis'],
+        'bash' => ['icon' => "\u{f120}", 'label' => 'Console'],
     ];
 
     /**
@@ -75,9 +78,9 @@ class TmuxLayoutBuilder
      * @var array<string, array{icon: string, label: string}>
      */
     protected array $windowIcons = [
-        'Utils' => ['icon' => '', 'label' => 'Utils'],
-        'Post' => ['icon' => '', 'label' => 'Post'],
-        'IRC' => ['icon' => '󰻞', 'label' => 'IRC'],
+        'Utils' => ['icon' => "\u{f0ad}", 'label' => 'Utils'],
+        'Post' => ['icon' => "\u{f085}", 'label' => 'Post'],
+        'IRC' => ['icon' => "\u{f0ede}", 'label' => 'IRC'],
     ];
 
     public function __construct(TmuxSessionManager $sessionManager)

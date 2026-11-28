@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Tmux;
 
 use App\Facades\Yenc;
+use App\Support\TerminalFrame;
 use Illuminate\Support\Facades\Process;
 
 /**
@@ -15,7 +16,32 @@ use Illuminate\Support\Facades\Process;
  */
 class TmuxOutput extends Tmux
 {
+    /** Tables have a name column and two value columns, separated by one space. */
+    private const int NAME_WIDTH = 16;
+
+    private const int MAX_VALUE_WIDTH = 25;
+
+    /** Below this a count such as "1,234,567(45%)" no longer fits its column. */
+    private const int MIN_VALUE_WIDTH = 14;
+
+    // 256-colour palette, matching the tmux theme defaults in config/tmux.php.
+    private const int COLOUR_TITLE = 141;
+
+    private const int COLOUR_TITLE_COMPRESSED = 221;
+
+    private const int COLOUR_HEADING = 75;
+
+    private const int COLOUR_LABEL = 75;
+
+    private const int COLOUR_ROW = 114;
+
+    private const int COLOUR_VALUE = 252;
+
+    private const int COLOUR_RULE = 240;
+
     protected mixed $_colourMasks;
+
+    private int $valueWidth = self::MAX_VALUE_WIDTH;
 
     private mixed $runVar;
 
@@ -37,9 +63,14 @@ class TmuxOutput extends Tmux
         $this->_setColourMasks();
     }
 
-    public function updateMonitorPane(mixed &$runVar): void
+    /**
+     * @param  ?int  $paneWidth  Columns of the pane the frame is drawn in; null draws the tables at full width.
+     * @param  ?int  $paneHeight  Rows of that pane; null draws every line, however tall the pane is.
+     */
+    public function updateMonitorPane(mixed &$runVar, ?int $paneWidth = null, ?int $paneHeight = null): void
     {
         $this->runVar = $runVar;
+        $this->fitTablesTo($paneWidth);
         $this->tmpMasks = $this->_getFormatMasks(config('nntmux_nntp.compressed_headers'));
 
         $buffer = $this->_getHeader();
@@ -52,9 +83,25 @@ class TmuxOutput extends Tmux
             $buffer .= $this->_getQueries();
         }
 
-        // begin update display with screen clear
-        passthru('clear');
-        echo $buffer;
+        echo TerminalFrame::render($buffer, $paneHeight);
+    }
+
+    /**
+     * Narrow the two value columns so a table fits the pane. The frame is drawn
+     * without auto-wrap, so a table wider than the pane would silently lose its
+     * right-hand column (the monitor pane is under 68 columns on a terminal
+     * narrower than about 165).
+     */
+    private function fitTablesTo(?int $paneWidth): void
+    {
+        $valueWidth = $paneWidth === null
+            ? self::MAX_VALUE_WIDTH
+            : max(self::MIN_VALUE_WIDTH, min(self::MAX_VALUE_WIDTH, intdiv($paneWidth - self::NAME_WIDTH - 2, 2)));
+
+        if ($valueWidth !== $this->valueWidth) {
+            $this->valueWidth = $valueWidth;
+            $this->_setColourMasks();
+        }
     }
 
     protected function _getBackfill(): string
@@ -109,7 +156,6 @@ class TmuxOutput extends Tmux
             2 => &$this->_colourMasks[$index],
             3 => &$this->_colourMasks[3],
             4 => &$this->_colourMasks[4],
-            5 => &$this->_colourMasks[5],
         ];
     }
 
@@ -193,11 +239,14 @@ class TmuxOutput extends Tmux
                     : 0)
             )
         );
-        $buffer .= sprintf(
-            $this->tmpMasks[1],
-            'Parts in Repair:',
-            number_format((int) ($this->runVar['counts']['now']['missed_parts_table'] ?? 0))
-        );
+        // One line each, not a three-column table: these fit a pane of any width.
+        foreach (['Collections:' => 'collections_table', 'Binaries:' => 'binaries_table', 'Parts:' => 'parts_table', 'Parts in Repair:' => 'missed_parts_table'] as $label => $count) {
+            $buffer .= sprintf(
+                $this->tmpMasks[1],
+                $label,
+                number_format((int) ($this->runVar['counts']['now'][$count] ?? 0))
+            );
+        }
 
         if (((int) $this->runVar['settings']['post'] === 1 || (int) $this->runVar['settings']['post'] === 3) && (int) $this->runVar['constants']['sequential'] !== 2) {
             $buffer .= sprintf(
@@ -218,8 +267,7 @@ class TmuxOutput extends Tmux
 
     protected function _getMonitor(): string
     {
-        $buffer = $this->_getTableCounts();
-        $buffer .= $this->_getPaths();
+        $buffer = $this->_getPaths();
 
         $buffer .= sprintf($this->tmpMasks[3], 'PP Lists', 'Unmatched', 'Matched');
         $buffer .= $this->_getSeparator();
@@ -415,12 +463,12 @@ class TmuxOutput extends Tmux
             $this->runVar['settings']['monitor_path_b'] ?? null,
         ], static fn (mixed $path): bool => is_string($path) && $path !== '' && file_exists($path))));
 
+        // The header above already ends with a blank line.
         if ($paths === []) {
-            return PHP_EOL;
+            return '';
         }
 
-        $buffer = PHP_EOL;
-        $buffer .= sprintf($this->tmpMasks[3], 'File System', 'Used', 'Free');
+        $buffer = sprintf($this->tmpMasks[3], 'File System', 'Used', 'Free');
         $buffer .= $this->_getSeparator();
 
         foreach ($paths as $path) {
@@ -489,37 +537,39 @@ class TmuxOutput extends Tmux
         return $buffer;
     }
 
+    /**
+     * Rule under a table heading, as wide as the three table columns.
+     *
+     * Built outside the sprintf masks: their precision counts bytes and would cut a box-drawing character in half.
+     */
     protected function _getSeparator(): string
     {
-        return sprintf(
-            $this->tmpMasks[3],
-            '======================================',
-            '=========================',
-            '======================================'
-        );
+        return $this->tint(str_repeat("\u{2500}", self::NAME_WIDTH + 2 * ($this->valueWidth + 1)), self::COLOUR_RULE).PHP_EOL;
     }
 
-    protected function _getTableCounts(): string
-    {
-        $buffer = sprintf($this->tmpMasks[3], 'Collections', 'Binaries', 'Parts');
-        $buffer .= $this->_getSeparator();
-        $buffer .= sprintf(
-            $this->tmpMasks[5],
-            number_format((int) ($this->runVar['counts']['now']['collections_table'] ?? 0)),
-            number_format((int) ($this->runVar['counts']['now']['binaries_table'] ?? 0)),
-            number_format((int) ($this->runVar['counts']['now']['parts_table'] ?? 0))
-        );
-
-        return $buffer;
-    }
-
+    /**
+     * Masks: 1 header line, 2.0/2.1 title (mauve without, yellow with compressed
+     * headers), 3 table heading, 4 table row. The table columns follow the pane
+     * width (fitTablesTo()).
+     */
     protected function _setColourMasks(): void
     {
-        $this->_colourMasks[1] = cli()->ansiString('%-18s', 'yellow').' '.cli()->ansiString('%-60.60s', 'yellow').PHP_EOL;
-        $this->_colourMasks['2.0'] = cli()->ansiString('%-20s', 'magenta').' '.cli()->ansiString('%-33.33s', 'yellow').PHP_EOL;
-        $this->_colourMasks['2.1'] = cli()->ansiString('%-20s', 'yellow').' '.cli()->ansiString('%-33.33s', 'yellow').PHP_EOL;
-        $this->_colourMasks[3] = cli()->ansiString('%-16.16s %25.25s %25.25s', 'yellow').PHP_EOL;
-        $this->_colourMasks[4] = cli()->ansiString('%-16.16s', 'green').' '.cli()->ansiString('%25.25s %25.25s', 'yellow').PHP_EOL;
-        $this->_colourMasks[5] = cli()->ansiString('%-16.16s %25.25s %25.25s', 'yellow').PHP_EOL;
+        $name = '%-'.self::NAME_WIDTH.'.'.self::NAME_WIDTH.'s';
+        // No precision: a value longer than its column pushes the row out instead of losing digits.
+        $values = "%{$this->valueWidth}s %{$this->valueWidth}s";
+
+        $this->_colourMasks[1] = $this->tint('%-18s', self::COLOUR_LABEL).' '.$this->tint('%-60.60s', self::COLOUR_VALUE).PHP_EOL;
+        $this->_colourMasks['2.0'] = $this->tint('%-20s', self::COLOUR_TITLE, bold: true).' '.$this->tint('%-33.33s', self::COLOUR_VALUE).PHP_EOL;
+        $this->_colourMasks['2.1'] = $this->tint('%-20s', self::COLOUR_TITLE_COMPRESSED, bold: true).' '.$this->tint('%-33.33s', self::COLOUR_VALUE).PHP_EOL;
+        $this->_colourMasks[3] = $this->tint("{$name} {$values}", self::COLOUR_HEADING, bold: true).PHP_EOL;
+        $this->_colourMasks[4] = $this->tint($name, self::COLOUR_ROW).' '.$this->tint($values, self::COLOUR_VALUE).PHP_EOL;
+    }
+
+    /**
+     * Colour text with one of the 256 terminal colours (the 8 basic ones of cli()->ansiString() are not enough here).
+     */
+    private function tint(string $text, int $colour, bool $bold = false): string
+    {
+        return "\033[".($bold ? '1;' : '')."38;5;{$colour}m{$text}\033[0m";
     }
 }

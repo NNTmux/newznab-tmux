@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Enums\TmuxMode;
+use App\Enums\TmuxPaneRole;
 use App\Services\CollectionCleanupService;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\Configuration\ProcessingRuntimeStateRepository;
@@ -14,6 +15,7 @@ use App\Services\Tmux\TmuxMonitorService;
 use App\Services\Tmux\TmuxOutput;
 use App\Services\Tmux\TmuxPaneManager;
 use App\Services\Tmux\TmuxSessionManager;
+use App\Services\Tmux\TmuxStatusSummary;
 use App\Services\Tmux\TmuxTaskRunner;
 use App\Support\MetadataSources;
 use Illuminate\Console\Command;
@@ -91,6 +93,12 @@ class TmuxMonitor extends Command
                 }
             }
 
+            try {
+                $monitorPane = $panes->paneForRole(TmuxPaneRole::Monitor, '0.0');
+            } catch (\RuntimeException) {
+                $monitorPane = null; // the display then keeps its full-width tables
+            }
+
             // Main monitoring loop
             $iteration = 0;
             while ($this->monitor->shouldContinue()) {
@@ -104,12 +112,15 @@ class TmuxMonitor extends Command
                 // Collect statistics
                 $runVar = $this->monitor->collectStatistics();
 
-                // Update display
-                $this->tmuxOutput->updateMonitorPane($runVar);
+                // Update display, fitted to the pane as it is right now
+                $paneSize = $monitorPane === null ? null : $panes->paneSize($monitorPane);
+                $this->tmuxOutput->updateMonitorPane($runVar, $paneSize['width'] ?? null, $paneSize['height'] ?? null);
 
                 // Run pane tasks if tmux is running
                 $runVar['settings']['is_running'] = (int) app(ProcessingRuntimeStateRepository::class)->isTmuxRunning();
                 $this->publishMetricsSnapshot($runVar);
+                // Status bar text; cosmetic, so a failure here never stops the loop.
+                $panes->publishSummary(TmuxStatusSummary::fromStatistics($runVar, (sys_getloadavg() ?: [null])[0]));
                 if ((int) ($runVar['settings']['is_running'] ?? 0) === 1) {
                     $this->runPaneTasks($runVar);
                 } else {

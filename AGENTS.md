@@ -48,16 +48,24 @@ NNTP → NNTPService → BinariesRunner → ReleaseCreationService → ReleasePr
 
 ## Tmux Processing Engine
 
-Multi-pane terminal orchestrator at `app/Services/Tmux/`. Components: `TmuxSessionManager`, `TmuxLayoutBuilder`, `TmuxPaneManager`, `TmuxTaskRunner`, `TmuxMonitorService`.
+Multi-pane terminal orchestrator at `app/Services/Tmux/`. Components: `TmuxSessionManager`, `TmuxLayoutBuilder`, `TmuxPaneManager`, `TmuxTaskRunner`, `TmuxMonitorService`, `TmuxOutput` (monitor pane), `TmuxCommand` (builds every tmux argv), `TmuxTheme` / `TmuxThemeApplier` / `TmuxMenu` (look and action menu).
 
-**Sequential Modes** (`Settings::settingValue('sequential')`):
-- Mode 0: Full (3 windows, parallel panes)
-- Mode 1: Basic (reduced)
-- Mode 2: Stripped (minimal)
+**Sequential Modes** (`ConfigurationProvider::tmux()->sequentialMode`, table `tmux_configurations`):
+- Mode 0: Full (windows 0–3: Monitor+Binaries+Backfill+Releases, Utils, Post, IRC; optional tool windows from 4)
+- Mode 1: Basic (window 0 is Monitor+Releases)
+- Mode 2: Stripped (Monitor+Sequential, Utils, IRC)
 
 **Commands**: `tmux:start`, `tmux:stop`, `tmux:attach`, `tmux:monitor`, `tmux:health-check`
 
-**Config**: `config/tmux.php` + database `settings` table
+**Config**: `config/tmux.php` + table `tmux_configurations` (admin tmux settings)
+
+**tmux versions**: must work on tmux 3.3a (Debian 12; Docker and Ansible hosts use the distro package). `install_tmux.sh` builds the pinned upstream release (3.8) from its checksum-verified tarball. Gate newer features on `TmuxVersion`, read from the running server (`#{version}`), never from `tmux -V`.
+
+**Look** (see `.ai/rules/tmux.md`):
+- `tmux:start` applies `TmuxTheme` to the NNTmux session and its windows only (`set-option -q -t`, never `-g`), so other sessions on a shared tmux server keep their look. Palette and toggles: `theme` in `config/tmux.php` (`TMUX_THEME_ENABLED`). `config/tmux.conf` holds only server-level options and key bindings, and tmux reads it only when NNTmux starts the server.
+- Pane borders show a state badge from pane user options: `@nntmux_state` (`running`/`sleeping`, set by the worker wrapper in `TmuxTaskRunner::buildCommand()`; `idle` + `@nntmux_reason` from `disablePane()`) and `@nntmux_exit` (the worker's last exit code). Other options: `@nntmux_role` (pane lookup), `@nntmux_log` (pane log file), window `@nntmux_alert` (red tab while a worker in it fails), session `@nntmux_summary` (status bar text from `TmuxStatusSummary`, published by the monitor) and `@nntmux_heartbeat`.
+- Prefix + `N` (`theme.menu_key`) opens the action menu, bound by `TmuxThemeApplier` on every start.
+- Nerd Font glyphs are written as `"\u{...}"` escapes; `TmuxLayoutBuilderTest` fails on a raw private-use character.
 
 **Post-process panes** (window 2: panes 2.0–2.3) run `php artisan multiprocessing:postprocess <type>`, which fans out work as multiple `postprocess:guid <type> <char>` child processes via `App\Services\Runners\PostProcessRunner`. Types: `add`/`nfo` (pane 2.0), `tv`/`ani` (2.1), `ama` (2.2 — books+music+console+games), `mov` (2.3). Per-type aliases: `boo`, `mus`, `con`, `gam`.
 

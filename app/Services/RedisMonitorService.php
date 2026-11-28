@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Support\TerminalFrame;
 use Illuminate\Support\Facades\Redis;
 
 /**
@@ -55,8 +56,6 @@ class RedisMonitorService
 
     private const T_LEFT = '┤';
 
-    private const CLEAR_EOL = "\033[K";
-
     protected string $host;
 
     protected int $port;
@@ -65,11 +64,12 @@ class RedisMonitorService
 
     protected ?string $connection;
 
-    protected int $termWidth;
-
     protected int $boxWidth;
 
     protected bool $running = true;
+
+    /** Set by SIGWINCH: the terminal was resized, so redraw without waiting for the next refresh. */
+    protected bool $resized = false;
 
     /**
      * Create a new RedisMonitorService instance.
@@ -87,26 +87,57 @@ class RedisMonitorService
         $this->host = $config['host'] ?? '127.0.0.1';
         $this->port = (int) ($config['port'] ?? 6379);
 
-        // Get terminal width
-        $this->termWidth = $this->getTerminalWidth();
-        $this->boxWidth = min($this->termWidth - 2, 100); // Cap at 100 for readability
+        $this->fitBoxTo(null);
     }
 
     /**
-     * Get terminal width.
+     * Current size of the terminal the dashboard is drawn in, or null when there is none (output piped, no stty).
+     *
+     * Asked on every draw: a tmux window nobody is looking at keeps its small
+     * default size and grows when a client views it.
+     *
+     * @return array{width: int, height: int}|null
      */
-    protected function getTerminalWidth(): int
+    protected function terminalSize(): ?array
     {
-        $width = 80;
-        if (function_exists('exec')) {
-            $output = [];
-            @exec('tput cols 2>/dev/null', $output);
-            if (! empty($output[0]) && is_numeric($output[0])) {
-                $width = (int) $output[0];
-            }
+        if (! function_exists('exec')) {
+            return null;
+        }
+        $output = [];
+        @exec('stty size 2>/dev/null', $output);
+        if (preg_match('/^([1-9][0-9]*) ([1-9][0-9]*)$/', trim($output[0] ?? ''), $size) !== 1) {
+            return null;
         }
 
-        return max($width, 60);
+        return ['width' => (int) $size[2], 'height' => (int) $size[1]];
+    }
+
+    /**
+     * The box follows the terminal width, between 60 and 100 columns for readability.
+     */
+    protected function fitBoxTo(?int $terminalWidth): void
+    {
+        $this->boxWidth = min(max($terminalWidth ?? 80, 60) - 2, 100);
+    }
+
+    /**
+     * One screenful, fitted to the terminal as it is right now and drawn over the previous one.
+     *
+     * A dashboard taller than the terminal is cut at the bottom: printed in full it
+     * would scroll, and tmux puts the scrolled-off lines back on screen when the
+     * pane grows, stacking old dashboards above the current one.
+     *
+     * @param  array<string, mixed>|null  $info  Redis INFO, or null when Redis cannot be reached
+     */
+    public function render(?array $info): string
+    {
+        $size = $this->terminalSize();
+        $this->fitBoxTo($size['width'] ?? null);
+
+        return TerminalFrame::render(
+            $info === null ? $this->connectionError() : $this->dashboard($info),
+            $size['height'] ?? null,
+        );
     }
 
     /**
@@ -163,6 +194,9 @@ class RedisMonitorService
                 $cleanup();
                 exit(0);
             });
+            pcntl_signal(SIGWINCH, function (): void {
+                $this->resized = true;
+            });
         }
 
         // Initial clear
@@ -179,37 +213,34 @@ class RedisMonitorService
                 pcntl_signal_dispatch();
             }
 
-            // Move cursor to top-left (prevents flicker, better than clearing)
-            $this->moveToTop();
-
-            // Get Redis info
-            $info = $this->getRedisInfo();
-
-            if ($info === null) {
-                $this->displayConnectionError();
-            } else {
-                $this->displayDashboard($info);
-            }
+            $this->resized = false;
+            echo $this->render($this->getRedisInfo());
 
             // Flush output immediately
             if (function_exists('flush')) {
                 flush();
             }
 
-            // Sleep in small increments to be responsive to signals
-            $sleepTime = $this->refreshInterval;
-            while ($sleepTime > 0 && $this->running) {
-                sleep(1);
-                $sleepTime--;
-
-                // Process signals during sleep
-                if (function_exists('pcntl_signal_dispatch')) {
-                    pcntl_signal_dispatch();
-                }
-            }
+            $this->waitForNextRefresh();
         }
 
         $cleanup();
+    }
+
+    /**
+     * Sleep in one-second steps so signals are handled promptly; a resize ends the wait early.
+     */
+    protected function waitForNextRefresh(): void
+    {
+        $remaining = $this->refreshInterval;
+        while ($remaining > 0 && $this->running && ! $this->resized) {
+            sleep(1);
+            $remaining--;
+
+            if (function_exists('pcntl_signal_dispatch')) {
+                pcntl_signal_dispatch();
+            }
+        }
     }
 
     /**
@@ -307,16 +338,15 @@ class RedisMonitorService
     }
 
     /**
-     * Display the Redis monitor dashboard.
+     * The lines of the Redis monitor dashboard.
      *
      * @param  array<string, mixed>  $info
      */
-    protected function displayDashboard(array $info): void
+    protected function dashboard(array $info): string
     {
         $stats = $this->parseRedisInfo($info);
         $currentTime = now()->format('Y-m-d H:i:s');
 
-        // Build the entire output as a single string for atomic write
         $buffer = '';
 
         // Header
@@ -374,19 +404,15 @@ class RedisMonitorService
         }
 
         $buffer .= $this->printFooter();
-        $buffer .= self::DIM." Press Ctrl+C to exit | Refresh: {$this->refreshInterval}s".self::NC.self::CLEAR_EOL."\n";
+        $buffer .= self::DIM." Press Ctrl+C to exit | Refresh: {$this->refreshInterval}s".self::NC.PHP_EOL;
 
-        // Clear any remaining content below
-        $buffer .= "\033[J";
-
-        // Output the entire buffer at once
-        echo $buffer;
+        return $buffer;
     }
 
     /**
-     * Display connection error screen.
+     * The lines of the connection error screen.
      */
-    protected function displayConnectionError(): void
+    protected function connectionError(): string
     {
         $buffer = '';
         $buffer .= $this->printHeader('⚠ REDIS MONITOR - CONNECTION FAILED');
@@ -394,10 +420,9 @@ class RedisMonitorService
         $buffer .= $this->printRow('Host', "{$this->host}:{$this->port}", self::YELLOW);
         $buffer .= $this->printRow('Retrying in', "{$this->refreshInterval} seconds...", self::GRAY);
         $buffer .= $this->printFooter();
-        $buffer .= self::DIM." Press Ctrl+C to exit | Refresh: {$this->refreshInterval}s".self::NC.self::CLEAR_EOL."\n";
-        $buffer .= "\033[J";
+        $buffer .= self::DIM." Press Ctrl+C to exit | Refresh: {$this->refreshInterval}s".self::NC.PHP_EOL;
 
-        echo $buffer;
+        return $buffer;
     }
 
     /**
@@ -410,13 +435,13 @@ class RedisMonitorService
         $padding = max(0, (int) (($this->boxWidth - $titleLen - 2) / 2));
         $line = str_repeat(self::H_LINE, $this->boxWidth);
 
-        $buffer = self::CYAN.self::TL_CORNER.$line.self::TR_CORNER.self::NC.self::CLEAR_EOL."\n";
+        $buffer = self::CYAN.self::TL_CORNER.$line.self::TR_CORNER.self::NC.PHP_EOL;
         $buffer .= self::CYAN.self::V_LINE.self::NC;
         $buffer .= str_repeat(' ', $padding);
         $buffer .= self::BOLD.self::WHITE.$title.self::NC;
         $buffer .= str_repeat(' ', max(0, $this->boxWidth - $padding - $titleLen));
-        $buffer .= self::CYAN.self::V_LINE.self::NC.self::CLEAR_EOL."\n";
-        $buffer .= self::CYAN.self::T_RIGHT.$line.self::T_LEFT.self::NC.self::CLEAR_EOL."\n";
+        $buffer .= self::CYAN.self::V_LINE.self::NC.PHP_EOL;
+        $buffer .= self::CYAN.self::T_RIGHT.$line.self::T_LEFT.self::NC.PHP_EOL;
 
         return $buffer;
     }
@@ -431,7 +456,7 @@ class RedisMonitorService
 
         return self::CYAN.self::T_RIGHT.self::H_LINE.self::H_LINE.self::NC.' '
             .self::YELLOW.self::BOLD.$title.self::NC.' '
-            .self::CYAN.$line.self::T_LEFT.self::NC.self::CLEAR_EOL."\n";
+            .self::CYAN.$line.self::T_LEFT.self::NC.PHP_EOL;
     }
 
     /**
@@ -448,7 +473,7 @@ class RedisMonitorService
         return self::CYAN.self::V_LINE.self::NC.' '
             .self::DIM.$label.self::NC.' '
             .$color.$value.self::NC
-            .self::CYAN.self::V_LINE.self::NC.self::CLEAR_EOL."\n";
+            .self::CYAN.self::V_LINE.self::NC.PHP_EOL;
     }
 
     /**
@@ -481,7 +506,7 @@ class RedisMonitorService
             .self::DIM.$label.self::NC.' '
             .$meter.' '.self::WHITE.$percentStr.self::NC
             .str_repeat(' ', max(0, $remainingSpace))
-            .self::CYAN.self::V_LINE.self::NC.self::CLEAR_EOL."\n";
+            .self::CYAN.self::V_LINE.self::NC.PHP_EOL;
     }
 
     /**
@@ -491,7 +516,7 @@ class RedisMonitorService
     {
         $line = str_repeat(self::H_LINE, $this->boxWidth);
 
-        return self::CYAN.self::BL_CORNER.$line.self::BR_CORNER.self::NC.self::CLEAR_EOL."\n";
+        return self::CYAN.self::BL_CORNER.$line.self::BR_CORNER.self::NC.PHP_EOL;
     }
 
     /**
@@ -532,14 +557,6 @@ class RedisMonitorService
     protected function showCursor(): void
     {
         echo "\033[?25h";
-    }
-
-    /**
-     * Move cursor to top-left.
-     */
-    protected function moveToTop(): void
-    {
-        echo "\033[H";
     }
 
     /**

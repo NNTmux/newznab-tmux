@@ -12,6 +12,7 @@ use App\Services\Tmux\TmuxCommand;
 use App\Services\Tmux\TmuxLayoutBuilder;
 use App\Services\Tmux\TmuxPaneManager;
 use App\Services\Tmux\TmuxSessionManager;
+use App\Services\Tmux\TmuxThemeApplier;
 use App\Support\MetadataSources;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Process;
@@ -96,6 +97,11 @@ class TmuxStart extends Command
 
             $this->info('✅ Tmux layout created');
             $this->sessionCreated = true;
+
+            $theme = new TmuxThemeApplier($this->sessionManager);
+            if (! $theme->apply()) {
+                $this->warn('  ⚠ Tmux theme was not fully applied: '.$theme->lastError());
+            }
 
             // Set running flag
             $runtimeState = app(ProcessingRuntimeStateRepository::class);

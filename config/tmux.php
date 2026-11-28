@@ -6,124 +6,63 @@ return [
     | Tmux Configuration
     |--------------------------------------------------------------------------
     |
-    | This file contains configuration options for tmux session management.
-    | Previously located in misc/update/tmux/tmux.conf, this has been
-    | modernized and integrated into Laravel's config system.
+    | Settings for the tmux processing session. Runtime behaviour (session name,
+    | sequential mode, optional windows) lives in the tmux_configurations table.
     |
     */
 
+    // Empty: share the default tmux server, so a plain `tmux attach` sees the session.
     'socket_name' => env('TMUX_SOCKET_NAME', ''),
 
+    // Server-level options and key bindings. tmux only reads it when NNTmux
+    // starts the server; the look of the session is the "theme" section below.
     'config_file' => env('TMUX_CONFIG_FILE', config_path('tmux.conf')),
 
-    'session' => [
-        'name' => env('TMUX_SESSION_NAME'),
-        'default_name' => 'nntmux',
-    ],
-
-    'terminal' => [
-        'type' => env('TMUX_TERMINAL', 'xterm-256color'),
-        'escape_time' => 0,
-    ],
-
-    'status_bar' => [
-        'interval' => 5,
-        'bg_color' => 'colour235',  // Dark grey
-        'fg_color' => 'colour250',  // Light grey
-        'active_bg' => 'colour39',  // Bright blue
-        'active_fg' => 'colour234', // Almost black
-        'show_system_info' => true,
-        'use_powerline' => env('TMUX_USE_POWERLINE', true),
-        'left_length' => 40,
-        'right_length' => 150,
-    ],
-
     'fonts' => [
-        // Popular Nerd Fonts / Powerline fonts
-        // Install with: ./install-tmux-fonts.sh or see TMUX_FONTS_GUIDE.md
+        // Icons and powerline separators need a Nerd Font in the terminal you
+        // attach from (./install-tmux-fonts.sh). Set to false for plain labels.
         'use_nerd_fonts' => env('TMUX_USE_NERD_FONTS', true),
-        'symbols' => [
-            // Powerline arrows (rounded style)
-            'separator_left' => '',   // Rounded powerline arrow left
-            'separator_right' => '',  // Rounded powerline arrow right
-            'separator_thin_left' => '',  // Thin separator
-            'separator_thin_right' => '', // Thin separator
+    ],
 
-            // Status icons
-            'session' => '',           // Terminal/session icon
-            'window' => '',            // Window icon
-            'pane_active' => '●',       // Active pane indicator
-            'pane_inactive' => '○',     // Inactive pane indicator
+    /*
+    | Applied by `tmux:start` to the NNTmux session and its windows only, so
+    | other sessions on the same tmux server keep their own look.
+    */
+    'theme' => [
+        'enabled' => env('TMUX_THEME_ENABLED', true),
 
-            // System monitoring
-            'cpu' => '',              // CPU symbol
-            'ram' => '',              // RAM symbol
-            'disk' => '󰋊',             // Disk symbol
-            'network' => '󰛳',          // Network symbol
-            'clock' => '',            // Clock symbol
-            'calendar' => '',         // Calendar symbol
-            'uptime' => '󰥔',           // Uptime symbol
-
-            // Processing icons
-            'download' => '',         // Download/binaries
-            'sync' => '󰑓',             // Sync/backfill
-            'release' => '',          // Release
-            'fix' => '󰯃',              // Fix/wrench
-            'trash' => '󰆴',            // Trash/remove
-            'tv' => '󰟴',               // TV
-            'movie' => '',            // Movie
-            'amazon' => '',           // Amazon/shopping
-            'irc' => '󰻞',              // Chat/IRC
-
-            // Monitoring tools
-            'htop' => '',             // Process monitor
-            'database' => '',         // Database
-            'redis' => '',            // Redis
-            'console' => '',          // Console/terminal
+        // tmux colour names: colour0-colour255, #rrggbb, or names such as "red".
+        'colors' => [
+            'base' => 'colour234',     // status bar and popup background
+            'surface' => 'colour236',  // raised segments, inactive tabs
+            'overlay' => 'colour238',  // inactive pane borders
+            'muted' => 'colour245',    // inactive pane titles, footers
+            'subtext' => 'colour250',  // secondary text
+            'text' => 'colour255',     // primary text
+            'accent' => 'colour75',    // active pane, active tab
+            'green' => 'colour114',    // running
+            'yellow' => 'colour221',   // sleeping
+            'red' => 'colour210',      // failed
         ],
-    ],
 
-    'panes' => [
+        // single, double, heavy, simple or number
+        'border_lines' => 'heavy',
+
+        // Scrollback lines kept per pane.
         'history_limit' => 6000,
-        'remain_on_exit' => true,
-        'aggressive_resize' => true,
-        'monitor_activity' => true,
-        'border_style' => 'heavy',    // heavy for bolder lines
-        'active_border_color' => 'colour75',   // Sapphire blue (Catppuccin)
-        'inactive_border_color' => 'colour238', // Dark grey
-    ],
 
-    'colors' => [
-        // Modern color scheme (Catppuccin Mocha inspired)
-        'base' => 'colour234',        // Darkest background (crust)
-        'background' => 'colour235',  // Main background (base)
-        'surface' => 'colour237',     // Surface for elevated elements
-        'foreground' => 'colour255',  // Main text (text)
-        'subtext' => 'colour250',     // Dimmed text (subtext0)
-        'overlay' => 'colour238',     // Overlay elements
+        // Seconds between status bar and pane border refreshes.
+        'status_interval' => 5,
 
-        // Accent colors (Catppuccin)
-        'sapphire' => 'colour75',     // Primary accent
-        'teal' => 'colour116',        // Secondary accent
-        'green' => 'colour114',       // Success
-        'yellow' => 'colour221',      // Warning
-        'peach' => 'colour215',       // Attention
-        'red' => 'colour210',         // Error/danger
-        'pink' => 'colour218',        // Special
-        'mauve' => 'colour141',       // Purple
-    ],
+        // Pane scrollbars while scrolling back (tmux 3.6 and newer).
+        'scrollbars' => true,
 
-    'keys' => [
-        'mode' => 'vi',
-        'prefix' => 'C-a',
-    ],
-
-    'mouse' => [
-        'enabled' => true,
+        // Prefix + this key opens the NNTmux action menu (jump to a pane, restart it,
+        // read its log, zoom). Key bindings are server-wide; set to '' for no menu.
+        'menu_key' => 'N',
     ],
 
     'paths' => [
-        'scripts' => base_path('app/Services/Tmux/Scripts'),
         'logs' => storage_path('logs/tmux'),
     ],
 
@@ -136,10 +75,5 @@ return [
         'table_counts_ttl' => (int) env('TMUX_TABLE_COUNTS_TTL', 300),
         // Seconds the per-category release counts shown in the monitor are cached.
         'category_counts_interval' => (int) env('TMUX_CATEGORY_COUNTS_INTERVAL', 300),
-    ],
-
-    'performance' => [
-        'niceness' => env('TMUX_NICENESS', 2),
-        'timeout' => env('TMUX_TIMEOUT', 300),
     ],
 ];

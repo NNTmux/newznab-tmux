@@ -15,7 +15,22 @@ use RuntimeException;
  */
 class TmuxPaneManager
 {
-    private const ROLE_OPTION = '@nntmux_role';
+    public const string ROLE_OPTION = '@nntmux_role';
+
+    /** Pane user option: the file the pane's output is piped to, for the action menu. */
+    public const string LOG_OPTION = '@nntmux_log';
+
+    /** Pane user options the theme reads to draw the state badge in the pane border. */
+    public const string STATE_OPTION = '@nntmux_state';
+
+    public const string REASON_OPTION = '@nntmux_reason';
+
+    public const string EXIT_OPTION = '@nntmux_exit';
+
+    /** Window option: a pane in the window failed; session option: the monitor's status bar summary. */
+    public const string ALERT_OPTION = '@nntmux_alert';
+
+    public const string SUMMARY_OPTION = '@nntmux_summary';
 
     protected string $sessionName;
 
@@ -28,7 +43,7 @@ class TmuxPaneManager
 
     private TmuxSessionManager $sessionManager;
 
-    /** @var array<string, array{role: string, dead: bool, exit_code: ?int, pid: int, pipe: bool, window: string}>|null */
+    /** @var array<string, array{role: string, dead: bool, exit_code: ?int, pid: int, pipe: bool, window: string, last_exit: ?int}>|null */
     private ?array $snapshot = null;
 
     public function __construct(string $sessionName)
@@ -124,11 +139,7 @@ class TmuxPaneManager
         foreach ($environment as $name => $value) {
             array_push($arguments, '-e', $name.'='.$value);
         }
-        $workerArguments = is_array($command) ? $command : [$command];
-        // tmux treats a trailing semicolon in an argv item as a command separator.
-        $workerArguments = array_map(static fn (string $argument): string => str_ends_with($argument, ';')
-            ? substr($argument, 0, -1).'\\;' : $argument, $workerArguments);
-        array_push($arguments, ...$workerArguments);
+        array_push($arguments, ...TmuxCommand::literal(is_array($command) ? $command : [$command]));
 
         $result = Process::timeout(10)->run(
             $arguments
@@ -142,6 +153,49 @@ class TmuxPaneManager
         return $this->recordResult(Process::timeout(5)->run(TmuxCommand::arguments([
             'set-option', '-t', $this->sessionManager->target(), '@nntmux_heartbeat', (string) time(),
         ])));
+    }
+
+    /**
+     * Text the status bar shows. Kept apart from the heartbeat: losing the summary is cosmetic, losing the heartbeat is not.
+     */
+    public function publishSummary(string $summary): bool
+    {
+        return $this->recordResult(Process::timeout(5)->run(TmuxCommand::sequence([
+            'set-option', '-t', $this->sessionManager->target(), self::SUMMARY_OPTION, $summary,
+        ])));
+    }
+
+    /**
+     * Flag windows whose tab should be highlighted and clear the flag on others, in one tmux call.
+     *
+     * @param  list<string>  $failing  Window IDs to flag
+     * @param  list<string>  $recovered  Window IDs to clear
+     */
+    public function markWindowAlerts(array $failing, array $recovered): bool
+    {
+        $commands = [
+            ...array_map(static fn (string $window): array => ['set-option', '-w', '-t', $window, self::ALERT_OPTION, '1'], $failing),
+            ...array_map(static fn (string $window): array => ['set-option', '-w', '-u', '-t', $window, self::ALERT_OPTION], $recovered),
+        ];
+
+        return $commands === [] || $this->recordResult(Process::timeout(5)->run(TmuxCommand::sequence(...$commands)));
+    }
+
+    /**
+     * Current size of a pane; it changes whenever a client of another size attaches.
+     *
+     * @return array{width: int, height: int}|null
+     */
+    public function paneSize(string $pane): ?array
+    {
+        $result = Process::timeout(5)->run(TmuxCommand::arguments([
+            'display-message', '-p', '-t', $this->target($pane), '#{pane_width} #{pane_height}',
+        ]));
+        if (! $result->successful() || preg_match('/^([1-9][0-9]*) ([1-9][0-9]*)$/', trim($result->output()), $size) !== 1) {
+            return null;
+        }
+
+        return ['width' => (int) $size[1], 'height' => (int) $size[2]];
     }
 
     public function heartbeatTime(): ?int
@@ -254,6 +308,23 @@ class TmuxPaneManager
         }
 
         return false;
+    }
+
+    /**
+     * Set (or, with null, unset) user options on a pane in one tmux call.
+     *
+     * @param  array<string, ?string>  $options
+     */
+    public function setPaneOptions(string $pane, array $options): bool
+    {
+        $commands = [];
+        foreach ($options as $name => $value) {
+            $commands[] = $value === null
+                ? ['set-option', '-p', '-u', '-t', $this->target($pane), $name]
+                : ['set-option', '-p', '-t', $this->target($pane), $name, $value];
+        }
+
+        return $commands === [] || $this->recordResult(Process::timeout(5)->run(TmuxCommand::sequence(...$commands)));
     }
 
     public function retainPane(string $pane): bool
@@ -407,7 +478,11 @@ class TmuxPaneManager
         $this->roleTargets = null;
     }
 
-    /** @return array<string, array{role: string, dead: bool, exit_code: ?int, pid: int, pipe: bool, window: string}> */
+    /**
+     * "exit_code" is tmux's status of a dead pane; "last_exit" is what the worker itself reported for its latest run.
+     *
+     * @return array<string, array{role: string, dead: bool, exit_code: ?int, pid: int, pipe: bool, window: string, last_exit: ?int}>
+     */
     public function paneSnapshot(): array
     {
         if ($this->snapshot !== null) {
@@ -415,18 +490,22 @@ class TmuxPaneManager
         }
         $result = Process::timeout(10)->run(TmuxCommand::arguments([
             'list-panes', '-s', '-t', $this->sessionManager->target(), '-F',
-            "#{pane_id}\t#{".self::ROLE_OPTION."}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_pid}\t#{pane_pipe}\t#{window_id}",
+            "#{pane_id}\t#{".self::ROLE_OPTION."}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_pid}\t#{pane_pipe}\t#{window_id}\t#{".self::EXIT_OPTION.'}',
         ]));
         if (! $result->successful()) {
             throw new RuntimeException("Unable to list panes for tmux session '{$this->sessionName}'.");
         }
         $panes = [];
         foreach (preg_split('/\R/', trim($result->output())) ?: [] as $line) {
-            [$id, $role, $dead, $status, $pid, $pipe, $window] = array_pad(explode("\t", $line), 7, '');
+            [$id, $role, $dead, $status, $pid, $pipe, $window, $lastExit] = array_pad(explode("\t", $line), 8, '');
             if (! preg_match('/^%[0-9]+$/', $id)) {
                 continue;
             }
-            $panes[$id] = ['role' => $role, 'dead' => $dead === '1', 'exit_code' => $status === '' ? null : (int) $status, 'pid' => (int) $pid, 'pipe' => $pipe === '1', 'window' => $window];
+            $panes[$id] = [
+                'role' => $role, 'dead' => $dead === '1', 'exit_code' => $status === '' ? null : (int) $status,
+                'pid' => (int) $pid, 'pipe' => $pipe === '1', 'window' => $window,
+                'last_exit' => ctype_digit($lastExit) ? (int) $lastExit : null,
+            ];
         }
 
         return $this->snapshot = $panes;
@@ -448,6 +527,10 @@ class TmuxPaneManager
         ])));
         if ($successful && isset($this->snapshot[$pane])) {
             $this->snapshot[$pane]['pipe'] = true;
+        }
+        if ($successful) {
+            // The pipe outlives respawns, so this stays the file the pane really writes to.
+            Process::timeout(5)->run(TmuxCommand::sequence(['set-option', '-p', '-t', $pane, self::LOG_OPTION, $file]));
         }
 
         return $successful;

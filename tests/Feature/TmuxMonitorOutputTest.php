@@ -45,6 +45,79 @@ class TmuxMonitorOutputTest extends TestCase
         $this->assertStringNotContainsString('Query Block', $display);
     }
 
+    public function test_display_is_redrawn_in_place_without_clearing_the_screen_first(): void
+    {
+        $display = $this->renderMonitor();
+
+        $this->assertStringStartsWith("\033[?2026h\033[?7l\033[H\033[K", $display);
+        $this->assertStringEndsWith("\n\033[J\033[3J\033[?7h\033[?2026l", $display);
+        $this->assertGreaterThan(10, substr_count($display, "\n"));
+        $this->assertSame(substr_count($display, "\n") - 1, substr_count($display, "\n\033[K"), 'every line must be erased before it is written');
+    }
+
+    public function test_a_frame_taller_than_the_pane_keeps_its_top_and_does_not_scroll(): void
+    {
+        $paneHeight = 12;
+
+        $display = $this->renderMonitor(paneHeight: $paneHeight);
+
+        $this->assertSame($paneHeight - 1, substr_count($display, "\n"), 'a newline on the last row would scroll the first line away');
+        $this->assertStringContainsString('Monitor Running', $display);
+        $this->assertStringContainsString('Binaries:', $display);
+        $this->assertStringNotContainsString('PP Lists', $display);
+        $this->assertStringNotContainsString("\033[J", $display);
+        $this->assertStringEndsWith("\033[3J\033[?7h\033[?2026l", $display);
+    }
+
+    public function test_table_rules_are_whole_characters_as_wide_as_the_table_columns(): void
+    {
+        $display = $this->renderMonitor();
+
+        $this->assertTrue(mb_check_encoding($display, 'UTF-8'));
+        $this->assertSame(1, preg_match('/^\033\[K\033\[38;5;\d+m(─+)\033\[0m$/mu', $display, $rule));
+        $heading = sprintf('%-16.16s %25s %25s', 'PP Lists', 'Unmatched', 'Matched');
+        $this->assertStringContainsString($heading, $display);
+        $this->assertSame(mb_strlen($heading), mb_strlen($rule[1]));
+    }
+
+    public function test_table_sizes_are_listed_one_per_line_so_they_fit_a_pane_of_any_width(): void
+    {
+        $display = $this->renderMonitor(counts: [
+            'collections_table' => 12345, 'binaries_table' => 1234567, 'parts_table' => 98765432, 'missed_parts_table' => 42,
+        ]);
+        $plain = (string) preg_replace('/\033\[[0-9;?]*[A-Za-z]/', '', $display);
+
+        $this->assertMatchesRegularExpression(
+            '/^Collections:\s+12,345\s*\nBinaries:\s+1,234,567\s*\nParts:\s+98,765,432\s*\nParts in Repair:\s+42\s*$/m',
+            $plain,
+        );
+        $this->assertDoesNotMatchRegularExpression('/^Collections\s+Binaries\s+Parts\s*$/m', $plain);
+    }
+
+    #[DataProvider('paneWidths')]
+    public function test_tables_shrink_to_the_pane_instead_of_losing_their_right_hand_column(?int $paneWidth, int $valueWidth): void
+    {
+        $display = $this->renderMonitor(paneWidth: $paneWidth);
+
+        $heading = sprintf("%-16.16s %{$valueWidth}s %{$valueWidth}s", 'PP Lists', 'Unmatched', 'Matched');
+        $this->assertStringContainsString($heading, $display);
+        $this->assertSame(1, preg_match('/^\033\[K\033\[38;5;\d+m(─+)\033\[0m$/mu', $display, $rule));
+        $this->assertSame(mb_strlen($heading), mb_strlen($rule[1]));
+        if ($paneWidth !== null && $paneWidth >= 46) {
+            $this->assertLessThanOrEqual($paneWidth, mb_strlen($heading));
+        }
+    }
+
+    /** @return iterable<string, array{?int, int}> */
+    public static function paneWidths(): iterable
+    {
+        yield 'width unknown: full size' => [null, 25];
+        yield 'wide pane: full size' => [106, 25];
+        yield '160-column terminal' => [66, 24];
+        yield '140-column terminal' => [56, 19];
+        yield 'too narrow: counts keep room for their digits' => [36, 14];
+    }
+
     public function test_display_accepts_older_monitor_state_without_optional_query_setting(): void
     {
         $this->assertStringContainsString('Monitor Running', $this->renderMonitor(omitQuerySetting: true));
@@ -109,10 +182,12 @@ class TmuxMonitorOutputTest extends TestCase
         yield 'disabled' => ['0'];
     }
 
-    private function renderMonitor(bool $omitQuerySetting = false): string
+    /** @param array<string, int> $counts */
+    private function renderMonitor(bool $omitQuerySetting = false, ?int $paneWidth = null, array $counts = [], ?int $paneHeight = null): string
     {
         $runVar = (new TmuxMonitorService)->initializeMonitor();
         $runVar['conncounts'] = ['primary' => ['active' => 0, 'total' => 0]];
+        $runVar['counts']['now'] = [...$runVar['counts']['now'], ...$counts];
         if ($omitQuerySetting) {
             unset($runVar['settings']['show_query']);
         }
@@ -123,7 +198,7 @@ class TmuxMonitorOutputTest extends TestCase
 
         ob_start();
         try {
-            $output->updateMonitorPane($runVar);
+            $output->updateMonitorPane($runVar, $paneWidth, $paneHeight);
 
             return (string) ob_get_contents();
         } finally {

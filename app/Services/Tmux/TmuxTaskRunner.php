@@ -24,6 +24,9 @@ class TmuxTaskRunner
     /** @var array<string, int> */
     private array $reportedFailures = [];
 
+    /** @var list<string>|null Windows currently flagged as failing; null until the first cycle has synced tmux. */
+    private ?array $failingWindows = null;
+
     public function __construct(string $sessionName)
     {
         $this->sessionName = $sessionName;
@@ -79,9 +82,17 @@ class TmuxTaskRunner
             return true;
         }
         $color = $this->getRandomColor();
-        $message = "echo -e \"\033[38;5;{$color}m\n{$taskName} has been disabled: {$reason}\"";
+        $message = "\033[38;5;{$color}m\n{$taskName} has been disabled: {$reason}\033[0m";
 
-        $successful = $this->paneManager->respawnPane($pane, $message);
+        // Before the message: tmux draws the "idle since" footer the instant printf exits.
+        $this->paneManager->setPaneOptions($pane, [
+            TmuxPaneManager::STATE_OPTION => 'idle',
+            TmuxPaneManager::REASON_OPTION => $reason,
+            TmuxPaneManager::EXIT_OPTION => null,
+        ]);
+
+        // An argv command needs no shell, so the escape codes print the same under dash and bash.
+        $successful = $this->paneManager->respawnPane($pane, ['printf', '%s\n', $message]);
         if ($successful) {
             $this->idleReasons[$pane] = $reason;
         }
@@ -92,16 +103,35 @@ class TmuxTaskRunner
     /**
      * Preserve the worker exit status through cooldown
      *
+     * The worker reports its own progress to the pane border (running, then
+     * sleeping, plus its exit code): the pane is respawned the moment it dies,
+     * so tmux's own exit status would be visible for a fraction of a second.
+     *
      * @param  array<string, mixed>  $options
      */
     public function buildCommand(string $baseCommand, array $options = []): string
     {
-        $command = self::CANCELLATION_TRAPS.'( '.$baseCommand.' ); nntmux_status=$?';
+        $command = self::CANCELLATION_TRAPS.$this->paneStateFunction()
+            .'nntmux_mark '.TmuxPaneManager::STATE_OPTION.' running; '
+            .'( '.$baseCommand.' ); nntmux_status=$?; '
+            .'nntmux_mark '.TmuxPaneManager::EXIT_OPTION.' "$nntmux_status"';
         if (isset($options['sleep'])) {
-            $command .= '; date +"%Y-%m-%d %T"; '.$this->buildSleepCommand((int) $options['sleep']);
+            $command .= '; nntmux_mark '.TmuxPaneManager::STATE_OPTION.' sleeping'
+                .'; date +"%Y-%m-%d %T"; '.$this->buildSleepCommand((int) $options['sleep']);
         }
 
         return $command.'; exit "$nntmux_status"';
+    }
+
+    /**
+     * Shell function that sets a user option on the pane the worker runs in; a no-op outside tmux.
+     */
+    private function paneStateFunction(): string
+    {
+        $tmux = implode(' ', array_map('escapeshellarg', TmuxCommand::arguments(['set-option', '-p', '-t'])));
+
+        return 'nntmux_mark() { if [ -n "${TMUX_PANE:-}" ]; then timeout 5 '.$tmux
+            .' "$TMUX_PANE" "$1" "$2" >/dev/null 2>&1; fi; return 0; }; ';
     }
 
     public function beginCycle(): void
@@ -115,6 +145,33 @@ class TmuxTaskRunner
                 ]);
                 $this->reportedFailures[$pane] = $state['pid'];
             }
+        }
+        $this->highlightFailingWindows();
+    }
+
+    /**
+     * Turn the tab of a window red while one of its workers reports a failed run.
+     * tmux is only called when the set of failing windows changes.
+     */
+    private function highlightFailingWindows(): void
+    {
+        $windows = [];
+        foreach ($this->paneManager->paneSnapshot() as $state) {
+            if (preg_match('/^@[0-9]+$/', $state['window']) !== 1) {
+                continue;
+            }
+            $failed = ($state['last_exit'] ?? 0) !== 0 || ($state['dead'] && ($state['exit_code'] ?? 0) !== 0);
+            $windows[$state['window']] = ($windows[$state['window']] ?? false) || $failed;
+        }
+        $failing = array_keys(array_filter($windows));
+        sort($failing);
+        if ($failing === $this->failingWindows) {
+            return;
+        }
+
+        $recovered = array_values(array_diff(array_keys($windows), $failing));
+        if ($this->paneManager->markWindowAlerts($failing, $recovered)) {
+            $this->failingWindows = $failing;
         }
     }
 
