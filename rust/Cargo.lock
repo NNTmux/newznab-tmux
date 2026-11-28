@@ -880,6 +880,8 @@ name = "nntmux-binaries"
 version = "0.1.0"
 dependencies = [
  "nntmux-core",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
