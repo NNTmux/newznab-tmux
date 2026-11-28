@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/nntmux-core",
     "crates/nntmux-binaries",
+    "crates/nntmux-releases",
     "crates/nntmux-indexer",
 ]
 
@@ -29,6 +30,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 nntmux-core = { path = "crates/nntmux-core" }
 nntmux-binaries = { path = "crates/nntmux-binaries" }
+nntmux-releases = { path = "crates/nntmux-releases" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

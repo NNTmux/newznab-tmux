@@ -84,14 +84,23 @@ Status key: [ ] pending  [~] in progress  [x] done
       entry, .github/workflows/rust.yml, mise.toml.
     Parity fixtures (issue #2, in progress): `rust:export-parity-fixtures`
       (+ PHPUnit test) records PHP results in tests/Fixtures/rust-parity/ and
-      nntmux-binaries/tests/parity.rs replays them. Covered: file counter,
-      binary identity hash, collection hash, and regex-backed collection
-      naming over all 602 seeded collection_regexes (771 documented example
-      subjects). The export runs on a scratch SQLite DB with the array cache
-      and reseeds the regex table, so it never touches a real database.
-      NOT covered yet: PHP's generic cleaner (regex ids -10/-20; Rust only
-      checks that no DB regex matched), release naming/searchname/isrenamed,
+      the Rust replay tests check them. Covered: file counter, binary identity
+      hash, collection hash, regex-backed collection naming (602 seeded
+      collection_regexes, 771 documented example subjects, in
+      nntmux-binaries/tests/parity.rs), and the regex stage of release naming
+      (1157 seeded release_naming_regexes, 1366 example subjects, in
+      nntmux-releases/tests/parity.rs). The regex engine lives in
+      nntmux-core::naming_regex. The export runs on a scratch SQLite DB with
+      the array cache and reseeds both regex tables, so it never touches a
+      real database.
+      NOT covered yet: PHP's generic cleaners (collection ids -10/-20 and
+      release fallbacks; Rust only checks that no DB regex matched), the
+      predb and request-id stages of releaseCleaner(), searchname/isrenamed,
       categorization (to be split into its own issue), NZB XML.
+      OPEN QUESTION: release_naming_regexes row 1131
+      (`^korea\.binaries\.music\.videos)$`, enabled) has an unbalanced `)`.
+      SQLite treats it as no match; MariaDB may reject the whole REGEXP query.
+      Needs a check against a real MariaDB before anyone relies on it.
     NOTES: pcre2 is linked statically (no libpcre2 needed at runtime; only
       CA certificates). Utf8::clean's invalid-UTF-8 path is an unverified
       approximation (Latin-1) until PHP fixtures exist. PCRE caught a real
