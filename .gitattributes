@@ -52,4 +52,8 @@ Dockerfile		-binary text
 /deploy/** -binary text eol=lf
 .env.example -binary text eol=lf
 /tests/Fixtures/rapidyenc-abi.c -binary text eol=lf
+# Rust indexer sources and local toolchain pins are reviewable text.
+/rust/** -binary text eol=lf
+/mise.toml -binary text eol=lf
+/docs/*.txt -binary text eol=lf
 /tests/Fixtures/rust-parity/** -binary text eol=lf

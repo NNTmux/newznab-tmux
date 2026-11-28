@@ -1,0 +1,294 @@
+NNTmux: Kubernetes CronJobs + Rust indexer
+==========================================
+Branch: feat/rust
+Last updated: 2026-11-28
+
+Goal (from the request)
+-----------------------
+1. Deploy NNTmux into a Kubernetes cluster and run the indexing jobs as CronJobs.
+2. Port those jobs to Rust.
+
+
+Decisions made
+--------------
+- Rust scope, phase 1: the NNTP "hot path" only: binaries, backfill, releases
+  (header fetch, collection building, release creation, NZB writing).
+  Postprocess (add/nfo/tv/ani/mov/ama), fix-names, remove-crap, web, Horizon,
+  scheduler and the IRC scraper stay in PHP/Laravel.
+- REVISED (2026-11-28): the PHP jobs and the existing deploy/k8s manifests
+  are NOT touched or removed. All Rust work lives in the new top-level rust/
+  directory. Rust jobs are added next to the PHP ones later (M7) as an
+  opt-in kustomize component; nothing is converted or deleted.
+- Kubernetes shape (applies to the Rust jobs when they exist): every indexing
+  job is a CronJob (binaries/releases every minute, concurrencyPolicy:
+  Forbid). The schedule:run loop Deployment stays as is.
+- Rust shares the live MariaDB schema with PHP. No new tables except one
+  outbox (search_index_outbox). No schema changes to collections / binaries /
+  parts.
+- PHP stays the rollback path. Kubernetes switches roles to Rust through a
+  kustomize component; removing that component switches back.
+- Rust reproduces current PHP behaviour exactly, including known quirks,
+  verified with golden parity fixtures exported from PHP. Quirks are listed
+  and fixed later in both codebases.
+
+
+What already existed when we started
+------------------------------------
+deploy/k8s/ (untracked) is a working Kustomize overlay:
+  - Deployments: nntmux-web (FrankenPHP), nntmux-horizon, nntmux-scheduler
+    (schedule:run loop), nntmux-binaries (multiprocessing:safe binaries loop),
+    nntmux-releases (multiprocessing:releases loop), nntmux-irc (0 replicas).
+  - CronJobs (Forbid): nntmux-backfill (*/10), nntmux-postprocess-{add,nfo,
+    tv,ani,mov,ama} (*/5), nntmux-fix-names (*/5), nntmux-remove-crap (*/5).
+  - ConfigMap, Secret (placeholders), RWX PVC (storage, covers, install
+    subPaths), Ingress, Namespace.
+  - MariaDB, Redis and Manticore/Elasticsearch are external (not in overlay).
+  - Tmux must stay off (settings "running" = off) inside the cluster.
+
+No Rust code existed yet.
+
+Rough size of the PHP behind the jobs (lines):
+  Binaries 5.1k, Backfill 0.4k, Releases 3.5k, NameFixing 10k,
+  Categorization 4.5k, AdditionalProcessing 11k, TvProcessing 5.5k,
+  Runners 1.4k, NNTP 1.4k, Yenc 0.4k.
+A full port of everything would be a multi-month rewrite, which is why
+phase 1 is limited to the hot path.
+
+
+Tasks (milestones)
+------------------
+Status key: [ ] pending  [~] in progress  [x] done
+
+[-] M0  CANCELLED: converting the PHP loop Deployments to CronJobs. The PHP
+    jobs stay exactly as they are. (Original notes kept below for reference.)
+    - Replace the loop Deployments in deploy/k8s/binaries.yaml and
+      deploy/k8s/releases.yaml with CronJobs running
+      `multiprocessing:safe binaries` and `multiprocessing:releases`:
+      schedule "* * * * *", concurrencyPolicy Forbid,
+      startingDeadlineSeconds 120, activeDeadlineSeconds 1800.
+    - Move the repeated pod spec (env, volumes, resources) into a shared
+      kustomize patch so the CronJobs stop duplicating it.
+    - Drop NNTMUX_BINARIES_SLEEP / NNTMUX_RELEASES_SLEEP from the ConfigMap.
+    - Update deploy/k8s/README.md: pause with `suspend: true`, schedules are
+      UTC, NNTP connection budget.
+
+[~] M1  Rust foundation (rust/ Cargo workspace)
+    DONE so far (cargo test: 35 passing, clippy -D warnings and fmt clean):
+      rust/Cargo.toml + rust-toolchain.toml (1.99.1), crates nntmux-core
+      (env/config/db, php_regex over pcre2, utf8, text, hashing),
+      nntmux-binaries (subject parse, part validation, file counter,
+      article range), nntmux-indexer (clap CLI: `check` works; groups-update,
+      binaries, backfill, releases, part-repair honour the admin run toggles
+      and then fail with "not implemented", so a CronJob never silently
+      succeeds), rust/Dockerfile, rust/.dockerignore, root .dockerignore
+      entry, .github/workflows/rust.yml, mise.toml.
+    NOT DONE: parity fixture exporter (`rust:export-parity-fixtures` artisan
+      command + PHPUnit test) - needs host PHP to write and verify.
+    NOTES: pcre2 is linked statically (no libpcre2 needed at runtime; only
+      CA certificates). Utf8::clean's invalid-UTF-8 path is an unverified
+      approximation (Latin-1) until PHP fixtures exist. PCRE caught a real
+      PHP quirk: two leading spaces defeat the "Usenet Index Post" exclusion.
+    - Crates: nntmux-core (config, DB, PCRE, UTF-8), nntmux-nntp,
+      nntmux-binaries, nntmux-releases, binary nntmux-indexer with clap
+      subcommands: groups-update, binaries, backfill, releases,
+      part-repair <group>.
+    - Stack: tokio, sqlx (MySQL/MariaDB), pcre2 (same engine as PHP; needed
+      for lookarounds/backreferences), flate2, tokio-rustls, quick-xml,
+      sha1 / md-5, uuid v4, tracing (JSON logs to stdout), clap.
+    - Config: same env keys as Laravel (DB_*, NNTP_*, NNTP_*_A,
+      NNTP_COMPRESSED_HEADERS, USE_ALTERNATE_NNTP_SERVER, SSL_*,
+      PATH_TO_NZBS, CBP_*, NN_MULTIPROCESSING_MAX_CHILD_TIME) plus the
+      singleton rows in ingestion_configurations, tmux_configurations and
+      processing_runtime_states. (Settings::settingValue() no longer exists;
+      it was replaced by ConfigurationProvider.)
+    - Honour the Admin run toggles in tmux_configurations (binaries /
+      backfill / releases). A disabled role exits 0, so Admin can pause
+      Kubernetes jobs too.
+    - php_regex helper: parse PHP-delimited patterns (/.../ui, #...#i,
+      trailing whitespace) into PCRE2 flags; implement
+      RegexService::_matchRegex() semantics (named groups sorted by key,
+      skip reqid|parts keys, concatenate).
+    - utf8_clean port of app/Support/Utf8.php (encoding_rs).
+    - Parity harness: new artisan command `rust:export-parity-fixtures`
+      writes JSONL golden cases to tests/Fixtures/rust-parity/; Rust tests
+      replay them; a PHPUnit test covers the exporter.
+    - rust/Dockerfile: multi-stage, debian:bookworm-slim + libpcre2-8-0 +
+      CA certs, runs as uid 33 (www-data) so NZBs on the PVC match.
+    - Add rust/ and target/ to .dockerignore (PHP image unchanged).
+    - CI: .github/workflows/rust.yml (fmt, clippy -D warnings, test, image
+      build).
+
+[ ] M2  NNTP client (nntmux-nntp)
+    - TLS/TCP connect (5s connect timeout, socket timeout), AUTHINFO,
+      LIST ACTIVE, GROUP, LIST OVERVIEW.FMT (cached per connection),
+      XOVER/OVER.
+    - XFEATURE COMPRESS GZIP: zlib inflate with sync flush; the read ends
+      only after stream end AND ".\r\n" in the trailing bytes.
+    - Retry XOVER once without compression on failure; nntp_retries with
+      backoff (PHP skips its sleep on connect errors, Rust fixes that);
+      411 "no such group" marks the group inactive.
+    - One connection per worker task, bounded by binary_threads /
+      backfill_threads.
+    - Tests against a tokio mock server (fixtures modelled on
+      tests/Unit/NNTPCompressedOverviewTest.php).
+    - XZVER is not used anywhere; yEnc is only for BODY (postprocess), so
+      neither is needed for phase 1.
+
+[ ] M3  Binaries (mirrors BinariesRunner::safeBinaries())
+    - groups-update: refresh short_groups (same as `groups:update`).
+    - Range split: count = their_last - our_last - 20000; <= max_messages*2
+      goes through the update-headers path; otherwise a part-repair job plus
+      max_messages-sized get-range jobs (capped by max_headers_per_iteration).
+      New groups use calculateNewGroupRange.
+    - Header pipeline (HeaderParser): subject regex
+      /^\s*(?!Usenet Index Post)(.+?)\s+\((\d+)\/(\d+)\)/, append " yEnc" if
+      missing, blacklist/whitelist (binaryblacklist, msgcol 1/2/3, daily
+      last_activity stamp), part validation (partnumber > 0, message-id
+      non-empty, <=255 bytes, printable ASCII), Xref cross-post ownership,
+      SubjectFileCounter, collection_regexes (group filter with MariaDB
+      REGEXP), then CollectionsCleaningService::generic() fallback
+      (ids -10 / -20).
+    - Exact hashes:
+        collectionhash = raw sha1(collection_name . totalfiles)  (20 bytes)
+        binaryhash     = raw md5("file:" . filenumber) when filenumber > 0,
+                         else raw md5("subject:" . lower(ws(subject))
+                                      . "\0poster:" . lower(ws(from)))
+    - Storage (HeaderStorageService): chunked transactions (CBP_HEADER_CHUNK_SIZE
+      / CBP_SQL_CHUNK_SIZE, default 500); collections upsert with RETURNING,
+      FOR UPDATE id lock, collection_groups INSERT IGNORE, binaries upsert
+      with GREATEST(totalparts), parts INSERT IGNORE with the prefer rule
+      (message-id, then larger size, then lower number), aggregate refresh
+      SQL (currentparts/partsize/partcheck, filesize/filecheck=3,
+      last_seen_at); transient-lock retry (1205/1213/1020/40001, up to 10).
+    - missed_parts recording, part repair ranges and attempts cleanup.
+    - Group cursor updates (GetArticleRange::updateGroupRecords,
+      updateGroupAfterScan); write processing_runtime_states.last_binary_run_at
+      (releases uses it for the stuck-collection cutoff).
+
+[ ] M4  Backfill (mirrors BackfillRunner::safeBackfill())
+    - Group pick: backfill_order (1..6), backfill_days_mode
+      (per-group backfill_target or safe_backfill_date), one group per run.
+    - Descending get-range jobs sized by backfill_quantity * threads.
+    - daytopost binary search: local parts.number lookup first, then a
+      single-article XOVER, with randomized step-away on missing articles.
+    - first_record / first_record_postdate updates, disable_backfill_group.
+    - Reuses the M3 scan and storage code in "backfill" mode.
+
+[ ] M5  Releases stages 1-5 (mirrors ProcessReleasesCommand)
+    Per-group tasks bounded by release_threads, then one global pass.
+    1. Stuck-collection delete, then reconcileIncompleteCollections (both
+       passes, nzbsplit_require_complete_sets hold). If
+       CBP_OBFUSCATED_ENABLED=true, refuse to run with a clear error until
+       the obfuscated-upload assembler is ported.
+    2. Sized promotion (filecheck 2 -> 3).
+    3. Unwanted deletes: par2-only, zero-byte, min/max size, min files.
+    4. Release creation loop (max_releases_created, default 1000):
+       - Naming chain (ReleaseCleaningService): NzbSplit unwrap, predb title
+         scan, requestid lookup, release_naming_regexes, town / teevee /
+         generic; predb exact match through MariaDB predb title/filename
+         with PredbMatchGuard rules (instead of the search engine); the five
+         NameFixing subject cleaners (HouseOfUsenet, ArtOfUsenet,
+         QuotedFilename, SpamPrefixed, CategoryPrefixed);
+         ReversedNameDetectorService; Utf8::clean.
+       - Categorization: port CategorizationPipeline and its 10 pipes
+         (Misc p1, GroupName p5, Xxx p10, Tv p20, Movie p25, Pc p30,
+         Console p35, Music p40, Book p45, MiscSafetyNet p100), plus
+         ReleaseContext, DetectsHashedNames, ObfuscatedSubjectExtractor
+         (~4k lines of pure logic, needs pcre2 for lookarounds).
+       - Dedupe (ReleaseDuplicateFinder, +/-5% size band).
+       - Insert release and atomically claim the collection
+         (filecheck 3 -> 4, releases_id), then release_regexes and
+         releases_groups (auto-insert unknown groups as inactive).
+         guid = UUID v4, leftguid = first char; passwordstatus, haspreview -1,
+         nfostatus -1, nzbstatus 0, isrenamed, iscategorized 1, predb_id.
+       - NZB writer (NzbService), byte-for-byte: XML declaration, newzBin
+         DOCTYPE, "NZB Generated by" comment with PHP date format
+         'F j, Y, g:i a O', <meta type="category">Parent >Child</meta>,
+         meta name, files ordered by collections_id/name/id, groups,
+         segments ordered by partnumber with message-id normalization;
+         gzip level 7; guid sharding by nzb_split_level (max 32);
+         temp file + rename; dirs 02775, file 0777; claim/lease via
+         nzb_creation_claimed_at; release_nzb_creation_failures; delete
+         after 3 transient failures.
+       - Insert the release id into search_index_outbox after the insert
+         and after nzbstatus = 1.
+    5. Retention and orphan cleanup (deleteFinishedAndOrphans, orphan
+       cursors matching the PHP cbp:orphan_* keys).
+
+[ ] M6  PHP glue (small, tested)
+    - Migration: search_index_outbox (id, release_id, operation, created_at).
+    - Artisan `search:sync-pending {--limit=}`: drains the outbox through
+      Search::updateRelease() / deleteRelease() (same pattern as
+      nntmux:search-repair). This keeps both search drivers (Manticore and
+      Elasticsearch) owned by PHP.
+    - Artisan `releases:end-work`: wraps stage 6 of ProcessReleasesCommand
+      (runPostProcessingTasks: group/retention/password/cross-post/category
+      deletes, categorizing leftover OTHER_MISC), because those deletes
+      touch NZBs, images and search docs that PHP owns.
+    - Feature tests for both commands; Pint, PHPStan, php -l.
+    - Update AGENTS.md and record a .ai/rules entry for the Rust/PHP schema
+      contract. Add any new env keys to .env.example.
+
+[ ] M7  Kubernetes cutover
+    - Kustomize component deploy/k8s/components/rust-indexer/: patches the
+      binaries, backfill and releases CronJobs to the nntmux-rust image and
+      `nntmux-indexer <cmd>`; adds CronJobs nntmux-search-sync (PHP, every
+      minute) and nntmux-releases-end-work (PHP, every 10 minutes).
+    - PHP base stays the default. Enabling Rust = one line in
+      deploy/k8s/kustomization.yaml; removing it rolls back.
+    - Shadow run first: `nntmux-indexer releases --dry-run --diff` computes
+      names/categories for live collections and logs mismatches.
+    - Cut over one role at a time: binaries, then backfill, then releases.
+
+
+Risks to watch
+--------------
+- PCRE parity: /u on invalid UTF-8, MariaDB REGEXP case rules, DB regexes
+  with delimiters/modifiers and a few malformed seeded patterns.
+- Utf8::clean uses mb_convert_encoding with mb_list_encodings(); exact
+  parity of that charset sniffing is hard.
+- Byte-level strrev / strtolower / strlen in the name cleaners.
+- PHP quirks to replicate (then fix later), e.g. generic_town() returns a
+  string, so the cleaned name is discarded and isrenamed is set.
+- Search index is written twice in PHP (after insert and after
+  nzbstatus = 1); Rust uses the outbox for both.
+- PHP and Rust must never run the same role at the same time; tmux must
+  stay off in the cluster.
+- NNTP budget: binary_threads + backfill_threads + nfothreads must stay at
+  or below NNTP_CONNECTIONS.
+- RWX storage is required for the PVC (web and workers share it).
+
+
+Local environment notes (found while starting M0)
+-------------------------------------------------
+- Rust 1.99.0 is installed via rustup but there is no default toolchain;
+  the workspace should pin it (rust-toolchain.toml) or use
+  `cargo +1.99.0`.
+- `php` is not installed on the WSL host and no Sail containers are
+  running, so PHP tests, Pint and PHPStan need either a host PHP 8.5 install
+  or `make up` (Sail) before the M1/M6 PHP pieces can be verified.
+- kubectl 1.26 is available (mise); a standalone kustomize binary is not
+  (`kubectl kustomize` can render the overlay).
+- docker is available.
+
+
+Key reference files
+-------------------
+deploy/k8s/*                                   existing overlay
+app/Services/Runners/{BaseRunner,BinariesRunner,BackfillRunner,ReleasesRunner}.php
+app/Services/NNTP/NNTPService.php
+app/Services/Binaries/ (HeaderParser, HeaderStorageService, CollectionHandler,
+                        BinaryHandler, PartHandler, MissedPartHandler,
+                        CrossPostOwnership)
+app/Services/Backfill/BackfillService.php
+app/Services/{BlacklistService,RegexService,XrefService,
+              CollectionsCleaningService,ReleaseCleaningService,
+              ReleaseCreationService,ReleaseProcessingService}.php
+app/Services/Releases/ReleaseDuplicateFinder.php
+app/Services/Nzb/{NzbService,NzbCreationCandidateQuery}.php
+app/Services/Categorization/
+app/Services/NameFixing/ (cleaners, NzbSplitUnwrapper, ReversedNameDetectorService)
+app/Support/{Utf8,SubjectFileCounter}.php
+app/Support/Configuration/IngestionConfigurationData.php
+app/Console/Commands/{ProcessReleasesCommand,NntmuxSearchRepair}.php
+database/schema/mysql-schema.sql
