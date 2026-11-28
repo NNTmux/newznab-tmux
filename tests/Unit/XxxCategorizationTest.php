@@ -18,6 +18,7 @@ use App\Services\Categorization\Pipes\PcPipe;
 use App\Services\Categorization\Pipes\TvPipe;
 use App\Services\Categorization\Pipes\XxxPipe;
 use App\Services\Categorization\ReleaseContext;
+use App\Services\NameFixing\Extractors\ObfuscatedSubjectExtractor;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -261,6 +262,109 @@ class XxxCategorizationTest extends TestCase
     public function test_jav_requires_positive_identification(string $releaseName): void
     {
         $this->assertNotSame(Category::XXX_JAV, $this->runPipeline($releaseName)->bestResult->categoryId);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function adultGroupJavCodesProvider(): array
+    {
+        return [
+            'known label' => ['CAWB.082.1080p'],
+            'tag joined to the code' => ['SNIS.872_LTX.1080p'],
+            'code followed by a title' => ['MIDA.459.The.Ultimate.Naked.Maid.1080p'],
+            'resolution the HD check does not know' => ['CEMD.918.1088p'],
+            'UHD' => ['SNOS.192.2160p'],
+            'label that is an everyday word' => ['LOVE.234.720p'],
+            'label unknown to the list' => ['ZZZZ.082.1080p'],
+            'content id without a separator' => ['dasd00154.1080p'],
+        ];
+    }
+
+    #[DataProvider('adultGroupJavCodesProvider')]
+    public function test_product_codes_in_adult_groups_are_jav_as_posted_and_as_the_pipeline_normalizes_them(string $releaseName): void
+    {
+        $normalizedName = (new ObfuscatedSubjectExtractor)->extract($releaseName) ?? $releaseName;
+
+        foreach ([$releaseName, $normalizedName] as $name) {
+            $this->assertSame(
+                Category::XXX_JAV,
+                $this->runPipeline($name, 'alt.binaries.erotica.sheep')->bestResult->categoryId,
+                "Wrong category for: {$name}"
+            );
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function knownJavLabelsProvider(): array
+    {
+        return [
+            'dotted code' => ['MIDE.767.1080p'],
+            'code as the pipeline normalizes it' => ['MIDE 767 1080p'],
+            'hyphenated code of a label added from production' => ['CAWB-073.1080p'],
+        ];
+    }
+
+    #[DataProvider('knownJavLabelsProvider')]
+    public function test_known_jav_labels_are_recognized_outside_adult_groups(string $releaseName): void
+    {
+        $this->assertSame(Category::XXX_JAV, $this->runPipeline($releaseName)->bestResult->categoryId);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function adultGroupNonJavReleasesProvider(): array
+    {
+        return [
+            'dated site clip with a four-digit year' => ['Men.2026.11.13.TY.Santana.Brex.Boogie.1080p'],
+            'film with a year' => ['Milf.2026.1080p.Tagalog.WEB-DL.HEVC.x265-BONE'],
+            'dated site clip with a two-digit year' => ['MissaX.23.12.24.Charlie.Forde.I.Did.This.For.You.XXX.1080p.HEVC.x265'],
+            'numbered western clip with its date' => ['WUNF 203 - Emma Hix - 2016-12-03'],
+            'site name ending in digits' => ['Trans500 - Bella and Mariana Pink 2wice the Love 1080p'],
+        ];
+    }
+
+    #[DataProvider('adultGroupNonJavReleasesProvider')]
+    public function test_dated_and_western_clips_in_adult_groups_are_not_jav(string $releaseName): void
+    {
+        $normalizedName = (new ObfuscatedSubjectExtractor)->extract($releaseName) ?? $releaseName;
+
+        foreach ([$releaseName, $normalizedName] as $name) {
+            $this->assertNotSame(
+                Category::XXX_JAV,
+                $this->runPipeline($name, 'alt.binaries.erotica.sheep')->bestResult->categoryId,
+                "Wrong category for: {$name}"
+            );
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function codeShapedNamesOutsideAdultGroupsProvider(): array
+    {
+        return [
+            'unknown label' => ['ZZZZ.082.1080p'],
+            'label word inside a TV title' => ['Pawn.Stars.1201.720p.HDTV.x264-GRP'],
+            'label word followed by a year' => ['STARS.2024.1080p.WEB-DL.x264-GRP'],
+        ];
+    }
+
+    #[DataProvider('codeShapedNamesOutsideAdultGroupsProvider')]
+    public function test_code_shaped_names_outside_adult_groups_are_not_jav(string $releaseName): void
+    {
+        $normalizedName = (new ObfuscatedSubjectExtractor)->extract($releaseName) ?? $releaseName;
+
+        foreach ([$releaseName, $normalizedName] as $name) {
+            $this->assertNotSame(
+                Category::XXX_JAV,
+                $this->runPipeline($name, 'alt.binaries.teevee')->bestResult->categoryId,
+                "Wrong category for: {$name}"
+            );
+        }
     }
 
     public function test_french_movie_release_stays_in_movies_foreign(): void
