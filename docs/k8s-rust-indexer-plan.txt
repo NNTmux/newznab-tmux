@@ -97,10 +97,16 @@ Status key: [ ] pending  [~] in progress  [x] done
       release fallbacks; Rust only checks that no DB regex matched), the
       predb and request-id stages of releaseCleaner(), searchname/isrenamed,
       categorization (to be split into its own issue), NZB XML.
-      OPEN QUESTION: release_naming_regexes row 1131
+      RESOLVED: release_naming_regexes row 1131
       (`^korea\.binaries\.music\.videos)$`, enabled) has an unbalanced `)`.
-      SQLite treats it as no match; MariaDB may reject the whole REGEXP query.
-      Needs a check against a real MariaDB before anyone relies on it.
+      Checked on mariadb:11.4.8 (the deploy/cloud pin) with all 1157 fixture
+      rows and the RegexService::_fetchRegex() query: a bad pattern read from
+      a column evaluates to NULL with no error or warning, so the row is
+      skipped and the query succeeds, same as SQLite and the Rust engine.
+      (A bad pattern written as a constant does raise error 1139.) Not run
+      against a live database. The row's group_regex is probably a typo for
+      `^korea\.binaries\.music\.videos$`; fixing it would make the row start
+      matching, so that is a separate decision.
     NOTES: pcre2 is linked statically (no libpcre2 needed at runtime; only
       CA certificates). Utf8::clean's invalid-UTF-8 path is an unverified
       approximation (Latin-1) until PHP fixtures exist. PCRE caught a real
@@ -135,7 +141,28 @@ Status key: [ ] pending  [~] in progress  [x] done
     - CI: .github/workflows/rust.yml (fmt, clippy -D warnings, test, image
       build).
 
-[ ] M2  NNTP client (nntmux-nntp)
+[~] M2  NNTP client (nntmux-nntp)
+    DONE so far (cargo test: 31 nntp tests passing against a scripted
+      TCP server, clippy -D warnings and fmt clean):
+      TLS/TCP connect (5s connect timeout, socket timeout on every read
+      and write), AUTHINFO USER/PASS, GROUP, LIST ACTIVE, LIST
+      OVERVIEW.FMT (cached per connection), XOVER.
+      XFEATURE COMPRESS GZIP with a streaming zlib inflate; the body ends
+      only after stream end AND ".\r\n" after it.
+      XOVER retried once on a new connection without compression when the
+      compressed body is corrupt; a lost connection reconnects and
+      reselects the group. XFEATURE refusal is remembered per connection.
+      nntp_retries with a 400ms backoff on every retry (PHP skips the
+      sleep on connect errors).
+      Commands are checked for CR/LF and whitespace before sending.
+    NOT in M2 (by design):
+      - 411 marks the group inactive: the caller does that (M3).
+      - OVER is not used; PHP only sends XOVER.
+      - SSL_CAPATH is refused loudly. The CA bundle is webpki-roots unless
+        SSL_CAFILE is set; PHP uses the system store, so a deployment that
+        relies on a private system CA must set SSL_CAFILE.
+      - One connection per worker task, sized by binary_threads /
+        backfill_threads (the pool itself is M3/M4).
     - TLS/TCP connect (5s connect timeout, socket timeout), AUTHINFO,
       LIST ACTIVE, GROUP, LIST OVERVIEW.FMT (cached per connection),
       XOVER/OVER.

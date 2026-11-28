@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/nntmux-core",
     "crates/nntmux-binaries",
+    "crates/nntmux-nntp",
     "crates/nntmux-releases",
     "crates/nntmux-indexer",
 ]
@@ -17,19 +18,25 @@ publish = false
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive", "env"] }
+flate2 = "1"
 md-5 = "0.10"
 pcre2 = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "mysql", "chrono", "derive"] }
 thiserror = "2"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+webpki-roots = "1"
 
 nntmux-core = { path = "crates/nntmux-core" }
 nntmux-binaries = { path = "crates/nntmux-binaries" }
+nntmux-nntp = { path = "crates/nntmux-nntp" }
 nntmux-releases = { path = "crates/nntmux-releases" }
 
 [workspace.lints.rust]

@@ -1,0 +1,23 @@
+[package]
+name = "nntmux-nntp"
+description = "NNTP client for the NNTmux Rust indexer, ported from App\\Services\\NNTP\\NNTPService."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2.workspace = true
+nntmux-core.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net"] }
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "net", "time", "macros", "rt-multi-thread"] }
