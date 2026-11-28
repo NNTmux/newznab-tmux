@@ -48,3 +48,5 @@ deploy/cloud/*
 !deploy/cloud/configure.php
 !deploy/cloud/health.php
 !deploy/cloud/process-health.php
+# The Rust indexer has its own image (rust/Dockerfile); keep it out of the PHP image.
+rust/

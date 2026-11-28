@@ -1,0 +1,12 @@
+# Local toolchain for NNTmux development (https://mise.jdx.dev).
+# Run `mise install` in the repo root to install everything below.
+#
+# PHP is built from source by mise. Install the build dependencies first:
+#   sudo apt install re2c libcurl4-openssl-dev libsodium-dev libzip-dev \
+#     libpng-dev libjpeg-dev libwebp-dev libfreetype-dev libsqlite3-dev \
+#     libonig-dev libargon2-dev libbz2-dev libxml2-dev libicu-dev libssl-dev
+
+[tools]
+php = "8.5"
+rust = "1.99.1"
+kustomize = "5.8.3"
