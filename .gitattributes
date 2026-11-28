@@ -52,3 +52,4 @@ Dockerfile		-binary text
 /deploy/** -binary text eol=lf
 .env.example -binary text eol=lf
 /tests/Fixtures/rapidyenc-abi.c -binary text eol=lf
+/tests/Fixtures/rust-parity/** -binary text eol=lf

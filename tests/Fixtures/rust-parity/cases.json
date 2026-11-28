@@ -1,0 +1,24 @@
+{
+    "description": "Subjects as HeaderParser passes them to the cleaners (matches[1], with ' yEnc' appended). Regenerate the JSONL files with: php artisan rust:export-parity-fixtures",
+    "cases": [
+        {"subject": "[047/112] \"79AkCnv41irNMD4objHSnKpPcMfU.part046.rar\" yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "(025/104) - P2H - \"7HXN86Z35492PR.part024.rar\" - 4,81 GB - Z9F6KN7SXRCY845 yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "Some.Post 3 of 12 \"file.rar\" yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "Some.Post (3-12) \"file.rar\" yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "DOA-OEEANBRN[-039/102] - \"DOA-OEEANBRN.part038.rar\" yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "DOA-OEEANBRN[-001/102] - \"DOA-OEEANBRN.par2\" yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "Manfred Mann's Earth Band 1 - nightsteff [062/ 115] \"1973 - Messin'.part04.rar\" yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "\"4daf2a7aff25c4c5a40003d64d68eee3\" yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "Show.S01E02.1080p.WEB-DL.x264-GRP [01/10] - \"show.nfo\" 12.3 KB yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "Movie.Title.2020.720p.BluRay [12/50] - \"movie.r12\" yEnc", "group": "alt.binaries.test", "from": "other@example.com"},
+        {"subject": "Movie.Title.2020.720p.BluRay [13/50] - \"movie.r13\" yEnc", "group": "alt.binaries.test", "from": "other@example.com"},
+        {"subject": "Café Olé - Ünïcode Post (1/3) \"título.rar\" yEnc", "group": "alt.binaries.test", "from": "Ünï <u@example.com>"},
+        {"subject": "Some Post \"file.rar\" (1/2)", "group": "alt.binaries.test", "from": "UPPER@Example.com"},
+        {"subject": "Artist - Album [03/12] - \"01 Track.mp3\" yEnc", "group": "alt.binaries.mp3.test", "from": "poster <poster@example.com>"},
+        {"subject": "Artist - Album [04/12] - \"02 Track.mp3\" yEnc", "group": "alt.binaries.mp3.test", "from": "poster <poster@example.com>"},
+        {"subject": "Audiobook Title - Chapter 1 (1/8) \"ch1.mp3\" yEnc", "group": "alt.binaries.sounds.audiobooks", "from": "poster <poster@example.com>"},
+        {"subject": "Some Post [01/02] - \"a.rar\" yEnc   (1/2)", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "  leading spaces [1/2] \"x.rar\" yEnc", "group": "alt.binaries.test", "from": "poster <poster@example.com>"},
+        {"subject": "", "group": "alt.binaries.test", "from": ""}
+    ]
+}
