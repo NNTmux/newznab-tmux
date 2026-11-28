@@ -6,8 +6,10 @@ namespace App\Console\Commands;
 
 use App\Services\Binaries\BinaryHandler;
 use App\Services\CollectionsCleaningService;
+use App\Services\RegexService;
 use App\Support\SubjectFileCounter;
 use Database\Seeders\CollectionRegexesTableSeeder;
+use Database\Seeders\ReleaseNamingRegexesTableSeeder;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -22,10 +24,10 @@ use RuntimeException;
  * Records what the PHP ingest pipeline does for a fixed set of subjects, so the
  * Rust indexer (`rust/`) can be tested against the same answers.
  *
- * Inputs are `cases.json` plus one case per example subject documented in the
- * seeded `collection_regexes`; outputs are one JSONL file per stage.
+ * Inputs are `cases.json` plus the example subjects the seeded regexes document;
+ * outputs are one JSONL file per stage.
  *
- * The export reseeds `collection_regexes` before it runs, so it only works on a
+ * The export reseeds both regex tables before it runs, so it only works on a
  * throwaway SQLite database and with the array cache (a shared cache could serve
  * regex lists that were stored for a different database). That keeps the output
  * independent of whatever regexes an installation has edited or added.
@@ -42,20 +44,30 @@ class RustParityExportFixtures extends Command
 
     private const string COLLECTION_REGEXES = 'collection_regexes.jsonl';
 
+    private const string SEEDED_RELEASE_NAMES = 'seeded_release_names.jsonl';
+
+    private const string RELEASE_NAMING_REGEXES = 'release_naming_regexes.jsonl';
+
     private const string BINARY_IDENTITY = 'binary_identity.jsonl';
 
     private const string FILE_COUNTER = 'file_counter.jsonl';
 
     /**
-     * Seeded rows whose `group_regex` is not a plain `^name$` literal, mapped to a group each one matches.
+     * Seeded `group_regex` values that are not a plain `^alt\.binaries\.name$` literal. Each
+     * candidate group is checked against the pattern and the first match is used. Rows with no
+     * usable group are skipped and counted in the command output.
      *
-     * @var array<string, string>
+     * @var array<string, list<string>>
      */
-    private const array COMPLEX_GROUP_REGEXES = [
-        '^alt\.binaries\.sounds\.(flac|lossless)$' => 'alt.binaries.sounds.flac',
-        '^alt\.binaries\.mp3(\.full_albums)?$' => 'alt.binaries.mp3',
-        '(audiobooks|abooks)' => 'alt.binaries.audiobooks',
-        '^alt\.binaries\.(cores|ath)$' => 'alt.binaries.cores',
+    private const array GROUP_CANDIDATES = [
+        '(audiobooks|abooks)' => ['alt.binaries.audiobooks'],
+        '^alt\.binaries\.mp3(\.full_albums)?$' => ['alt.binaries.mp3'],
+        '^alt\.binaries\.sounds\.(flac|lossless)$' => ['alt.binaries.sounds.flac'],
+        '^alt\.binaries\.(cores|ath)$' => ['alt.binaries.cores', 'alt.binaries.ath'],
+        '^alt\.binaries\.(multimedia\.|)(anime|cartoons)\.?(highspeed|repost)?$' => ['alt.binaries.multimedia.anime', 'alt.binaries.anime'],
+        '^alt\.binaries\.warez(|\.ibm-pc)\.0-day$' => ['alt.binaries.warez.0-day'],
+        '^(korea\.binaries\.tv|alt\.binaries\.multimedia\.korean)$' => ['korea.binaries.tv', 'alt.binaries.multimedia.korean'],
+        '^(korea\.binaries\.(tv|movies)|alt\.binaries\.multimedia\.korean)$' => ['korea.binaries.movies', 'korea.binaries.tv', 'alt.binaries.multimedia.korean'],
     ];
 
     public function handle(CollectionsCleaningService $collectionsCleaner): int
@@ -63,7 +75,7 @@ class RustParityExportFixtures extends Command
         $directory = (string) ($this->option('output') ?: base_path('tests/Fixtures/rust-parity'));
 
         if (DB::connection()->getDriverName() !== 'sqlite') {
-            $this->error('This export reseeds collection_regexes, so it only runs on a throwaway SQLite database (DB_CONNECTION=sqlite).');
+            $this->error('This export reseeds the regex tables, so it only runs on a throwaway SQLite database (DB_CONNECTION=sqlite).');
 
             return self::FAILURE;
         }
@@ -75,10 +87,9 @@ class RustParityExportFixtures extends Command
         }
 
         $this->registerSqliteRegexp();
-        $this->seedCollectionRegexes();
+        $this->seedRegexTables();
 
         $handwritten = $this->loadCases($directory);
-        $seeded = $this->seededCases();
 
         $binaryHandler = new BinaryHandler;
         $identityHash = new ReflectionMethod($binaryHandler, 'identityHash');
@@ -109,38 +120,43 @@ class RustParityExportFixtures extends Command
             ];
         }
 
-        $seededLines = [];
-        foreach ($seeded as $case) {
-            $seededLines[] = $this->collectionLine($collectionsCleaner, $case['subject'], $case['group']) + [
+        $seededCollections = $this->seededCases('collection_regexes');
+        $seededCollectionLines = [];
+        foreach ($seededCollections['cases'] as $case) {
+            $seededCollectionLines[] = $this->collectionLine($collectionsCleaner, $case['subject'], $case['group']) + [
                 'source_regex_id' => $case['source_regex_id'],
             ];
         }
 
-        $regexLines = DB::table('collection_regexes')
-            ->orderBy('id')
-            ->get(['id', 'group_regex', 'regex', 'status', 'ordinal'])
-            ->map(static fn (object $row): array => [
-                'id' => (int) $row->id,
-                'group_regex' => $row->group_regex,
-                'regex' => $row->regex,
-                'status' => (int) $row->status,
-                'ordinal' => (int) $row->ordinal,
-            ])
-            ->all();
+        $releaseRegexes = new RegexService('release_naming_regexes');
+        $seededReleases = $this->seededCases('release_naming_regexes');
+        $seededReleaseLines = [];
+        foreach ($seededReleases['cases'] as $case) {
+            $seededReleaseLines[] = $this->releaseLine($releaseRegexes, $case['subject'], $case['group']) + [
+                'source_regex_id' => $case['source_regex_id'],
+            ];
+        }
 
         File::ensureDirectoryExists($directory);
         $this->writeJsonl($directory, self::COLLECTION_NAMES, $collectionLines);
-        $this->writeJsonl($directory, self::SEEDED_COLLECTION_NAMES, $seededLines);
-        $this->writeJsonl($directory, self::COLLECTION_REGEXES, $regexLines);
+        $this->writeJsonl($directory, self::SEEDED_COLLECTION_NAMES, $seededCollectionLines);
+        $this->writeJsonl($directory, self::COLLECTION_REGEXES, $this->snapshot('collection_regexes'));
+        $this->writeJsonl($directory, self::SEEDED_RELEASE_NAMES, $seededReleaseLines);
+        $this->writeJsonl($directory, self::RELEASE_NAMING_REGEXES, $this->snapshot('release_naming_regexes'));
         $this->writeJsonl($directory, self::BINARY_IDENTITY, $identityLines);
         $this->writeJsonl($directory, self::FILE_COUNTER, $counterLines);
 
         $this->info(sprintf(
-            'Wrote %d handwritten and %d seeded cases (%d regexes) to %s',
+            'Wrote %d handwritten, %d seeded collection, %d seeded release cases to %s',
             count($handwritten),
-            count($seededLines),
-            count($regexLines),
+            count($seededCollectionLines),
+            count($seededReleaseLines),
             $directory
+        ));
+        $this->line(sprintf(
+            'Skipped %d collection and %d release regex rows whose group could not be derived.',
+            $seededCollections['unmapped_rows'],
+            $seededReleases['unmapped_rows'],
         ));
 
         return self::SUCCESS;
@@ -167,6 +183,25 @@ class RustParityExportFixtures extends Command
     }
 
     /**
+     * The regex stage of ReleaseCleaningService::releaseCleaner(), before its predb and request-id lookups.
+     * PHP treats `""` and `"0"` as no match, so the result is only recorded when the name is truthy.
+     *
+     * @return array{subject: string, group: string, regex_id: int, clean_name: string}
+     */
+    private function releaseLine(RegexService $releaseRegexes, string $subject, string $group): array
+    {
+        $cleanName = $releaseRegexes->tryRegex($subject, $group);
+        $matched = (bool) $cleanName;
+
+        return [
+            'subject' => $subject,
+            'group' => $group,
+            'regex_id' => $matched ? (int) $releaseRegexes->matchedRegex : 0,
+            'clean_name' => $matched ? $cleanName : '',
+        ];
+    }
+
+    /**
      * SQLite has no REGEXP operator, so the regex lookup needs a shim. Same
      * behaviour as the one in CollectionNamingTest. Production uses MariaDB and
      * is not affected.
@@ -183,33 +218,59 @@ class RustParityExportFixtures extends Command
     }
 
     /**
-     * The real migrations are MariaDB-only, so the scratch database gets just the columns the lookup reads.
+     * The real migrations are MariaDB-only, so the scratch database gets just the columns the lookups read.
      */
-    private function seedCollectionRegexes(): void
+    private function seedRegexTables(): void
     {
-        if (! Schema::hasTable('collection_regexes')) {
-            DB::statement('CREATE TABLE collection_regexes (
-                id INTEGER PRIMARY KEY, group_regex TEXT, regex TEXT,
-                status INTEGER DEFAULT 1, description TEXT, ordinal INTEGER DEFAULT 0
-            )');
+        foreach (['collection_regexes', 'release_naming_regexes'] as $table) {
+            if (! Schema::hasTable($table)) {
+                DB::statement("CREATE TABLE {$table} (
+                    id INTEGER PRIMARY KEY, group_regex TEXT, regex TEXT,
+                    status INTEGER DEFAULT 1, description TEXT, ordinal INTEGER DEFAULT 0
+                )");
+            }
         }
 
         (new CollectionRegexesTableSeeder)->run();
+        (new ReleaseNamingRegexesTableSeeder)->run();
     }
 
     /**
-     * One case per example subject the seeded regexes document (`description`, split on " ::: ").
+     * Every seeded row, in id order, as stored.
      *
-     * @return list<array{subject: string, group: string, source_regex_id: int}>
+     * @return list<array<string, mixed>>
      */
-    private function seededCases(): array
+    private function snapshot(string $table): array
+    {
+        return DB::table($table)
+            ->orderBy('id')
+            ->get(['id', 'group_regex', 'regex', 'status', 'ordinal'])
+            ->map(static fn (object $row): array => [
+                'id' => (int) $row->id,
+                'group_regex' => $row->group_regex,
+                'regex' => $row->regex,
+                'status' => (int) $row->status,
+                'ordinal' => (int) $row->ordinal,
+            ])
+            ->all();
+    }
+
+    /**
+     * One case per example subject a seeded regex documents (`description`, split on " ::: ").
+     *
+     * @return array{cases: list<array{subject: string, group: string, source_regex_id: int}>, unmapped_rows: int}
+     */
+    private function seededCases(string $table): array
     {
         $cases = [];
         $seen = [];
+        $unmappedRows = 0;
 
-        foreach (DB::table('collection_regexes')->orderBy('id')->get(['id', 'group_regex', 'description']) as $row) {
+        foreach (DB::table($table)->orderBy('id')->get(['id', 'group_regex', 'description']) as $row) {
             $group = $this->groupFor((string) $row->group_regex);
             if ($group === null) {
+                $unmappedRows++;
+
                 continue;
             }
 
@@ -224,7 +285,7 @@ class RustParityExportFixtures extends Command
             }
         }
 
-        return $cases;
+        return ['cases' => $cases, 'unmapped_rows' => $unmappedRows];
     }
 
     /**
@@ -232,13 +293,29 @@ class RustParityExportFixtures extends Command
      */
     private function groupFor(string $groupRegex): ?string
     {
-        $group = self::COMPLEX_GROUP_REGEXES[$groupRegex] ?? str_replace('\.', '.', trim($groupRegex, '^$'));
+        $candidates = self::GROUP_CANDIDATES[$groupRegex] ?? array_filter([$this->literalGroup($groupRegex)]);
 
-        if (preg_match('/^[a-z0-9_.\-]+$/i', $group) !== 1 || preg_match('/'.str_replace('/', '\/', $groupRegex).'/i', $group) !== 1) {
+        foreach ($candidates as $candidate) {
+            if (preg_match('/'.str_replace('/', '\/', $groupRegex).'/i', $candidate) === 1) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * `^alt\.binaries\.name$` becomes `alt.binaries.name`; anything else is not a literal.
+     */
+    private function literalGroup(string $groupRegex): ?string
+    {
+        if (! str_starts_with($groupRegex, '^') || ! str_ends_with($groupRegex, '$')) {
             return null;
         }
 
-        return $group;
+        $literal = str_replace('\.', '.', substr($groupRegex, 1, -1));
+
+        return preg_match('/^[a-z0-9_.\-]+$/i', $literal) === 1 ? $literal : null;
     }
 
     /**
@@ -274,11 +351,16 @@ class RustParityExportFixtures extends Command
      */
     private function writeJsonl(string $directory, string $file, array $lines): void
     {
-        $encoded = array_map(
-            static fn (array $line): string => json_encode($line, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-            $lines,
-        );
+        // Line by line: the encoded copy of every line would not fit the default memory limit.
+        $handle = fopen($directory.DIRECTORY_SEPARATOR.$file, 'wb');
+        if ($handle === false) {
+            throw new RuntimeException("Cannot write {$directory}/{$file}");
+        }
 
-        File::put($directory.DIRECTORY_SEPARATOR.$file, implode("\n", $encoded)."\n");
+        foreach ($lines as $line) {
+            fwrite($handle, json_encode($line, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n");
+        }
+
+        fclose($handle);
     }
 }

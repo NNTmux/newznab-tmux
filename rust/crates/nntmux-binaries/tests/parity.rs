@@ -5,9 +5,9 @@
 
 use std::path::PathBuf;
 
-use nntmux_binaries::collection_name::{CollectionRegexRow, RegexNamer};
 use nntmux_binaries::file_counter;
 use nntmux_core::hashing::{binary_identity_hash, collection_hash, to_hex};
+use nntmux_core::naming_regex::{NamingRegexRow, NamingRegexes};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -63,11 +63,11 @@ struct CounterCase {
     stripped: String,
 }
 
-fn namer() -> RegexNamer {
-    let namer = RegexNamer::new(
+fn collection_naming() -> NamingRegexes {
+    let namer = NamingRegexes::new(
         fixture::<RegexRow>("collection_regexes.jsonl")
             .into_iter()
-            .map(|row| CollectionRegexRow {
+            .map(|row| NamingRegexRow {
                 id: row.id,
                 group_regex: row.group_regex,
                 regex: row.regex,
@@ -88,7 +88,7 @@ fn namer() -> RegexNamer {
 /// - a generic id (-10, -20): no database regex may match, so PHP's generic
 ///   cleaner (not ported yet) is the one that named it;
 /// - in both cases the stored hash must follow from the recorded name and file count.
-fn check_collection_case(namer: &RegexNamer, case: &CollectionCase, counted_total: u32) {
+fn check_collection_case(namer: &NamingRegexes, case: &CollectionCase, counted_total: u32) {
     let context = format!("{:?} in {}", case.subject, case.group);
 
     match namer.name(case.subject.as_bytes(), &case.group) {
@@ -121,7 +121,7 @@ fn total_files(subject: &str) -> u32 {
 
 #[test]
 fn handwritten_collection_names_and_hashes() {
-    let namer = namer();
+    let namer = collection_naming();
     for case in fixture::<CollectionCase>("collection_names.jsonl") {
         check_collection_case(&namer, &case, total_files(&case.subject));
     }
@@ -129,7 +129,7 @@ fn handwritten_collection_names_and_hashes() {
 
 #[test]
 fn seeded_collection_names_and_hashes() {
-    let namer = namer();
+    let namer = collection_naming();
     let cases = fixture::<CollectionCase>("seeded_collection_names.jsonl");
 
     let mut regex_hits = 0;

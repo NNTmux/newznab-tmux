@@ -10,6 +10,7 @@ pub mod db;
 pub mod env;
 pub mod error;
 pub mod hashing;
+pub mod naming_regex;
 pub mod php_regex;
 pub mod text;
 pub mod utf8;
