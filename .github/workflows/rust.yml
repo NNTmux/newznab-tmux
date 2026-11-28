@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - 'rust/**'
+      - 'tests/Fixtures/rust-parity/**'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
       - 'rust/**'
+      - 'tests/Fixtures/rust-parity/**'
       - '.github/workflows/rust.yml'
 
 # A push to a branch with an open PR fires both events; keep only the latest run.

@@ -11,7 +11,13 @@ class RustParityFixturesTest extends TestCase
 {
     private const string FIXTURES = 'tests/Fixtures/rust-parity';
 
-    private const array OUTPUTS = ['collection_names.jsonl', 'binary_identity.jsonl', 'file_counter.jsonl'];
+    private const array OUTPUTS = [
+        'collection_names.jsonl',
+        'seeded_collection_names.jsonl',
+        'collection_regexes.jsonl',
+        'binary_identity.jsonl',
+        'file_counter.jsonl',
+    ];
 
     private string $scratchDirectory;
 
@@ -22,11 +28,6 @@ class RustParityFixturesTest extends TestCase
         DB::purge();
         DB::reconnect();
         Cache::flush();
-
-        DB::statement('CREATE TABLE collection_regexes (
-            id INTEGER PRIMARY KEY, group_regex VARCHAR(255), regex VARCHAR(255),
-            status INT DEFAULT 1, ordinal INT DEFAULT 0
-        )');
 
         $this->scratchDirectory = sys_get_temp_dir().'/rust-parity-'.uniqid();
         File::ensureDirectoryExists($this->scratchDirectory);
@@ -58,11 +59,10 @@ class RustParityFixturesTest extends TestCase
         $this->artisan('rust:export-parity-fixtures', ['--output' => $this->scratchDirectory])
             ->assertSuccessful();
 
-        $rows = array_map(
-            static fn (string $line): array => json_decode($line, true, 512, JSON_THROW_ON_ERROR),
-            array_filter(explode("\n", File::get($this->scratchDirectory.'/collection_names.jsonl'))),
-        );
-        $doa = array_values(array_filter($rows, static fn (array $row): bool => str_contains($row['subject'], 'DOA-OEEANBRN')));
+        $doa = array_values(array_filter(
+            $this->readJsonl('collection_names.jsonl'),
+            static fn (array $row): bool => str_contains($row['subject'], 'DOA-OEEANBRN'),
+        ));
 
         $this->assertCount(2, $doa);
         $this->assertSame(array_unique(array_column($doa, 'collection_hash')), [$doa[0]['collection_hash']]);
@@ -70,13 +70,55 @@ class RustParityFixturesTest extends TestCase
         $this->assertSame(-10, $doa[0]['regex_id']);
     }
 
-    public function test_refuses_to_export_while_collection_regexes_have_rows(): void
+    public function test_seeded_regexes_are_snapshotted_and_their_examples_are_replayed(): void
     {
-        DB::table('collection_regexes')->insert(['group_regex' => 'alt.binaries.test', 'regex' => '/(?P<match0>.+)/', 'status' => 1, 'ordinal' => 0]);
+        $this->artisan('rust:export-parity-fixtures', ['--output' => $this->scratchDirectory])
+            ->assertSuccessful();
+
+        $regexes = $this->readJsonl('collection_regexes.jsonl');
+        $seeded = $this->readJsonl('seeded_collection_names.jsonl');
+
+        $this->assertCount(602, $regexes);
+        $ids = array_column($regexes, 'id');
+        $sorted = $ids;
+        sort($sorted);
+        $this->assertSame($sorted, $ids, 'the snapshot is in id order, which breaks ordering ties');
+        $this->assertSame($ids, array_values(array_unique($ids)));
+
+        $matched = array_filter($seeded, static fn (array $row): bool => $row['regex_id'] > 0);
+        $this->assertGreaterThan(200, count($matched), 'seeded examples should exercise many regexes');
+        $this->assertSame([], array_diff(array_column($matched, 'regex_id'), $ids), 'every matched regex is in the snapshot');
+    }
+
+    public function test_refuses_to_run_with_a_shared_cache_store(): void
+    {
+        config(['cache.default' => 'file']);
 
         $this->artisan('rust:export-parity-fixtures', ['--output' => $this->scratchDirectory])
             ->assertFailed();
 
         $this->assertFileDoesNotExist($this->scratchDirectory.'/collection_names.jsonl');
+    }
+
+    public function test_refuses_to_reseed_a_database_that_is_not_sqlite(): void
+    {
+        config(['database.default' => 'mysql']);
+        DB::purge();
+
+        $this->artisan('rust:export-parity-fixtures', ['--output' => $this->scratchDirectory])
+            ->assertFailed();
+
+        $this->assertFileDoesNotExist($this->scratchDirectory.'/collection_names.jsonl');
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function readJsonl(string $file): array
+    {
+        return array_map(
+            static fn (string $line): array => json_decode($line, true, 512, JSON_THROW_ON_ERROR),
+            array_values(array_filter(explode("\n", File::get($this->scratchDirectory.'/'.$file)))),
+        );
     }
 }

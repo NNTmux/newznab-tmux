@@ -82,8 +82,16 @@ Status key: [ ] pending  [~] in progress  [x] done
       and then fail with "not implemented", so a CronJob never silently
       succeeds), rust/Dockerfile, rust/.dockerignore, root .dockerignore
       entry, .github/workflows/rust.yml, mise.toml.
-    NOT DONE: parity fixture exporter (`rust:export-parity-fixtures` artisan
-      command + PHPUnit test) - needs host PHP to write and verify.
+    Parity fixtures (issue #2, in progress): `rust:export-parity-fixtures`
+      (+ PHPUnit test) records PHP results in tests/Fixtures/rust-parity/ and
+      nntmux-binaries/tests/parity.rs replays them. Covered: file counter,
+      binary identity hash, collection hash, and regex-backed collection
+      naming over all 602 seeded collection_regexes (771 documented example
+      subjects). The export runs on a scratch SQLite DB with the array cache
+      and reseeds the regex table, so it never touches a real database.
+      NOT covered yet: PHP's generic cleaner (regex ids -10/-20; Rust only
+      checks that no DB regex matched), release naming/searchname/isrenamed,
+      categorization (to be split into its own issue), NZB XML.
     NOTES: pcre2 is linked statically (no libpcre2 needed at runtime; only
       CA certificates). Utf8::clean's invalid-UTF-8 path is an unverified
       approximation (Latin-1) until PHP fixtures exist. PCRE caught a real
