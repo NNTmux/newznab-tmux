@@ -2,7 +2,7 @@
 set -euo pipefail
 cd /srv/nntmux/current
 # Invoked by the signal trap when systemd stops the service.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 stop() {
     php8.5 artisan tmux:stop --session=nntmux --force --no-interaction
     exit 0

@@ -56,3 +56,4 @@ Dockerfile		-binary text
 /rust/** -binary text eol=lf
 /mise.toml -binary text eol=lf
 /docs/*.txt -binary text eol=lf
+/tests/Fixtures/rust-parity/** -binary text eol=lf

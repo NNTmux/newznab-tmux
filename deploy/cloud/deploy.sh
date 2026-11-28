@@ -95,7 +95,7 @@ stop_writers() {
 }
 finish_restore() {
     # Install the failure handler before starting any restored services.
-    # shellcheck disable=SC2317
+    # shellcheck disable=SC2317,SC2329
     restore_failure() {
         local status=$?
         if [[ $status -ne 0 ]]; then
@@ -128,7 +128,7 @@ snapshot() (
     cp "$ACTIVE_ENV" "$DATA_ROOT/recovery/release.env"
     # Install the trap before stopping anything so partial stop failures also recover.
     # The EXIT trap invokes this callback after success or failure.
-    # shellcheck disable=SC2317
+    # shellcheck disable=SC2317,SC2329
     restart_snapshot_services() {
         local snapshot_status=$?
         trap - EXIT
@@ -181,7 +181,7 @@ case "$operation" in
         # Once migrations succeed, reboot must use the new image rather than the previous schema contract.
         record_release
         # Invoked by EXIT when readiness fails, preserving the original exit status.
-        # shellcheck disable=SC2317
+        # shellcheck disable=SC2317,SC2329
         release_failure() {
             local failure_status=$?
             if [[ $failure_status -ne 0 ]]; then
