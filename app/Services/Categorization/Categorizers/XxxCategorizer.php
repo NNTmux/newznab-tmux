@@ -33,8 +33,20 @@ class XxxCategorizer extends AbstractCategorizer
     // JAV studios and sites (also listed in KNOWN_STUDIOS)
     protected const JAV_STUDIOS = '10musume|Caribbeancom(?:pr)?|Heyzo|Pacopacomama|1Pondo|Tokyo-?Hot|Gachinco|Kin8tengoku|HeyDouga|S-Cute|Muramura|JavHD|Mesubuta|Hitozuma[._ -]?Giri';
 
-    // Common JAV label prefixes, matched as LABEL-123 product codes
-    protected const JAV_LABELS = 'ABP|ABW|ADN|ATID|BBAN|CAWD|DASD|DVDMS|EBOD|FSDSS|GVH|HMN|HND|IPX|IPZ|JUFE|JUQ|JUY|KAWD|MEYD|MIAA|MIDE|MIDV|MIGD|MIMK|MKMP|MXGS|NHDTB|PPPD|PRED|RBD|REBD|SDDE|SDMU|SNIS|SONE|SSIS|SSNI|STARS|WAAA|WANZ|XVSR|YMDD';
+    // JAV label prefixes of LABEL-123 product codes, taken from codes posted to the adult groups.
+    // Everyday words and names (START, LOVE, CLUB, LULU) and two-letter labels are left out;
+    // JAV_CODE_AT_START covers those in adult groups.
+    protected const JAV_LABELS = 'AARM|ABF|ABP|ABW|ACHJ|ACZD|ADN|AGAV|AGMX|AJVR|AKDL|ALDN|ALOG|AMBI|ANAV|ANKB|APAK|APGH|APKH|APNS|APRG|AQUCO|AQULA|ARSO|ATID|ATVR|ATYA|AUKG|AVOP|AVSA|AWAW|BACJ|BAGR|BASJ|BBAN|BBTU|BDA|BEAF|BIBIVR|BIJN|BLK|BLOR|BOBB|BOKD|CAWB|CAWD|CEAD|CEMD|CESD|CHERD|CHUC|CJOB|CJOD|CJVR|CNSTV|CRNX|CRVR|DANDYA|DASD|DASS|DAVK|DBNK|DDFF|DDOB|DEVR|DFE|DLDSS|DNJR|DOKS|DOPP|DRPT|DSAM|DSJH|DSOD|DSVR|DTKM|DVAJ|DVDES|DVDMS|DVEH|DVMM|DVRT|EBOD|EBVR|EBWH|EKDV|EMBZ|ENKI|EROFV|EYAN|FAYS|FCVR|FERA|FGAN|FJIN|FLAV|FNEW|FNS|FOCS|FPRE|FSBK|FSDSS|FSTU|FTHTD|FTKD|FTN|FUVR|FWAY|GAID|GAJK|GARA|GBSA|GEBB|GMEM|GOJI|GOJU|GSUMK|GVG|GVH|HAZU|HBAD|HDKA|HERY|HEZ|HIKR|HJMO|HMDNV|HMN|HNBR|HND|HNDS|HNHU|HNVR|HODV|HOKS|HOMA|HONB|HRSM|HSODA|HTHD|HTMA|HUBLK|HUNTA|HUNTB|HUNTC|HUNVR|HZGD|IBW|IDPC|IENE|IENF|IESP|INSTV|IPBZ|IPTD|IPVR|IPX|IPZ|IPZZ|JBD|JERA|JJBK|JJDA|JMTY|JRZE|JUC|JUFD|JUFE|JUKF|JUMS|JUQ|JUR|JURA|JUTA|JUVR|JUX|JUY|JUYU|JYMA|KAGP|KAVR|KAWD|KIWVR|KMHRS|KNMB|KSBJ|KTB|KTKL|KTRA|LZDM|MAAN|MADM|MADV|MARAA|MARR|MBRAA|MBRBN|MDBK|MDHR|MDTM|MDVHJ|MDVIJ|MDVR|MDYD|MEKO|MESS|MESU|MEYD|MFCS|MFYD|MGMQ|MGOLD|MIAA|MIAB|MIAD|MIAE|MIBB|MIDA|MIDD|MIDE|MIDV|MIFD|MIGD|MIHD|MIKR|MIMK|MIRD|MISM|MIZD|MKCK|MKMP|MKON|MMKZ|MMPB|MMRAA|MMUS|MNGS|MOGI|MOND|MOOC|MREC|MRHP|MRSS|MUCD|MUDR|MUFR|MUKA|MUKC|MUKD|MVSD|MXGS|MYBA|NACR|NACT|NAMH|NASK|NCYF|NEWM|NGHJ|NGOD|NHDTA|NHDTB|NHDTC|NHVR|NIMA|NITR|NKKD|NKKVR|NMSL|NPJB|NPJS|NSFS|NSODN|NSPS|NTRD|NTRH|NYKD|OAE|ODVHJ|OFES|OFJE|OFKU|OFSD|OFTR|OMHD|ONEX|ONEZ|ONSG|OTIN|PAKO|PFAS|PFES|PGD|PIYO|PKPD|PKPL|PKPR|PPPD|PPPE|PPVR|PRED|PRIN|PRST|PRWF|PXVR|QRDA|RBD|RBK|RCT|RCTD|REBD|RKI|RLMP|RMER|ROYD|RPIN|SABA|SAIT|SAVR|SBNS|SCOP|SCPX|SDAB|SDAM|SDDE|SDJS|SDMM|SDMT|SDMU|SDNM|SDSI|SGKI|SGSR|SHKD|SIRO|SIVR|SKMJ|SKTH|SMKD|SMOK|SMOM|SMRA|SNIS|SNOS|SOAN|SOAV|SODAH|SODS|SOE|SONE|SORA|SPRD|SQTE|SSIS|SSNI|SSPD|STARS|STSK|SUJI|SVBGR|SVCAO|SVFLA|SVMGM|SVVRT|SYKH|TAMO|TANF|TENN|TIKB|TIMD|TKFC|TMAVR|TNOZ|TOTK|TOTTE|TSDS|TYOD|UBUG|UMAN|UMSO|URE|URMT|URVRSP|USAG|USBA|VAGU|VDD|VEC|VEMA|VENU|VENX|VICD|VNDS|VRKM|VRPRD|WAAA|WANZ|WAVR|WTB|XMOM|XRLE|XVSR|YAKO|YMDD|YMDS|YMRK|YOCH|YUJ|ZUKO';
+
+    // A known label opening the name with another separator: `MIDE.767`, `MIDE 767` (the pipeline turns
+    // dots and underscores into spaces). A year is not a code number.
+    protected const JAV_LABEL_AT_START = '/^(?:'.self::JAV_LABELS.')[ ._](?!(?:19|20)\d{2}(?:$|[ ._-]))\d{3,5}(?=$|[ ._-])/i';
+
+    // Any product code opening the name: `CLUB.697`, `CLUB 697`, `CLUB-697`, `dasd00154`. A year is not a code number.
+    protected const JAV_CODE_AT_START = '/^(?=[A-Z0-9]*[A-Z])(?:[A-Z0-9]{2,6}[ ._-](?!(?:19|20)\d{2}(?:$|[ ._-]))\d{3,5}|[A-Z]{2,6}00\d{3})(?=$|[ ._-])/i';
+
+    // A full date marks a western site clip (`WUNF 203 - Emma Hix - 2016-12-03`)
+    protected const SCENE_DATE = '/(?:19|20)\d{2}[ ._-]\d{2}[ ._-]\d{2}/';
 
     // Video containers and codecs; their presence means a release is not an image collection
     protected const VIDEO_MARKERS = 'mp4|mkv|wmv|avi|mov|webm|m4v|x264|x265|h\.?264|h\.?265|hevc|xvid|divx';
@@ -47,7 +59,7 @@ class XxxCategorizer extends AbstractCategorizer
     public function categorize(ReleaseContext $context): CategorizationResult
     {
         $name = $context->releaseName;
-        $javResult = $this->checkJav($name);
+        $javResult = $this->checkJav($context);
 
         if ($javResult === null && ! $context->hasOnlyFansMarker() && ! $this->looksLikeXxx($name)) {
             return $this->noMatch();
@@ -219,9 +231,12 @@ class XxxCategorizer extends AbstractCategorizer
 
     /**
      * JAV needs positive identification: a JAV studio, an FC2-PPV id, a known label code, or an explicit JAV token.
+     * In an adult group a product code opening the name is enough, whatever its label.
      */
-    protected function checkJav(string $name): ?CategorizationResult
+    protected function checkJav(ReleaseContext $context): ?CategorizationResult
     {
+        $name = $context->releaseName;
+
         if (preg_match('/\b(?:'.self::JAV_STUDIOS.')\b/i', $name)) {
             return $this->matched(Category::XXX_JAV, 0.95, 'jav_studio');
         }
@@ -230,12 +245,16 @@ class XxxCategorizer extends AbstractCategorizer
             return $this->matched(Category::XXX_JAV, 0.95, 'jav_fc2');
         }
 
-        if (preg_match('/\b(?:'.self::JAV_LABELS.')-\d{3,5}\b/i', $name)) {
+        if (preg_match('/\b(?:'.self::JAV_LABELS.')-\d{3,5}\b/i', $name) || preg_match(self::JAV_LABEL_AT_START, $name)) {
             return $this->matched(Category::XXX_JAV, 0.95, 'jav_code');
         }
 
         if (preg_match('/\bJAV\b/i', $name)) {
             return $this->matched(Category::XXX_JAV, 0.9, 'jav');
+        }
+
+        if ($context->isAdultGroup() && preg_match(self::JAV_CODE_AT_START, $name) && ! preg_match(self::SCENE_DATE, $name)) {
+            return $this->matched(Category::XXX_JAV, 0.9, 'jav_code_adult_group');
         }
 
         return null;

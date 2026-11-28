@@ -13,6 +13,8 @@ class ReleaseContext
 {
     private const string STANDALONE_SEASON_TOKEN_REGEX = '/(?:^|[._ -])S\d{1,3}(?=$|[._ -])/i';
 
+    private const string ADULT_GROUP_REGEX = '/^alt\.binaries\.(?:(?:multimedia\.)?erotica(?!.*anime)|.*xxx)/i';
+
     private const string BOOK_SIGNAL_REGEX = '/\b(?:MAGAZINE|e-?Books?|EPUB|MOBI|AZW3?|PDF|Comics?|CB[RZ]|Audiobooks?)\b/i';
 
     /**
@@ -89,6 +91,14 @@ class ReleaseContext
     public function hasStandaloneSeasonToken(): bool
     {
         return preg_match(self::STANDALONE_SEASON_TOKEN_REGEX, $this->releaseName) === 1;
+    }
+
+    /**
+     * Posted to an erotica or xxx group. The anime erotica groups carry hentai, not filmed releases.
+     */
+    public function isAdultGroup(): bool
+    {
+        return preg_match(self::ADULT_GROUP_REGEX, $this->groupName) === 1;
     }
 
     public function hasOnlyFansMarker(): bool
