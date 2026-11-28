@@ -1,6 +1,20 @@
 name: Run tests
 
-on: [push]
+# Skip the PHP suite for pushes that only touch areas it never reads. Each of
+# those has its own workflow (rust.yml, terraform.yml). This is a deny list on
+# purpose: a new, unlisted path still runs the tests. infra/ansible is NOT
+# ignored because tests/Unit/ViteDockerConfigurationTest.php reads it.
+on:
+  push:
+    paths-ignore:
+      - 'rust/**'
+      - 'deploy/k8s/**'
+      - 'infra/terraform/**'
+      - 'docs/**'
+      - '**.md'
+      - 'mise.toml'
+      - '.github/workflows/rust.yml'
+      - '.github/workflows/terraform.yml'
 
 jobs:
   tests:

@@ -1,0 +1,23 @@
+[package]
+name = "nntmux-indexer"
+description = "NNTmux indexing jobs (binaries, backfill, releases) for Kubernetes CronJobs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "nntmux-indexer"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+nntmux-core.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
