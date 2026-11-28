@@ -451,7 +451,7 @@ class RedisMonitorService
      */
     protected function printSection(string $title): string
     {
-        $remainingWidth = $this->boxWidth - mb_strlen($title) - 5;
+        $remainingWidth = $this->boxWidth - mb_strwidth($title) - 4;
         $line = str_repeat(self::H_LINE, max(0, $remainingWidth));
 
         return self::CYAN.self::T_RIGHT.self::H_LINE.self::H_LINE.self::NC.' '
@@ -465,10 +465,10 @@ class RedisMonitorService
     protected function printRow(string $label, string $value, string $color = self::WHITE): string
     {
         $labelWidth = 25;
-        $valueWidth = $this->boxWidth - $labelWidth - 3;
+        $valueWidth = $this->boxWidth - $labelWidth - 2;
 
-        $label = str_pad($label, $labelWidth);
-        $value = str_pad(mb_substr($value, 0, $valueWidth), $valueWidth);
+        $label = $this->fit($label, $labelWidth);
+        $value = $this->fit($value, $valueWidth);
 
         return self::CYAN.self::V_LINE.self::NC.' '
             .self::DIM.$label.self::NC.' '
@@ -498,15 +498,28 @@ class RedisMonitorService
 
         $meter = $color.str_repeat('█', $filled).self::GRAY.str_repeat('░', $empty).self::NC;
 
-        $label = str_pad($label, $labelWidth);
+        $label = $this->fit($label, $labelWidth);
         $percentStr = sprintf('%3d%%', $percentage);
-        $remainingSpace = $this->boxWidth - $labelWidth - $meterWidth - strlen($percentStr) - 4;
+        $remainingSpace = $this->boxWidth - $labelWidth - $meterWidth - strlen($percentStr) - 3;
 
         return self::CYAN.self::V_LINE.self::NC.' '
             .self::DIM.$label.self::NC.' '
             .$meter.' '.self::WHITE.$percentStr.self::NC
             .str_repeat(' ', max(0, $remainingSpace))
             .self::CYAN.self::V_LINE.self::NC.PHP_EOL;
+    }
+
+    /**
+     * Cut or pad text to a number of terminal columns.
+     *
+     * str_pad() counts bytes: "●" is three bytes in one column, so a row padded
+     * with it ends two columns before the border of the rows around it.
+     */
+    protected function fit(string $text, int $columns): string
+    {
+        $text = mb_strimwidth($text, 0, max(0, $columns));
+
+        return $text.str_repeat(' ', max(0, $columns - mb_strwidth($text)));
     }
 
     /**

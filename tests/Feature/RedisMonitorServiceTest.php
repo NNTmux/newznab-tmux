@@ -27,10 +27,9 @@ class RedisMonitorServiceTest extends TestCase
 
     public function test_the_dashboard_is_refitted_when_the_terminal_grows_between_two_draws(): void
     {
-        $monitor = $this->monitorIn(['width' => 80, 'height' => self::UNVIEWED_PANE_HEIGHT]);
-        $small = $this->lines($monitor->render([]));
+        $monitor = $this->monitorIn(['width' => 80, 'height' => self::UNVIEWED_PANE_HEIGHT], ['width' => 190, 'height' => 60]);
 
-        $monitor->size = ['width' => 190, 'height' => 60];
+        $small = $this->lines($monitor->render([]));
         $large = $this->lines($monitor->render([]));
 
         $this->assertSame(80, mb_strlen($small[0]));
@@ -50,6 +49,21 @@ class RedisMonitorServiceTest extends TestCase
         $this->assertStringEndsWith("\n\033[J\033[3J\033[?7h\033[?2026l", $frame);
     }
 
+    public function test_every_line_of_the_box_ends_in_the_same_column(): void
+    {
+        $monitor = $this->monitorIn(['width' => 90, 'height' => 60]);
+
+        // maxmemory adds the meter row; the status row holds a multi-byte "●".
+        $lines = $this->lines($monitor->render(['redis_version' => '8.12.0', 'used_memory' => 55, 'maxmemory' => 100]));
+
+        $box = array_slice($lines, 0, -1); // the last line is the key hint below the box
+        $this->assertStringContainsString('● ONLINE', implode("\n", $box));
+        $this->assertStringContainsString('55%', implode("\n", $box));
+        foreach ($box as $line) {
+            $this->assertSame(90, mb_strwidth($line), $line);
+        }
+    }
+
     public function test_without_a_terminal_the_whole_dashboard_is_drawn_at_the_default_width(): void
     {
         $lines = $this->lines($this->monitorIn(null)->render([]));
@@ -60,24 +74,25 @@ class RedisMonitorServiceTest extends TestCase
 
     /**
      * A monitor that believes it is drawing in a terminal of the given size.
+     * With several sizes, each draw sees the next one; the last one stays.
      *
-     * @param  array{width: int, height: int}|null  $size
+     * @param  array{width: int, height: int}|null  ...$sizes
      */
-    private function monitorIn(?array $size): RedisMonitorService
+    private function monitorIn(?array ...$sizes): RedisMonitorService
     {
-        $monitor = new class extends RedisMonitorService
+        return new class($sizes) extends RedisMonitorService
         {
-            /** @var array{width: int, height: int}|null */
-            public ?array $size = null;
+            /** @param list<array{width: int, height: int}|null> $sizes */
+            public function __construct(private array $sizes)
+            {
+                parent::__construct();
+            }
 
             protected function terminalSize(): ?array
             {
-                return $this->size;
+                return count($this->sizes) > 1 ? array_shift($this->sizes) : $this->sizes[0];
             }
         };
-        $monitor->size = $size;
-
-        return $monitor;
     }
 
     /**
