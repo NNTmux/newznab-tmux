@@ -10,6 +10,11 @@ on:
       - 'rust/**'
       - '.github/workflows/rust.yml'
 
+# A push to a branch with an open PR fires both events; keep only the latest run.
+concurrency:
+  group: rust-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 defaults:
   run:
     working-directory: rust
