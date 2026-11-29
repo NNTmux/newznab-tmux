@@ -92,6 +92,30 @@ impl NntpConfig {
     }
 }
 
+/// Certificate checks for TLS connections (`config/nntmux_ssl.php`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsConfig {
+    pub verify_peer: bool,
+    pub verify_host: bool,
+    pub allow_self_signed: bool,
+    /// PEM bundle that replaces the built-in trust roots (`SSL_CAFILE`).
+    pub cafile: Option<String>,
+    /// `SSL_CAPATH`. Not supported by the Rust client yet; setting it is an error.
+    pub capath: Option<String>,
+}
+
+impl TlsConfig {
+    pub fn from_env() -> Result<Self> {
+        Ok(Self {
+            verify_peer: env::bool_or("SSL_VERIFY_PEER", true)?,
+            verify_host: env::bool_or("SSL_VERIFY_HOST", true)?,
+            allow_self_signed: env::bool_or("SSL_ALLOW_SELF_SIGNED", false)?,
+            cafile: env::get("SSL_CAFILE").filter(|path| !path.trim().is_empty()),
+            capath: env::get("SSL_CAPATH").filter(|path| !path.trim().is_empty()),
+        })
+    }
+}
+
 /// Collection/binary/part (CBP) storage tuning, clamped exactly like
 /// `App\Services\Binaries\BinariesConfig::fromConfig()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
