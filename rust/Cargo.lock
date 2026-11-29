@@ -915,10 +915,13 @@ dependencies = [
 name = "nntmux-binaries"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "nntmux-core",
  "serde",
  "serde_json",
+ "sqlx",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -939,8 +942,11 @@ name = "nntmux-indexer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
+ "nntmux-binaries",
  "nntmux-core",
+ "nntmux-nntp",
  "sqlx",
  "tokio",
  "tracing",

@@ -10,9 +10,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chrono.workspace = true
 nntmux-core.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 serde.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

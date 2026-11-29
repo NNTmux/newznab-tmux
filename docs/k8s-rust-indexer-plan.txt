@@ -178,7 +178,28 @@ Status key: [ ] pending  [~] in progress  [x] done
     - XZVER is not used anywhere; yEnc is only for BODY (postprocess), so
       neither is needed for phase 1.
 
-[ ] M3  Binaries (mirrors BinariesRunner::safeBinaries())
+[~] M3  Binaries (mirrors BinariesRunner::safeBinaries())
+    DONE so far (cargo test, clippy -D warnings, fmt; storage checked on
+      mariadb:11.4.8 with the ignored test `nntmux-binaries --test store`):
+      groups-update refreshes short_groups from LIST ACTIVE for active or
+      backfill groups. safeBinaries job list: small backlog is one header
+      update, a large one is part repair plus get-range slices, including
+      the PHP remainder end. New and existing group windows, the scan
+      slices that skip the window's first article, and part-repair ranges.
+      Header pipeline: subject parse, blacklist/whitelist, part checks,
+      Xref ownership, collection regexes, generic cleaner ids -10/-20,
+      collection and binary hashes. Chunked storage: collection upsert,
+      FOR UPDATE, collection_groups, binary GREATEST(totalparts), parts
+      INSERT IGNORE with the in-chunk prefer rule, aggregate refresh,
+      lock retry. missed_parts, cursors, last_binary_run_at. A 411
+      disables the group. `nntmux-indexer binaries`, `groups-update` and
+      `part-repair` run this. One NNTP connection per job, up to
+      binary_threads at a time.
+    NOT in M3:
+      - new_group_scan_method = days still uses the message-count window.
+        daytopost is M4; the job logs a warning when days mode is set.
+      - The database pool for a binaries run is one connection, so the
+        workers share it. NNTP fetches run in parallel.
     - groups-update: refresh short_groups (same as `groups:update`).
     - Range split: count = their_last - our_last - 20000; <= max_messages*2
       goes through the update-headers path; otherwise a part-repair job plus

@@ -82,9 +82,9 @@ pub struct GroupSummary {
     pub last: u64,
 }
 
-trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
+trait Transport: AsyncRead + AsyncWrite + Unpin + Send + Sync {}
 
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + Sync> Transport for T {}
 
 pub struct NntpClient {
     settings: ClientSettings,

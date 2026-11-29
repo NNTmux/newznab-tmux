@@ -4,11 +4,12 @@
 //! `multiprocessing:releases`) stay the default. These commands are opt-in
 //! replacements that share the same database and run toggles.
 
+mod binaries;
 mod role;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use nntmux_core::config::{CbpConfig, DbConfig, NntpConfig, RuntimeConfig};
+use nntmux_core::config::{CbpConfig, DbConfig, NntpConfig, RuntimeConfig, TlsConfig};
 use nntmux_core::db::{self, IngestionConfig, RunToggles};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -54,13 +55,13 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Check => check().await,
-        Command::GroupsUpdate => run_role(Role::GroupsUpdate).await,
-        Command::Binaries => run_role(Role::Binaries).await,
-        Command::Backfill => run_role(Role::Backfill).await,
-        Command::Releases => run_role(Role::Releases).await,
+        Command::GroupsUpdate => run_role(Role::GroupsUpdate, None).await,
+        Command::Binaries => run_role(Role::Binaries, None).await,
+        Command::Backfill => run_role(Role::Backfill, None).await,
+        Command::Releases => run_role(Role::Releases, None).await,
         Command::PartRepair { group } => {
             info!(%group, "part-repair requested");
-            run_role(Role::PartRepair).await
+            run_role(Role::PartRepair, Some(group)).await
         }
     }
 }
@@ -119,7 +120,7 @@ async fn check() -> Result<()> {
 }
 
 /// Honour the admin on/off switches, then run the role.
-async fn run_role(role: Role) -> Result<()> {
+async fn run_role(role: Role, group: Option<String>) -> Result<()> {
     let db_config = DbConfig::from_env()?;
     let pool = db::connect(&db_config, 1)
         .await
@@ -134,9 +135,19 @@ async fn run_role(role: Role) -> Result<()> {
         return Ok(());
     }
 
-    // Fail loudly: a CronJob that silently "succeeds" without indexing would hide the gap.
-    bail!(
-        "`{}` is not implemented in the Rust indexer yet; keep the PHP CronJob for this role",
-        role.name()
-    )
+    match role {
+        Role::GroupsUpdate => {
+            let nntp = NntpConfig::from_env()?;
+            let tls = TlsConfig::from_env()?;
+            let ingestion = IngestionConfig::load(&pool).await?;
+            binaries::groups_update(&pool, &nntp, &tls, ingestion.nntp_retries).await?;
+            Ok(())
+        }
+        Role::Binaries => binaries::run(&pool).await,
+        Role::PartRepair => binaries::repair_one(&pool, group.as_deref().unwrap_or("")).await,
+        Role::Backfill | Role::Releases => bail!(
+            "`{}` is not implemented in the Rust indexer yet; keep the PHP CronJob for this role",
+            role.name()
+        ),
+    }
 }
