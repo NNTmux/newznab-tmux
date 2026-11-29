@@ -10,7 +10,6 @@ use App\Models\Release;
 use App\Services\Releases\ReleaseBrowseService;
 use App\Services\Releases\ReleaseSearchService;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -20,6 +19,9 @@ use Illuminate\Support\Facades\Log;
  */
 class RSS extends ApiController
 {
+    /** Releases listed per title in the trending feeds. */
+    private const int TRENDING_RELEASES_PER_TITLE = 5;
+
     /**
      * @throws \Exception
      */
@@ -260,135 +262,126 @@ class RSS extends ApiController
     }
 
     /**
-     * Get trending movies RSS (top 15 most downloaded in last 48 hours)
+     * The newest releases of each trending movie, in chart order.
      *
+     * @param  list<string>  $imdbIds  The chart's movies, best first (see TrendingService).
+     * @param  array<int, int|string>  $excludedCategories  Category ids hidden from the user.
      * @return \Illuminate\Support\Collection<int, mixed>
      */
-    public function getTrendingMoviesRss()
+    public function getTrendingMoviesRss(array $imdbIds, array $excludedCategories = [])
     {
-        $cacheKey = 'rss_trending_movies_48h';
+        if ($imdbIds === []) {
+            return collect([]);
+        }
 
-        return Cache::remember($cacheKey, 3600, function () {
-            $fortyEightHoursAgo = Carbon::now()->subHours(48);
+        $placeholders = implode(',', array_fill(0, count($imdbIds), '?'));
+        $sql = sprintf(
+            "SELECT * FROM (
+                SELECT
+                    r.searchname, r.guid, r.postdate, r.categories_id, r.size,
+                    r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments,
+                    r.adddate, r.imdbid,
+                    m.title, m.year, m.rating, m.plot, m.genre, m.cover, m.tmdbid, m.traktid,
+                    g.name AS group_name,
+                    CONCAT(cp.title, ' > ', c.title) AS category_name,
+                    COALESCE(cp.id,0) AS parentid,
+                    ROW_NUMBER() OVER (PARTITION BY r.imdbid ORDER BY r.postdate DESC) as rn
+                FROM releases r
+                INNER JOIN movieinfo m ON m.imdbid = r.imdbid
+                LEFT JOIN categories c ON c.id = r.categories_id
+                INNER JOIN root_categories cp ON cp.id = c.root_categories_id
+                LEFT JOIN usenet_groups g ON g.id = r.groups_id
+                WHERE r.imdbid IN (%s)
+                    AND r.categories_id BETWEEN %d AND %d
+                    AND r.passwordstatus %s
+                    %s
+            ) AS ranked
+            WHERE rn <= %d
+            ORDER BY FIELD(imdbid, %s), postdate DESC",
+            $placeholders,
+            Category::MOVIE_ROOT,
+            Category::MOVIE_OTHER,
+            $this->releaseBrowseService->showPasswordsForRss(),
+            $this->trendingExclusionClause($excludedCategories),
+            self::TRENDING_RELEASES_PER_TITLE,
+            $placeholders
+        );
 
-            // First get the top 15 movies by download count
-            $topMovies = DB::table('movieinfo as m')
-                ->join('releases as r', 'm.imdbid', '=', 'r.imdbid')
-                ->leftJoin('user_downloads as ud', 'r.id', '=', 'ud.releases_id')
-                ->select([
-                    'm.imdbid',
-                    DB::raw('COUNT(DISTINCT ud.id) as total_downloads'),
-                ])
-                ->where('m.title', '!=', '')
-                ->whereNotNull('m.imdbid')
-                ->where('m.imdbid', '!=', '')
-                ->where('ud.timestamp', '>=', $fortyEightHoursAgo)
-                ->groupBy('m.imdbid')
-                ->havingRaw('COUNT(DISTINCT ud.id) > 0')
-                ->orderByDesc('total_downloads')
-                ->limit(15)
-                ->pluck('imdbid');
-
-            if ($topMovies->isEmpty()) {
-                return collect([]);
-            }
-
-            // Then get only the latest 5 releases for each of these top movies
-            $sql = sprintf(
-                "SELECT * FROM (
-                    SELECT
-                        r.searchname, r.guid, r.postdate, r.categories_id, r.size,
-                        r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments,
-                        r.adddate, r.imdbid,
-                        m.title, m.year, m.rating, m.plot, m.genre, m.cover, m.tmdbid, m.traktid,
-                        g.name AS group_name,
-                        CONCAT(cp.title, ' > ', c.title) AS category_name,
-                        COALESCE(cp.id,0) AS parentid,
-                        ROW_NUMBER() OVER (PARTITION BY r.imdbid ORDER BY r.postdate DESC) as rn
-                    FROM releases r
-                    INNER JOIN movieinfo m ON m.imdbid = r.imdbid
-                    LEFT JOIN categories c ON c.id = r.categories_id
-                    INNER JOIN root_categories cp ON cp.id = c.root_categories_id
-                    LEFT JOIN usenet_groups g ON g.id = r.groups_id
-                    WHERE r.imdbid IN ('%s')
-                        AND r.passwordstatus %s
-                ) AS ranked
-                WHERE rn <= 5
-                ORDER BY FIELD(imdbid, '%s'), postdate DESC",
-                implode("','", $topMovies->toArray()),
-                $this->releaseBrowseService->showPasswordsForRss(),
-                implode("','", $topMovies->toArray())
-            );
-
-            return Release::fromQuery($sql);
-        });
+        return $this->rememberTrendingReleases($sql, [...$imdbIds, ...$imdbIds]);
     }
 
     /**
-     * Get trending TV shows RSS (top 15 most downloaded in last 48 hours)
+     * The newest releases of each trending TV show, in chart order.
      *
+     * @param  list<int>  $videoIds  The chart's shows, best first (see TrendingService).
+     * @param  array<int, int|string>  $excludedCategories  Category ids hidden from the user.
      * @return \Illuminate\Support\Collection<int, mixed>
      */
-    public function getTrendingShowsRss()
+    public function getTrendingShowsRss(array $videoIds, array $excludedCategories = [])
     {
-        $cacheKey = 'rss_trending_shows_48h';
+        if ($videoIds === []) {
+            return collect([]);
+        }
 
-        return Cache::remember($cacheKey, 3600, function () {
-            $fortyEightHoursAgo = Carbon::now()->subHours(48);
+        $placeholders = implode(',', array_fill(0, count($videoIds), '?'));
+        $sql = sprintf(
+            "SELECT * FROM (
+                SELECT
+                    r.searchname, r.guid, r.postdate, r.categories_id, r.size,
+                    r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments,
+                    r.adddate, r.videos_id, r.tv_episodes_id,
+                    v.title, v.started, v.tvdb, v.tvmaze, v.trakt, v.tmdb, v.countries_id,
+                    ti.summary, ti.image,
+                    g.name AS group_name,
+                    CONCAT(cp.title, ' > ', c.title) AS category_name,
+                    COALESCE(cp.id,0) AS parentid,
+                    ROW_NUMBER() OVER (PARTITION BY r.videos_id ORDER BY r.postdate DESC) as rn
+                FROM releases r
+                INNER JOIN videos v ON v.id = r.videos_id
+                INNER JOIN tv_info ti ON ti.videos_id = v.id
+                LEFT JOIN categories c ON c.id = r.categories_id
+                INNER JOIN root_categories cp ON cp.id = c.root_categories_id
+                LEFT JOIN usenet_groups g ON g.id = r.groups_id
+                WHERE r.videos_id IN (%s)
+                    AND r.categories_id BETWEEN %d AND %d
+                    AND r.passwordstatus %s
+                    %s
+            ) AS ranked
+            WHERE rn <= %d
+            ORDER BY FIELD(videos_id, %s), postdate DESC",
+            $placeholders,
+            Category::TV_ROOT,
+            Category::TV_OTHER,
+            $this->releaseBrowseService->showPasswordsForRss(),
+            $this->trendingExclusionClause($excludedCategories),
+            self::TRENDING_RELEASES_PER_TITLE,
+            $placeholders
+        );
 
-            // First get the top 15 TV shows by download count
-            $topShows = DB::table('videos as v')
-                ->join('releases as r', 'v.id', '=', 'r.videos_id')
-                ->leftJoin('user_downloads as ud', 'r.id', '=', 'ud.releases_id')
-                ->select([
-                    'v.id',
-                    DB::raw('COUNT(DISTINCT ud.id) as total_downloads'),
-                ])
-                ->where('v.type', 0) // 0 = TV
-                ->where('v.title', '!=', '')
-                ->where('ud.timestamp', '>=', $fortyEightHoursAgo)
-                ->groupBy('v.id')
-                ->havingRaw('COUNT(DISTINCT ud.id) > 0')
-                ->orderByDesc('total_downloads')
-                ->limit(15)
-                ->pluck('id');
+        return $this->rememberTrendingReleases($sql, [...$videoIds, ...$videoIds]);
+    }
 
-            if ($topShows->isEmpty()) {
-                return collect([]);
-            }
+    /**
+     * @param  array<int, int|string>  $excludedCategories
+     */
+    private function trendingExclusionClause(array $excludedCategories): string
+    {
+        $categoryIds = array_values(array_unique(array_map(intval(...), $excludedCategories)));
 
-            // Then get only the latest 5 releases for each of these top shows
-            $sql = sprintf(
-                "SELECT * FROM (
-                    SELECT
-                        r.searchname, r.guid, r.postdate, r.categories_id, r.size,
-                        r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments,
-                        r.adddate, r.videos_id, r.tv_episodes_id,
-                        v.title, v.started, v.tvdb, v.tvmaze, v.trakt, v.tmdb, v.countries_id,
-                        ti.summary, ti.image,
-                        g.name AS group_name,
-                        CONCAT(cp.title, ' > ', c.title) AS category_name,
-                        COALESCE(cp.id,0) AS parentid,
-                        ROW_NUMBER() OVER (PARTITION BY r.videos_id ORDER BY r.postdate DESC) as rn
-                    FROM releases r
-                    INNER JOIN videos v ON v.id = r.videos_id
-                    INNER JOIN tv_info ti ON ti.videos_id = v.id
-                    LEFT JOIN categories c ON c.id = r.categories_id
-                    INNER JOIN root_categories cp ON cp.id = c.root_categories_id
-                    LEFT JOIN usenet_groups g ON g.id = r.groups_id
-                    WHERE r.videos_id IN (%s)
-                        AND v.type = 0
-                        AND r.passwordstatus %s
-                ) AS ranked
-                WHERE rn <= 5
-                ORDER BY FIELD(videos_id, %s), postdate DESC",
-                implode(',', $topShows->toArray()),
-                $this->releaseBrowseService->showPasswordsForRss(),
-                implode(',', $topShows->toArray())
-            );
+        return $categoryIds === [] ? '' : 'AND r.categories_id NOT IN ('.implode(',', $categoryIds).')';
+    }
 
-            return Release::fromQuery($sql);
-        });
+    /**
+     * @param  list<int|string>  $bindings
+     * @return \Illuminate\Support\Collection<int, mixed>
+     */
+    private function rememberTrendingReleases(string $sql, array $bindings)
+    {
+        return Cache::remember(
+            'rss_trending:'.md5($sql.'|'.implode(',', $bindings)),
+            max(1, (int) config('nntmux.trending.cache_ttl', 900)),
+            static fn () => Release::fromQuery($sql, $bindings)
+        );
     }
 
     private function buildVersionedCacheKey(string $sql): string

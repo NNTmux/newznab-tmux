@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Enums\TrendingMediaType;
+use App\Enums\TrendingRange;
 use App\Models\TvEpisode;
 use App\Models\UserSerie;
 use App\Models\Video;
 use App\Services\SeriesReleaseService;
+use App\Services\Trending\TrendingService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 class SeriesController extends BasePageController
 {
@@ -273,54 +274,23 @@ class SeriesController extends BasePageController
     }
 
     /**
-     * Show trending TV shows (top 15 most downloaded in last 48 hours)
-     *
-     * @throws \Exception
+     * Show the trending TV chart: the shows most users grabbed in the chosen time range.
      */
-    public function showTrending(Request $request): mixed
+    public function showTrending(Request $request, TrendingService $trending): mixed
     {
-        // Cache key for trending TV shows (48 hours)
-        $cacheKey = 'trending_tv_top_15_48h';
-
-        // Get trending TV shows from cache or calculate (refresh every hour)
-        $trendingShows = Cache::remember($cacheKey, 3600, function () {
-            $fortyEightHoursAgo = Carbon::now()->subHours(48);
-
-            $query = DB::table('videos as v')
-                ->join('tv_info as ti', 'v.id', '=', 'ti.videos_id')
-                ->join('releases as r', 'v.id', '=', 'r.videos_id')
-                ->leftJoin('user_downloads as ud', 'r.id', '=', 'ud.releases_id')
-                ->select([
-                    'v.id',
-                    'v.title',
-                    'v.started',
-                    'v.tvdb',
-                    'v.tvmaze',
-                    'v.trakt',
-                    'v.tmdb',
-                    'v.countries_id',
-                    'ti.summary',
-                    'ti.image',
-                    DB::raw('COUNT(DISTINCT ud.id) as total_downloads'),
-                    DB::raw('COUNT(DISTINCT r.id) as release_count'),
-                ])
-                ->where('v.type', 0) // 0 = TV
-                ->where('v.title', '!=', '')
-                ->where('ud.timestamp', '>=', $fortyEightHoursAgo)
-                ->groupBy('v.id', 'v.title', 'v.started', 'v.tvdb', 'v.tvmaze', 'v.trakt', 'v.tmdb', 'v.countries_id', 'ti.summary', 'ti.image')
-                ->havingRaw('COUNT(DISTINCT ud.id) > 0')
-                ->orderByDesc('total_downloads')
-                ->limit(15)
-                ->get();
-
-            return $query;
-        });
+        $range = TrendingRange::fromInput($request->query('range'));
 
         $this->viewData = array_merge($this->viewData, [
-            'trendingShows' => $trendingShows,
-            'meta_title' => 'Trending TV Shows - Last 48 Hours',
+            'trendingShows' => $trending->top(
+                TrendingMediaType::Tv,
+                $range,
+                (int) config('nntmux.trending.limit', 30),
+                (array) $this->userdata->categoryexclusions,
+            ),
+            'range' => $range,
+            'meta_title' => 'Trending TV Shows - Last '.$range->label(),
             'meta_keywords' => 'trending,tv,shows,series,popular,downloads,recent',
-            'meta_description' => 'Browse the most popular and downloaded TV shows in the last 48 hours',
+            'meta_description' => 'The TV shows most users grabbed in the last '.$range->label(),
         ]);
 
         return view('series.trending', $this->viewData);

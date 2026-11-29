@@ -172,7 +172,7 @@
                 <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center">
                     <i aria-hidden="true" class="fa-solid fa-fire mr-2 text-link dark:text-primary-400"></i>Trending Feeds
                 </h3>
-                <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">Most downloaded content in the last 48 hours (updated hourly)</p>
+                <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">The movies and TV shows most users grabbed in the last 24 hours, with their newest releases. Add <code>&amp;range=7d</code> or <code>&amp;range=30d</code> to a feed URL for the last 7 or 30 days.</p>
             </div>
             <div class="divide-y divide-gray-200 dark:divide-gray-700">
                 <div class="p-4">

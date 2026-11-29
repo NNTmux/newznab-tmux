@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Enums\TrendingMediaType;
+use App\Enums\TrendingRange;
 use App\Events\UserAccessedApi;
 use App\Http\Controllers\Api\RSS;
 use App\Models\Category;
@@ -11,6 +13,8 @@ use App\Models\User;
 use App\Models\UserDownload;
 use App\Models\UserRequest;
 use App\Services\Api\ApiUsageService;
+use App\Services\Trending\DTO\TrendingTitle;
+use App\Services\Trending\TrendingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -189,7 +193,7 @@ class RssController extends BasePageController
      *
      * @throws \Throwable
      */
-    public function trendingMoviesRss(Request $request)
+    public function trendingMoviesRss(Request $request, TrendingService $trending)
     {
         $user = $this->userCheck($request);
         if ($user instanceof JsonResponse) {
@@ -197,7 +201,16 @@ class RssController extends BasePageController
         }
 
         $outputXML = ! ($request->has('o') && $request->input('o') === 'json');
-        $relData = $this->rss->getTrendingMoviesRss();
+        $excludedCategories = User::getCachedCategoryExclusionById($user['user_id']);
+        $chart = $trending->top(
+            TrendingMediaType::Movie,
+            TrendingRange::fromInput($request->query('range')),
+            (int) config('nntmux.trending.rss_limit', 15),
+            $excludedCategories,
+            true
+        );
+        $imdbIds = $chart->map(static fn (TrendingTitle $title): string => (string) $title->imdbId)->values()->all();
+        $relData = $this->rss->getTrendingMoviesRss($imdbIds, $excludedCategories);
 
         return $this->rss->output($relData, $user['params'], $outputXML, 0, 'rss');
     }
@@ -207,7 +220,7 @@ class RssController extends BasePageController
      *
      * @throws \Throwable
      */
-    public function trendingShowsRss(Request $request)
+    public function trendingShowsRss(Request $request, TrendingService $trending)
     {
         $user = $this->userCheck($request);
         if ($user instanceof JsonResponse) {
@@ -215,7 +228,16 @@ class RssController extends BasePageController
         }
 
         $outputXML = ! ($request->has('o') && $request->input('o') === 'json');
-        $relData = $this->rss->getTrendingShowsRss();
+        $excludedCategories = User::getCachedCategoryExclusionById($user['user_id']);
+        $chart = $trending->top(
+            TrendingMediaType::Tv,
+            TrendingRange::fromInput($request->query('range')),
+            (int) config('nntmux.trending.rss_limit', 15),
+            $excludedCategories,
+            true
+        );
+        $videoIds = $chart->map(static fn (TrendingTitle $title): int => $title->mediaId)->values()->all();
+        $relData = $this->rss->getTrendingShowsRss($videoIds, $excludedCategories);
 
         return $this->rss->output($relData, $user['params'], $outputXML, 0, 'rss');
     }

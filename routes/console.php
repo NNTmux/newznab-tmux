@@ -4,9 +4,11 @@ use App\Jobs\PurgeDeletedAccounts;
 use App\Jobs\RemoveInactiveAccounts;
 use App\Models\BlockedIp;
 use App\Models\LoginAttempt;
+use App\Models\TrendingDailyStat;
 use App\Models\UserActivityStat;
 use App\Models\UserDownload;
 use App\Models\UserRequest;
+use App\Services\Trending\TrendingRollupService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Schedule;
 
@@ -54,7 +56,7 @@ Schedule::call(function () {
     UserActivityStat::cleanupOldHourlyStats(30);
 })->dailyAt('04:30');
 // Delete login attempts older than suspicious-login.prune_after_days, and IP blocks that ended long ago
-Schedule::command('model:prune', ['--model' => [LoginAttempt::class, BlockedIp::class]])->dailyAt('03:45')->withoutOverlapping();
+Schedule::command('model:prune', ['--model' => [LoginAttempt::class, BlockedIp::class, TrendingDailyStat::class]])->dailyAt('03:45')->withoutOverlapping();
 if (config('nntmux.purge_inactive_users') === true) {
     Schedule::job(new RemoveInactiveAccounts)->daily();
     Schedule::job(new PurgeDeletedAccounts)->daily();
@@ -65,9 +67,11 @@ if (config('nntmux.nzb_import_folder') !== null) {
     // Import NFO files from the same folder (offset 2 min after NZB import)
     Schedule::command('nntmux:import-nfos --folder='.config('nntmux.nzb_import_folder').' --delete --delete-failed')->cron('2-59/5 * * * *')->withoutOverlapping();
 }
-// Cleanup old API requests and download logs (older than 1 day) - deferred from inline API calls
+// Cleanup old API requests and download logs (older than 1 day) - deferred from inline API calls.
+// The trending roll-up reads the download log, so it runs first; if it fails the log is still pruned.
 Schedule::call(function () {
     UserRequest::clearApiRequests(false);
+    rescue(static fn (): int => app(TrendingRollupService::class)->rollUp());
     UserDownload::where('timestamp', '<', now()->subDay())->delete();
 })->name('cleanup-api-request-logs')->hourly()->withoutOverlapping();
 // Check tmux health and auto-restart if monitor pane is dead

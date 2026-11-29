@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Enums\TrendingMediaType;
+use App\Enums\TrendingRange;
 use App\Models\Category;
 use App\Services\MovieBrowseService;
 use App\Services\MovieService;
+use App\Services\Trending\TrendingService;
 use App\Support\TrailerUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class MovieController extends BasePageController
@@ -202,68 +202,23 @@ class MovieController extends BasePageController
     }
 
     /**
-     * Show trending movies (top 15 most downloaded in last 48 hours)
-     *
-     * @throws \Exception
+     * Show the trending movies chart: the movies most users grabbed in the chosen time range.
      */
-    public function showTrending(Request $request): mixed
+    public function showTrending(Request $request, TrendingService $trending): mixed
     {
-
-        // Cache key for trending movies (48 hours)
-        $cacheKey = 'trending_movies_top_15_48h';
-
-        // Get trending movies from cache or calculate (refresh every hour)
-        $trendingMovies = Cache::remember($cacheKey, 3600, function () {
-            // Calculate timestamp for 48 hours ago
-            $fortyEightHoursAgo = Carbon::now()->subHours(48);
-
-            // Get movies with their download counts from last 48 hours
-            // Join with user_downloads to get actual download timestamps
-            $query = DB::table('movieinfo as m')
-                ->join('releases as r', 'm.imdbid', '=', 'r.imdbid')
-                ->leftJoin('user_downloads as ud', 'r.id', '=', 'ud.releases_id')
-                ->select([
-                    'm.imdbid',
-                    'm.title',
-                    'm.year',
-                    'm.rating',
-                    'm.plot',
-                    'm.genre',
-                    'm.cover',
-                    'm.tmdbid',
-                    'm.traktid',
-                    DB::raw('COUNT(DISTINCT ud.id) as total_downloads'),
-                    DB::raw('COUNT(DISTINCT r.id) as release_count'),
-                ])
-                ->where('m.title', '!=', '')
-                ->whereNotNull('m.imdbid')
-                ->where('m.imdbid', '!=', '')
-                ->where('ud.timestamp', '>=', $fortyEightHoursAgo)
-                ->groupBy('m.imdbid', 'm.title', 'm.year', 'm.rating', 'm.plot', 'm.genre', 'm.cover', 'm.tmdbid', 'm.traktid')
-                ->havingRaw('COUNT(DISTINCT ud.id) > 0')
-                ->orderByDesc('total_downloads')
-                ->limit(15)
-                ->get();
-
-            // Process the results
-            return $query->map(function ($item) {
-                // Add cover image URL using helper function
-                $coverArray = [
-                    'imdbid' => $item->imdbid,
-                    'tmdbid' => $item->tmdbid,
-                    'cover' => $item->cover,
-                ];
-                $item->cover = getReleaseCover($coverArray);
-
-                return $item;
-            });
-        });
+        $range = TrendingRange::fromInput($request->query('range'));
 
         $this->viewData = array_merge($this->viewData, [
-            'trendingMovies' => $trendingMovies,
-            'meta_title' => 'Trending Movies - Last 48 Hours',
+            'trendingMovies' => $trending->top(
+                TrendingMediaType::Movie,
+                $range,
+                (int) config('nntmux.trending.limit', 30),
+                (array) $this->userdata->categoryexclusions,
+            ),
+            'range' => $range,
+            'meta_title' => 'Trending Movies - Last '.$range->label(),
             'meta_keywords' => 'trending,movies,popular,downloads,recent',
-            'meta_description' => 'Browse the most popular and downloaded movies in the last 48 hours',
+            'meta_description' => 'The movies most users grabbed in the last '.$range->label(),
         ]);
 
         return view('movies.trending', $this->viewData);

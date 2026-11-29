@@ -244,4 +244,21 @@ return [
             'lag_tolerance_bytes' => (int) env('LOG_VIEWER_INDEX_LAG_TOLERANCE_BYTES', 1_048_576),
         ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Trending movies and TV
+    |--------------------------------------------------------------------------
+    |
+    | The trending pages and feeds rank titles by how many users grabbed them.
+    | The 24 hour chart reads the download log; 7 and 30 days read the daily
+    | totals in `trending_daily_stats`, which are kept for `retention_days`.
+    |
+    */
+    'trending' => [
+        'limit' => 30,
+        'rss_limit' => 15,
+        'cache_ttl' => 900,
+        'retention_days' => 35,
+    ],
 ];
