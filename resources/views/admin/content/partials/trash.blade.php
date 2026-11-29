@@ -32,13 +32,13 @@
                     </td>
                     <td class="whitespace-nowrap align-top">
                         <div class="flex flex-wrap items-center gap-2">
-                            <x-icon-button :label="'Preview '.$itemTitle" icon="fas fa-eye"
+                            <x-icon-button variant="soft-info" :label="'Preview '.$itemTitle" icon="fas fa-eye"
                                            data-preview-url="{{ route('admin.content.preview.show', $item) }}"
                                            data-preview-title="{{ $itemTitle }}"
                                            @click="openPreview($el)" />
                             <form method="post" action="{{ route('admin.content.restore', $item) }}" class="inline">
                                 @csrf
-                                <x-admin.button type="submit" tone="gray" icon="fas fa-rotate-left">Restore</x-admin.button>
+                                <x-admin.button type="submit" tone="soft-success" icon="fas fa-rotate-left">Restore</x-admin.button>
                             </form>
                             <form method="post" action="{{ route('admin.content.force-destroy', $item) }}" class="inline"
                                   x-data="confirmForm"

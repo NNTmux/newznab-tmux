@@ -1004,6 +1004,21 @@ class AdminContentControllerTest extends TestCase
         return array_map(static fn (array $match): string => $match[1] !== '' ? $match[1] : $match[2], $matches);
     }
 
+    public function test_content_row_actions_are_colour_coded_by_what_they_do(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        Content::factory()->create(['title' => 'Live Link']);
+        Content::factory()->disabled()->create(['title' => 'Hidden Link']);
+
+        $html = (string) $this->actingAs($admin)->get(route('admin.content.index'))->getContent();
+
+        $this->assertMatchesRegularExpression('/<button[^>]*bg-success-50[^>]*aria-label="Disable Live Link"/', $html);
+        $this->assertMatchesRegularExpression('/<button[^>]*bg-surface-sunken[^>]*aria-label="Enable Hidden Link"/', $html);
+        $this->assertMatchesRegularExpression('/<button[^>]*bg-danger-50[^>]*aria-label="Move Live Link to trash"/', $html);
+        $this->assertMatchesRegularExpression('/<button[^>]*bg-info-50[^>]*aria-label="Preview Live Link"/', $html);
+        $this->assertMatchesRegularExpression('/<a[^>]*bg-primary-50[^>]*aria-label="Edit Live Link"/', $html);
+    }
+
     /**
      * A valid content form submission.
      *

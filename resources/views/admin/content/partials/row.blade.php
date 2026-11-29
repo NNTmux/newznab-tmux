@@ -52,15 +52,17 @@
     </td>
     <td class="whitespace-nowrap align-top">
         <div class="flex items-center gap-1">
-            <x-icon-button :label="'Preview '.$itemTitle" icon="fas fa-eye"
+            <x-icon-button variant="soft-info" :label="'Preview '.$itemTitle" icon="fas fa-eye"
                            data-preview-url="{{ route('admin.content.preview.show', $item) }}"
                            data-preview-title="{{ $itemTitle }}"
                            @click="openPreview($el)" />
-            <x-icon-button :href="route('admin.content.edit', $item)" :label="'Edit '.$itemTitle" icon="fas fa-edit" />
+            <x-icon-button variant="soft" :href="route('admin.content.edit', $item)" :label="'Edit '.$itemTitle" icon="fas fa-edit" />
             <form method="post" action="{{ route('admin.content.toggle', $item) }}" class="inline">
                 @csrf
                 @method('PATCH')
+                {{-- Green while the row is live, neutral while it is switched off. --}}
                 <x-icon-button type="submit"
+                               :variant="$item->isActive() ? 'soft-success' : 'muted'"
                                :label="($item->isActive() ? 'Disable ' : 'Enable ').$itemTitle"
                                :icon="$item->isActive() ? 'fas fa-toggle-on' : 'fas fa-toggle-off'" />
             </form>
@@ -68,7 +70,7 @@
             <form method="post" action="{{ route('admin.content.destroy', $item) }}" class="inline">
                 @csrf
                 @method('DELETE')
-                <x-icon-button type="submit" :label="'Move '.$itemTitle.' to trash'" icon="fas fa-trash" />
+                <x-icon-button type="submit" variant="soft-danger" :label="'Move '.$itemTitle.' to trash'" icon="fas fa-trash" />
             </form>
         </div>
     </td>

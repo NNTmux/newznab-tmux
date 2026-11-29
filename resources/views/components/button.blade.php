@@ -1,6 +1,10 @@
 {{--
     Shared button. Renders <a> when href is given. Variants: primary, secondary, soft, muted, ghost,
-    success, danger, warning. Sizes: sm, md, lg, icon. `loading` disables it and shows a spinner.
+    success, danger, warning, and the tinted soft-success, soft-danger, soft-info for colour-coded
+    row actions. Sizes: sm, md, lg, icon. `loading` disables it and shows a spinner.
+
+    Colour belongs in the variant: a text colour class passed from outside does not reliably win
+    over the variant's own text colour.
 --}}
 @blaze
 @props([
@@ -26,6 +30,9 @@
         'primary' => 'border-transparent bg-accent text-on-accent shadow-raised hover:bg-accent-hover',
         'secondary' => 'border-line bg-surface text-fg shadow-raised hover:bg-surface-hover',
         'soft' => 'border-transparent bg-primary-50 text-link hover:bg-primary-100 dark:bg-primary-950/50 dark:hover:bg-primary-900/60',
+        'soft-success' => 'border-transparent bg-success-50 text-success-700 hover:bg-success-100 dark:bg-success-950/50 dark:text-success-300 dark:hover:bg-success-900/60',
+        'soft-danger' => 'border-transparent bg-danger-50 text-danger-700 hover:bg-danger-100 dark:bg-danger-950/50 dark:text-danger-300 dark:hover:bg-danger-900/60',
+        'soft-info' => 'border-transparent bg-info-50 text-info-700 hover:bg-info-100 dark:bg-info-950/50 dark:text-info-300 dark:hover:bg-info-900/60',
         'muted' => 'border-transparent bg-surface-sunken text-fg hover:bg-surface-hover',
         'ghost' => 'border-transparent bg-transparent text-fg hover:bg-surface-hover',
         'success' => 'border-transparent bg-success-700 text-white shadow-raised hover:bg-success-800',
