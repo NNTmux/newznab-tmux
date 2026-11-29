@@ -760,13 +760,22 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
     }
 
     /**
-     * Cancel a pending stacked role.
+     * Cancel the pending stacked role and every purchase queued behind it.
      */
     public function cancelPendingRole(): bool
     {
         if (! $this->hasPendingRole()) {
             return false;
         }
+
+        // Queued purchases live in the role history, so they have to be voided there as well;
+        // otherwise a later purchase would be queued behind a cancelled one.
+        UserRoleHistory::query()
+            ->where('user_id', $this->id)
+            ->where('is_stacked', true)
+            ->where('change_reason', 'stacked_role_change')
+            ->where('effective_date', '>=', $this->pending_role_start_date)
+            ->update(['is_stacked' => false, 'change_reason' => 'stacked_role_cancelled']);
 
         return $this->update([
             'pending_roles_id' => null,
@@ -781,8 +790,8 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
      * @return \Illuminate\Support\Collection<int, array{
      *     role: Role|null,
      *     role_name: string,
-     *     start_date: string,
-     *     end_date: string|null,
+     *     start_date: \Carbon\Carbon,
+     *     end_date: \Carbon\Carbon|null,
      *     is_current_pending: bool
      * }>
      */
@@ -1129,35 +1138,17 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
         // and use that as the starting point for this new stacked role
 
         $stackingStartDate = $currentExpiryDate;
+        $hadExistingPendingRole = $user->hasPendingRole();
 
         // Check if there's already a pending role - if so, calculate when it would expire
-        if ($user->hasPendingRole()) {
-            $pendingRole = $user->getPendingRole();
-            $pendingStartDate = $user->pending_role_start_date;
+        // We also need to check history for any stacked roles that haven't been activated yet
+        if ($hadExistingPendingRole) {
+            // Calculate the end of the entire stacking chain from history
+            $stackingStartDate = self::calculateStackingChainEndDate($user, $currentExpiryDate);
 
-            if ($pendingRole && $pendingStartDate) {
-                // Calculate when the pending role would expire
-                $pendingRoleBaseDays = self::resolveRoleDurationDays($pendingRole, null);
-                $pendingRolePromotionDays = ! in_array($pendingRole->name, self::PROMOTION_EXCLUDED_ROLES, true)
-                    ? RolePromotion::calculateAdditionalDays($pendingRole->id)
-                    : 0;
-                $pendingRoleTotalDays = $pendingRoleBaseDays + $pendingRolePromotionDays;
-                $pendingRoleExpiryDate = Carbon::parse($pendingStartDate)->addDays($pendingRoleTotalDays);
-
-                Log::info('Existing pending role detected - calculating new stacking start date', [
-                    'pendingRoleId' => $pendingRole->id,
-                    'pendingRoleName' => $pendingRole->name,
-                    'pendingStartDate' => $pendingStartDate->toDateTimeString(),
-                    'pendingRoleBaseDays' => $pendingRoleBaseDays,
-                    'pendingRolePromotionDays' => $pendingRolePromotionDays,
-                    'pendingRoleExpiryDate' => $pendingRoleExpiryDate->toDateTimeString(),
-                ]);
-
-                // Use the pending role's expiry date as the new stacking start date
-                if ($pendingRoleExpiryDate->isFuture()) {
-                    $stackingStartDate = $pendingRoleExpiryDate;
-                }
-            }
+            Log::info('Existing pending role detected - calculated stacking chain end date', [
+                'stackingStartDate' => $stackingStartDate->toDateTimeString(),
+            ]);
         } else {
             // No pending role - use the latest of oldExpiryDate and currentExpiryDate
             Log::info('No pending role - comparing old and current expiry dates', [
@@ -1173,7 +1164,7 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
 
         Log::info('Final stacking start date selected', [
             'stackingStartDate' => $stackingStartDate->toDateTimeString(),
-            'hadPendingRole' => $user->hasPendingRole(),
+            'hadPendingRole' => $hadExistingPendingRole,
         ]);
 
         $baseDays = self::resolveRoleDurationDays($roleModel, $addYears);
@@ -1183,10 +1174,15 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
         $totalDays = $baseDays + $promotionDays;
         $newExpiryDate = $stackingStartDate->copy()->addDays($totalDays);
 
-        $user->update([
-            'pending_roles_id' => $roleModel->id,
-            'pending_role_start_date' => $stackingStartDate,
-        ]);
+        // Only update pending_roles_id if there's no existing pending role
+        // The first pending role should remain as the "next to activate"
+        // Subsequent stacked roles are tracked in history only
+        if (! $hadExistingPendingRole) {
+            $user->update([
+                'pending_roles_id' => $roleModel->id,
+                'pending_role_start_date' => $stackingStartDate,
+            ]);
+        }
 
         try {
             UserRoleHistory::recordRoleChange(
@@ -1205,6 +1201,43 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
         }
 
         return true;
+    }
+
+    /**
+     * Calculate when the entire stacking chain would end.
+     * This looks at all pending stacked roles in history and calculates the final expiry date.
+     */
+    private static function calculateStackingChainEndDate(self $user, Carbon $currentExpiryDate): Carbon
+    {
+        // Get all future stacked roles from history, ordered by effective_date
+        $futureStackedRoles = UserRoleHistory::where('user_id', $user->id)
+            ->where('is_stacked', true)
+            ->where('effective_date', '>', now())
+            ->orderBy('effective_date', 'desc')
+            ->first();
+
+        // If there are stacked roles in history, the chain ends when the last one expires
+        if ($futureStackedRoles && $futureStackedRoles->new_expiry_date) {
+            return Carbon::parse($futureStackedRoles->new_expiry_date);
+        }
+
+        // Fall back to checking the pending role in the user table
+        if ($user->hasPendingRole()) {
+            $pendingRole = $user->getPendingRole();
+            $pendingStartDate = $user->pending_role_start_date;
+
+            if ($pendingRole && $pendingStartDate) {
+                $pendingRoleBaseDays = $pendingRole->addyears * self::DAYS_PER_YEAR;
+                $pendingRolePromotionDays = ! in_array($pendingRole->name, self::PROMOTION_EXCLUDED_ROLES, true)
+                    ? RolePromotion::calculateAdditionalDays($pendingRole->id)
+                    : 0;
+                $pendingRoleTotalDays = $pendingRoleBaseDays + $pendingRolePromotionDays;
+
+                return Carbon::parse($pendingStartDate)->addDays($pendingRoleTotalDays);
+            }
+        }
+
+        return $currentExpiryDate;
     }
 
     /**
@@ -1287,6 +1320,51 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
     }
 
     /**
+     * Expiry of the user's pending role as it was purchased.
+     *
+     * The purchased years and the promotion days of a queued purchase are stored only in its
+     * history row, so activation reads them from there. When the role in front of it ended
+     * later than planned (renewed or extended after the purchase), the purchased duration
+     * starts at that later end. Returns null when the purchase row is missing or its time has
+     * already passed; the caller then uses the role's default duration.
+     */
+    private static function queuedPurchaseExpiry(self $user, ?Carbon $currentRoleExpiry, CarbonImmutable $now): ?Carbon
+    {
+        $purchase = UserRoleHistory::query()
+            ->where('user_id', $user->id)
+            ->where('new_role_id', $user->pending_roles_id)
+            ->where('is_stacked', true)
+            ->where('change_reason', 'stacked_role_change')
+            ->where('effective_date', $user->pending_role_start_date)
+            ->orderByDesc('id')
+            ->first();
+
+        $expiryDate = $purchase?->new_expiry_date === null ? null : Carbon::parse($purchase->new_expiry_date);
+
+        if ($purchase !== null && $expiryDate !== null) {
+            $plannedStart = Carbon::parse($purchase->effective_date);
+
+            if ($currentRoleExpiry !== null && $currentRoleExpiry->gt($plannedStart)) {
+                $purchasedDays = (int) round($plannedStart->diffInSeconds($expiryDate) / 86400);
+                $expiryDate = $currentRoleExpiry->copy()->addDays($purchasedDays);
+            }
+
+            if ($expiryDate->gt($now)) {
+                return $expiryDate;
+            }
+        }
+
+        Log::warning('No usable purchase record for a pending role, using the role default duration', [
+            'userId' => $user->id,
+            'pendingRoleId' => $user->pending_roles_id,
+            'pendingRoleStartDate' => $user->pending_role_start_date?->toDateTimeString(),
+            'purchasedExpiryDate' => $expiryDate?->toDateTimeString(),
+        ]);
+
+        return null;
+    }
+
+    /**
      * Track promotion application statistics.
      */
     private static function trackPromotionApplication(
@@ -1360,7 +1438,7 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
     /**
      * Activate a pending stacked role.
      */
-    private static function activatePendingRole(
+    public static function activatePendingRole(
         self $user,
         int $oldRoleId,
         ?Carbon $oldExpiryDate,
@@ -1374,13 +1452,17 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
         $baseDays = $roleModel->addyears * self::DAYS_PER_YEAR;
         $promotionDays = RolePromotion::calculateAdditionalDays($roleModel->id);
         $totalDays = $baseDays + $promotionDays;
-        $newExpiryDate = $totalDays > 0 ? $now->addDays($totalDays) : null;
+        $newExpiryDate = self::queuedPurchaseExpiry($user, $oldExpiryDate, $now)
+            ?? ($totalDays > 0 ? $now->addDays($totalDays) : null);
+
+        // Check if there's another stacked role in history that should become the next pending role
+        $nextStackedRole = self::getNextStackedRoleFromHistory($user->id, $user->pending_roles_id, $now);
 
         $user->update([
             'roles_id' => $roleModel->id,
             'rolechangedate' => $newExpiryDate,
-            'pending_roles_id' => null,
-            'pending_role_start_date' => null,
+            'pending_roles_id' => $nextStackedRole?->new_role_id,
+            'pending_role_start_date' => $nextStackedRole?->effective_date,
         ]);
         $user->syncRoles([$roleModel->name]);
 
@@ -1395,6 +1477,57 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
             changeReason: 'stacked_role_activated',
             changedBy: null
         );
+
+        if ($nextStackedRole) {
+            Log::info('Next stacked role queued for activation', [
+                'userId' => $user->id,
+                'nextRoleId' => $nextStackedRole->new_role_id,
+                'nextRoleStartDate' => $nextStackedRole->effective_date?->toDateTimeString(),
+            ]);
+        }
+    }
+
+    /**
+     * Get the next stacked role from history that should become the pending role.
+     * This finds stacked roles that have an effective_date after the current pending role.
+     */
+    private static function getNextStackedRoleFromHistory(
+        int $userId,
+        int $currentPendingRoleId,
+        CarbonImmutable $now
+    ): ?UserRoleHistory {
+        // Find the history entry for the current pending role to get its effective_date
+        $currentPendingHistory = UserRoleHistory::where('user_id', $userId)
+            ->where('new_role_id', $currentPendingRoleId)
+            ->where('is_stacked', true)
+            ->where('effective_date', '<=', $now)
+            ->orderBy('effective_date', 'desc')
+            ->first();
+
+        $searchAfterDate = $currentPendingHistory->new_expiry_date ?? $now;
+
+        // Find the next stacked roles that should activate after this one
+        $candidates = UserRoleHistory::where('user_id', $userId)
+            ->where('is_stacked', true)
+            ->where('change_reason', 'stacked_role_change')
+            ->where('effective_date', '>=', $searchAfterDate)
+            ->orderBy('effective_date', 'asc')
+            ->get();
+
+        // Filter out roles that have already been activated
+        foreach ($candidates as $candidate) {
+            $alreadyActivated = UserRoleHistory::where('user_id', $userId)
+                ->where('new_role_id', $candidate->new_role_id)
+                ->where('change_reason', 'stacked_role_activated')
+                ->where('effective_date', '>=', $candidate->effective_date)
+                ->exists();
+
+            if (! $alreadyActivated) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**

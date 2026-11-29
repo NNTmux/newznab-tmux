@@ -259,29 +259,13 @@ class ManageRoleStacking extends Command
             $oldRole = $user->roles->first();
 
             try {
-                // Activate the pending role
-                $user->update([
-                    'roles_id' => $user->pending_roles_id,
-                    'pending_roles_id' => null,
-                    'pending_role_start_date' => null,
-                ]);
-
-                if ($pendingRole) {
-                    $user->syncRoles([$pendingRole->name]);
+                if ($pendingRole === null) {
+                    throw new \RuntimeException('The pending role no longer exists.');
                 }
 
-                // Record in history
-                UserRoleHistory::recordRoleChange(
-                    userId: $user->id,
-                    oldRoleId: $oldRole ? $oldRole->id : null,
-                    newRoleId: $pendingRole ? $pendingRole->id : $user->roles_id,
-                    oldExpiryDate: null,
-                    newExpiryDate: null,
-                    effectiveDate: $now,
-                    isStacked: true,
-                    changeReason: 'manual_activation',
-                    changedBy: null
-                );
+                // Same activation as the daily run, so the purchased expiry is set
+                // and the next queued purchase becomes the pending role.
+                User::activatePendingRole($user, $user->roles_id, $user->rolechangedate, $now->toImmutable());
 
                 $this->info(sprintf(
                     '✓ Activated %s -> %s for user: %s',

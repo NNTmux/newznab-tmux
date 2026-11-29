@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PDO;
@@ -872,5 +873,234 @@ final class RoleUpgradeTest extends TestCase
         );
 
         Carbon::setTestNow();
+    }
+
+    public function test_queued_purchase_is_activated_with_the_purchased_years(): void
+    {
+        Queue::fake();
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $currentExpiry = Carbon::parse('2025-01-08 00:00:00');
+        $this->queueSupporterPurchaseBehindAnotherRole($currentExpiry, purchasedYears: 2);
+
+        Carbon::setTestNow(Carbon::parse('2025-01-09 00:00:05'));
+        User::updateExpiredRoles();
+
+        $user = $this->user->fresh();
+        $this->assertSame($this->supporterRole->id, $user->roles_id);
+        $this->assertSame(
+            $currentExpiry->copy()->addDays(2 * 365)->toDateTimeString(),
+            $user->rolechangedate?->toDateTimeString(),
+            'A queued 2-year purchase must not be cut to the 1-year default of its role'
+        );
+        $this->assertNull($user->pending_roles_id);
+        $this->assertNull($user->pending_role_start_date);
+    }
+
+    public function test_pending_role_without_a_purchase_record_is_activated_with_the_role_default(): void
+    {
+        Queue::fake();
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $this->queueSupporterPurchaseBehindAnotherRole(Carbon::parse('2025-01-08 00:00:00'), purchasedYears: 2);
+        DB::table('user_role_history')->delete();
+
+        Carbon::setTestNow(Carbon::parse('2025-01-09 00:00:05'));
+        User::updateExpiredRoles();
+
+        $user = $this->user->fresh();
+        $this->assertSame($this->supporterRole->id, $user->roles_id);
+        $this->assertSame(
+            Carbon::parse('2025-01-09 00:00:05')->addDays(365)->toDateTimeString(),
+            $user->rolechangedate?->toDateTimeString()
+        );
+    }
+
+    public function test_repair_command_dry_run_leaves_a_short_activation_unchanged(): void
+    {
+        $shortExpiry = $this->createShortActivation()['activated'];
+
+        $this->artisan('role:repair-stacked-activations')->assertSuccessful();
+
+        $this->assertSame($shortExpiry->toDateTimeString(), $this->user->fresh()?->rolechangedate?->toDateTimeString());
+        $this->assertSame(0, DB::table('user_role_history')->where('change_reason', 'stacked_expiry_repaired')->count());
+    }
+
+    public function test_repair_command_restores_the_purchased_expiry_once(): void
+    {
+        $promisedExpiry = $this->createShortActivation()['promised'];
+
+        $this->artisan('role:repair-stacked-activations', ['--force' => true])->assertSuccessful();
+        $this->artisan('role:repair-stacked-activations', ['--force' => true])->assertSuccessful();
+
+        $this->assertSame($promisedExpiry->toDateTimeString(), $this->user->fresh()?->rolechangedate?->toDateTimeString());
+        $this->assertSame(
+            1,
+            DB::table('user_role_history')->where('change_reason', 'stacked_expiry_repaired')->count(),
+            'A second run must not repair the same activation again'
+        );
+    }
+
+    public function test_repair_command_leaves_an_expiry_changed_since_activation_for_review(): void
+    {
+        $renewedExpiry = $this->createShortActivation()['activated']->copy()->addDays(2 * 365);
+        $this->user->update(['rolechangedate' => $renewedExpiry]);
+
+        $this->artisan('role:repair-stacked-activations', ['--force' => true])->assertSuccessful();
+
+        $this->assertSame($renewedExpiry->toDateTimeString(), $this->user->fresh()?->rolechangedate?->toDateTimeString());
+        $this->assertSame(0, DB::table('user_role_history')->where('change_reason', 'stacked_expiry_repaired')->count());
+    }
+
+    public function test_second_queued_purchase_is_queued_behind_the_first(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $currentExpiry = Carbon::parse('2025-01-08 00:00:00');
+        $this->queueSupporterPurchaseBehindAnotherRole($currentExpiry, purchasedYears: 2);
+
+        User::updateUserRole($this->user->id, 'Supporter', applyPromotions: false, addYears: 1);
+
+        $secondPurchase = DB::table('user_role_history')->orderByDesc('id')->first();
+        $firstPurchaseEnd = $currentExpiry->copy()->addDays(2 * 365);
+        $this->assertSame(
+            $currentExpiry->toDateTimeString(),
+            $this->user->fresh()?->pending_role_start_date?->toDateTimeString(),
+            'The first queued purchase must stay the next one to activate'
+        );
+        $this->assertSame($firstPurchaseEnd->toDateTimeString(), $secondPurchase?->effective_date);
+        $this->assertSame($firstPurchaseEnd->copy()->addDays(365)->toDateTimeString(), $secondPurchase?->new_expiry_date);
+    }
+
+    public function test_activation_hands_over_to_the_next_queued_purchase(): void
+    {
+        Queue::fake();
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $currentExpiry = Carbon::parse('2025-01-08 00:00:00');
+        $this->queueSupporterPurchaseBehindAnotherRole($currentExpiry, purchasedYears: 2);
+        User::updateUserRole($this->user->id, 'Supporter', applyPromotions: false, addYears: 1);
+        $firstPurchaseEnd = $currentExpiry->copy()->addDays(2 * 365);
+
+        Carbon::setTestNow($currentExpiry->copy()->addDay());
+        User::updateExpiredRoles();
+        $afterFirstActivation = $this->user->fresh();
+
+        Carbon::setTestNow($firstPurchaseEnd->copy()->addDay());
+        User::updateExpiredRoles();
+        $afterSecondActivation = $this->user->fresh();
+
+        $this->assertSame($firstPurchaseEnd->toDateTimeString(), $afterFirstActivation?->rolechangedate?->toDateTimeString());
+        $this->assertSame($firstPurchaseEnd->toDateTimeString(), $afterFirstActivation?->pending_role_start_date?->toDateTimeString());
+        $this->assertSame($this->supporterRole->id, $afterSecondActivation?->roles_id);
+        $this->assertSame(
+            $firstPurchaseEnd->copy()->addDays(365)->toDateTimeString(),
+            $afterSecondActivation?->rolechangedate?->toDateTimeString(),
+            'Both queued purchases must be served in full, one after the other'
+        );
+        $this->assertNull($afterSecondActivation?->pending_roles_id);
+    }
+
+    public function test_queued_purchase_keeps_its_duration_when_the_current_role_is_extended(): void
+    {
+        Queue::fake();
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $this->queueSupporterPurchaseBehindAnotherRole(Carbon::parse('2025-01-08 00:00:00'), purchasedYears: 2);
+        $extendedExpiry = Carbon::parse('2025-04-18 00:00:00');
+        $this->user->update(['rolechangedate' => $extendedExpiry]);
+
+        Carbon::setTestNow($extendedExpiry->copy()->addDay());
+        User::updateExpiredRoles();
+
+        $this->assertSame(
+            $extendedExpiry->copy()->addDays(2 * 365)->toDateTimeString(),
+            $this->user->fresh()?->rolechangedate?->toDateTimeString(),
+            'The purchased 2 years must start when the extended role ends'
+        );
+    }
+
+    public function test_cancelling_a_pending_role_voids_the_purchases_queued_behind_it(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $currentExpiry = Carbon::parse('2025-01-08 00:00:00');
+        $this->queueSupporterPurchaseBehindAnotherRole($currentExpiry, purchasedYears: 2);
+        User::updateUserRole($this->user->id, 'Supporter', applyPromotions: false, addYears: 1);
+
+        $this->user->fresh()?->cancelPendingRole();
+        User::updateUserRole($this->user->id, 'Supporter', applyPromotions: false, addYears: 1);
+        User::updateUserRole($this->user->id, 'Supporter', applyPromotions: false, addYears: 1);
+
+        $this->assertSame(
+            $currentExpiry->copy()->addDays(365)->toDateTimeString(),
+            DB::table('user_role_history')->orderByDesc('id')->value('effective_date'),
+            'A new purchase must not be queued behind cancelled ones'
+        );
+    }
+
+    public function test_manual_activation_sets_the_purchased_expiry(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $currentExpiry = Carbon::parse('2025-01-08 00:00:00');
+        $this->queueSupporterPurchaseBehindAnotherRole($currentExpiry, purchasedYears: 2);
+        Carbon::setTestNow($currentExpiry->copy()->addHour());
+
+        $this->artisan('role:manage', ['action' => 'activate-pending'])
+            ->expectsConfirmation('Do you want to continue?', 'yes')
+            ->assertSuccessful();
+
+        $user = $this->user->fresh();
+        $this->assertSame($this->supporterRole->id, $user?->roles_id);
+        $this->assertSame($currentExpiry->copy()->addDays(2 * 365)->toDateTimeString(), $user?->rolechangedate?->toDateTimeString());
+        $this->assertNull($user?->pending_roles_id);
+    }
+
+    /**
+     * Put the test user on another paid role that is still running, then buy Supporter,
+     * which queues the purchase as a pending role starting at the current expiry.
+     */
+    private function queueSupporterPurchaseBehindAnotherRole(Carbon $currentExpiry, int $purchasedYears): void
+    {
+        $currentRoleId = DB::table('roles')->insertGetId([
+            'name' => 'Supporter 2 years',
+            'guard_name' => 'web',
+            'addyears' => 2,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->user->update(['roles_id' => $currentRoleId, 'rolechangedate' => $currentExpiry]);
+
+        User::updateUserRole($this->user->id, 'Supporter', applyPromotions: false, addYears: $purchasedYears);
+    }
+
+    /**
+     * Recreate what activation used to leave behind: a queued 2-year purchase that was
+     * activated with the 1-year default of its role.
+     *
+     * @return array{activated: Carbon, promised: Carbon}
+     */
+    private function createShortActivation(): array
+    {
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $purchaseStart = Carbon::parse('2025-01-08 00:00:00');
+        $this->queueSupporterPurchaseBehindAnotherRole($purchaseStart, purchasedYears: 2);
+
+        $activatedAt = Carbon::parse('2025-01-09 00:00:05');
+        $activatedExpiry = $activatedAt->copy()->addDays(365);
+        DB::table('user_role_history')->insert([
+            'user_id' => $this->user->id,
+            'old_role_id' => $this->user->roles_id,
+            'new_role_id' => $this->supporterRole->id,
+            'old_expiry_date' => $purchaseStart->toDateTimeString(),
+            'new_expiry_date' => $activatedExpiry->toDateTimeString(),
+            'effective_date' => $activatedAt->toDateTimeString(),
+            'is_stacked' => 1,
+            'change_reason' => 'stacked_role_activated',
+            'created_at' => $activatedAt->toDateTimeString(),
+            'updated_at' => $activatedAt->toDateTimeString(),
+        ]);
+        $this->user->update([
+            'roles_id' => $this->supporterRole->id,
+            'rolechangedate' => $activatedExpiry,
+            'pending_roles_id' => null,
+            'pending_role_start_date' => null,
+        ]);
+
+        return ['activated' => $activatedExpiry, 'promised' => $purchaseStart->copy()->addDays(2 * 365)];
     }
 }

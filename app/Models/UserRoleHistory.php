@@ -17,9 +17,9 @@ use Spatie\Permission\Models\Role;
  * @property int $user_id
  * @property int|null $old_role_id
  * @property int $new_role_id
- * @property string|null $old_expiry_date
- * @property string|null $new_expiry_date
- * @property string $effective_date
+ * @property Carbon|null $old_expiry_date
+ * @property Carbon|null $new_expiry_date
+ * @property Carbon $effective_date
  * @property bool $is_stacked
  * @property string|null $change_reason
  * @property int|null $changed_by
