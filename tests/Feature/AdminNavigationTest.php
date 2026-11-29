@@ -43,6 +43,8 @@ class AdminNavigationTest extends TestCase
         $this->assertSame(['Users', 'Role History'], AdminNavigation::trailFor(Request::create('/admin/user-role-history/7')));
         $this->assertSame(['Users', 'Promotions'], AdminNavigation::trailFor(Request::create('/admin/promotions/5/edit')));
         $this->assertSame(['Invitations'], AdminNavigation::trailFor(Request::create('/admin/invitations/12')));
+        $this->assertSame(['Content', 'Content List'], AdminNavigation::trailFor(Request::create('/admin/content/5/edit')));
+        $this->assertSame(['Content', 'Add Content'], AdminNavigation::trailFor(Request::create('/admin/content/create')));
     }
 
     #[Test]

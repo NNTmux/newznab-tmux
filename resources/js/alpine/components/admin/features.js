@@ -8,6 +8,22 @@ function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, m => map[m]);
 }
 
+/**
+ * TinyMCE `setup` callback: keeps the <textarea> in step with the editor and tells the page
+ * about it through two bubbling events on the textarea, so a form can react without knowing
+ * TinyMCE. `editor-ready` fires once the editor has loaded its content (the textarea then
+ * holds the editor's own normalised HTML); `editor-sync` fires after each change.
+ */
+function syncEditorToTextarea(editor) {
+    const announce = name => {
+        const textarea = editor.getElement();
+        if (textarea) textarea.dispatchEvent(new CustomEvent(name, { bubbles: true }));
+    };
+
+    editor.on('init', function() { editor.save(); announce('editor-ready'); });
+    editor.on('change blur keyup submit', function() { editor.save(); announce('editor-sync'); });
+}
+
 // TinyMCE editor (loads from CDN, remains imperative)
 Alpine.data('tinyMceEditor', () => ({
     init() {
@@ -57,7 +73,7 @@ Alpine.data('tinyMceEditor', () => ({
             toolbar: 'undo redo | blocks fontfamily fontsize | bold italic underline strikethrough | forecolor backcolor | alignleft aligncenter alignright alignjustify | bullist numlist outdent indent | link image media table emoticons | removeformat code fullscreen | help',
             toolbar_mode: 'sliding', content_style: 'body { font-family: Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.6; }',
             branding: false, promotion: false, resize: true, statusbar: true, valid_elements: '*[*]', extended_valid_elements: '*[*]',
-            setup: function(editor) { editor.on('change blur keyup submit', function() { editor.save(); }); }
+            setup: syncEditorToTextarea
         });
 
         // Watch dark mode changes to reinit TinyMCE
@@ -73,7 +89,7 @@ Alpine.data('tinyMceEditor', () => ({
                 plugins: ['advlist','autolink','lists','link','image','charmap','preview','anchor','searchreplace','visualblocks','code','fullscreen','insertdatetime','media','table','help','wordcount','emoticons'],
                 toolbar: 'undo redo | blocks fontfamily fontsize | bold italic underline strikethrough | forecolor backcolor | alignleft aligncenter alignright alignjustify | bullist numlist outdent indent | link image media table emoticons | removeformat code fullscreen | help',
                 toolbar_mode: 'sliding', branding: false, promotion: false, valid_elements: '*[*]', extended_valid_elements: '*[*]',
-                setup: function(editor) { editor.on('change blur keyup submit', function() { editor.save(); }); }
+                setup: syncEditorToTextarea
             }).then(eds => { eds.forEach(e => { if (contents[e.id]) e.setContent(contents[e.id]); }); });
         }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     }
@@ -358,50 +374,6 @@ Alpine.data('adminInvitations', () => ({
                 type: active ? 'warning' : 'success',
                 confirmText: action.charAt(0).toUpperCase() + action.slice(1),
                 onConfirm: function() { window.location.href = promoToggle.href; }
-            });
-            return;
-        }
-
-        // Content toggle/delete
-        var contentToggle = e.target.closest('.content-toggle-status');
-        if (contentToggle) {
-            e.preventDefault();
-            var id = contentToggle.getAttribute('data-content-id');
-            var csrf = document.querySelector('meta[name="csrf-token"]')?.content;
-            if (!id || !csrf) return;
-            contentToggle.disabled = true; contentToggle.style.opacity = '0.6';
-            fetch('/admin/content-toggle-status', {
-                method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf, 'X-Requested-With': 'XMLHttpRequest' },
-                body: JSON.stringify({ id: id })
-            }).then(function(r) { return r.json(); }).then(function(data) {
-                if (data.success) {
-                    var row = contentToggle.closest('tr'), sc = row.cells[5], ns = data.status;
-                    if (ns === 1) { sc.innerHTML = '<span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-success-100 dark:bg-success-900 text-success-800 dark:text-success-100"><i aria-hidden="true" class="fa-solid fa-check mr-1"></i>Enabled</span>'; contentToggle.className = 'content-toggle-status text-success-600 dark:text-success-400 hover:text-success-900 dark:hover:text-success-300'; contentToggle.innerHTML = '<i aria-hidden="true" class="fa-solid fa-toggle-on"></i>'; }
-                    else { sc.innerHTML = '<span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-danger-100 dark:bg-danger-900 text-danger-800 dark:text-danger-100"><i aria-hidden="true" class="fa-solid fa-times mr-1"></i>Disabled</span>'; contentToggle.className = 'content-toggle-status text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300'; contentToggle.innerHTML = '<i aria-hidden="true" class="fa-solid fa-toggle-off"></i>'; }
-                    contentToggle.setAttribute('data-current-status', ns); contentToggle.title = ns === 1 ? 'Disable' : 'Enable';
-                    showToast(data.message, 'success');
-                } else showToast(data.message || 'Failed', 'error');
-                contentToggle.disabled = false; contentToggle.style.opacity = '1';
-            }).catch(function() { showToast('Error', 'error'); contentToggle.disabled = false; contentToggle.style.opacity = '1'; });
-            return;
-        }
-
-        var contentDelete = e.target.closest('.content-delete');
-        if (contentDelete) {
-            e.preventDefault();
-            var id = contentDelete.getAttribute('data-content-id');
-            var title = contentDelete.getAttribute('data-content-title');
-            var csrf = document.querySelector('meta[name="csrf-token"]')?.content;
-            if (!id || !csrf) return;
-            showConfirm({ title: 'Delete Content', message: 'Are you sure you want to delete "' + title + '"?', details: 'This action cannot be undone.', type: 'danger', confirmText: 'Delete',
-                onConfirm: function() {
-                    contentDelete.disabled = true; contentDelete.style.opacity = '0.6';
-                    fetch('/admin/content-delete', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf, 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify({ id: id }) })
-                    .then(function(r) { return r.json(); }).then(function(data) {
-                        if (data.success) { var row = contentDelete.closest('tr'); if (row) { row.style.transition = 'opacity 0.3s'; row.style.opacity = '0'; setTimeout(function() { row.remove(); if (document.querySelector('tbody')?.children.length === 0) location.reload(); }, 300); } showToast(data.message, 'success'); }
-                        else { showToast(data.message || 'Failed', 'error'); contentDelete.disabled = false; contentDelete.style.opacity = '1'; }
-                    }).catch(function() { showToast('Error', 'error'); contentDelete.disabled = false; contentDelete.style.opacity = '1'; });
-                }
             });
             return;
         }

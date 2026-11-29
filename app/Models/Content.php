@@ -5,9 +5,15 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\UserRole;
+use Carbon\CarbonInterface;
+use Database\Factories\ContentFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
 /**
  * App\Models\Content.
@@ -22,6 +28,15 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $status
  * @property int|null $ordinal
  * @property int $role
+ * @property int|null $created_by
+ * @property int|null $updated_by
+ * @property int|null $deleted_by
+ * @property CarbonInterface|null $created_at
+ * @property CarbonInterface|null $updated_at
+ * @property CarbonInterface|null $deleted_at
+ * @property-read User|null $createdByUser
+ * @property-read User|null $updatedByUser
+ * @property-read User|null $deletedByUser
  *
  * @method static \Illuminate\Database\Eloquent\Builder|\App\Models\Content whereBody($value)
  * @method static \Illuminate\Database\Eloquent\Builder|\App\Models\Content whereContenttype($value)
@@ -47,6 +62,11 @@ use Illuminate\Database\Eloquent\Model;
  */
 class Content extends Model
 {
+    /** @use HasFactory<ContentFactory> */
+    use HasFactory;
+
+    use SoftDeletes;
+
     // Content type constants
     public const TYPE_USEFUL = 1;
 
@@ -65,16 +85,15 @@ class Content extends Model
     public const ROLE_ADMIN = 2;
 
     /**
+     * Cache key of the sidebar's Useful Links. It holds every enabled link, whoever may
+     * see it, so readers must filter the list with isVisibleToRole().
+     */
+    public const USEFUL_LINKS_CACHE_KEY = 'content_useful_links';
+
+    /**
      * @var string
      */
     protected $table = 'content';
-
-    /**
-     * @var bool
-     */
-    public $timestamps = false;
-
-    protected $dateFormat = false;
 
     /**
      * @var array<string>
@@ -91,7 +110,40 @@ class Content extends Model
             'status' => 'integer',
             'ordinal' => 'integer',
             'role' => 'integer',
+            'created_by' => 'integer',
+            'updated_by' => 'integer',
+            'deleted_by' => 'integer',
         ];
+    }
+
+    /**
+     * The admin who created the row. Null for rows that predate author stamps.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function createdByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by')->withTrashed();
+    }
+
+    /**
+     * The admin who last edited the row or switched it on or off.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function updatedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'updated_by')->withTrashed();
+    }
+
+    /**
+     * The admin who moved the row to the trash.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function deletedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by')->withTrashed();
     }
 
     /**
@@ -134,6 +186,106 @@ class Content extends Model
             $q->where('role', self::ROLE_EVERYONE)
                 ->orWhere('role', $role);
         });
+    }
+
+    /**
+     * The role to pass to forRole() and isVisibleToRole() for a viewer: a UserRole value for
+     * admins and moderators, who see everything, otherwise one of the ROLE_* audiences.
+     */
+    public static function viewerRole(?User $user): int
+    {
+        if ($user === null) {
+            return self::ROLE_EVERYONE;
+        }
+
+        if ($user->hasRole('Admin')) {
+            return UserRole::ADMIN->value;
+        }
+
+        if ($user->hasRole('Moderator')) {
+            return UserRole::MODERATOR->value;
+        }
+
+        return self::ROLE_LOGGED_IN;
+    }
+
+    /**
+     * Whether a viewer with the given viewerRole() may see this content. The in-memory
+     * twin of scopeForRole(), for lists that were loaded once and cached for everyone.
+     */
+    public function isVisibleToRole(int $role): bool
+    {
+        if (\in_array($role, [UserRole::ADMIN->value, UserRole::MODERATOR->value], true)) {
+            return true;
+        }
+
+        return $this->role === self::ROLE_EVERYONE || $this->role === $role;
+    }
+
+    /**
+     * The body as it is printed on the site: entity-decoded, and without the literal
+     * quotes the original seeder stored around its text.
+     */
+    public function renderedBody(): string
+    {
+        return html_entity_decode(self::withoutSeederQuotes($this->body));
+    }
+
+    /**
+     * The meta description without the literal quotes the original seeder stored.
+     */
+    public function metaDescriptionText(): string
+    {
+        return self::withoutSeederQuotes($this->metadescription);
+    }
+
+    private static function withoutSeederQuotes(?string $value): string
+    {
+        return trim((string) $value, '\'"');
+    }
+
+    /**
+     * A short plain-text preview of the body for lists: no markup, scripts or styles.
+     */
+    public function excerpt(int $limit = 140): string
+    {
+        $html = (string) preg_replace('#<(script|style)\b[^>]*>.*?</\1>#is', ' ', $this->renderedBody());
+        // A space before each tag keeps the words of adjacent blocks apart once tags are gone.
+        $text = html_entity_decode(strip_tags(str_replace('<', ' <', $html)), ENT_QUOTES | ENT_HTML5);
+        $text = trim((string) preg_replace('/[\s\x{00A0}]+/u', ' ', $text));
+
+        return Str::limit($text, $limit);
+    }
+
+    /**
+     * Scope: narrow the admin list. Empty values do not filter.
+     *
+     * @param  Builder<Content>  $query
+     * @param  array{search?: string, status?: string, role?: string}  $filters
+     * @return Builder<Content>
+     */
+    public function scopeFilter(Builder $query, array $filters): Builder
+    {
+        $search = trim((string) ($filters['search'] ?? ''));
+        $status = (string) ($filters['status'] ?? '');
+        $role = (string) ($filters['role'] ?? '');
+
+        if ($search !== '') {
+            $like = '%'.$search.'%';
+            $query->where(function (Builder $match) use ($like): void {
+                $match->where('title', 'like', $like)->orWhere('body', 'like', $like);
+            });
+        }
+
+        if ($status !== '') {
+            $query->where('status', (int) $status);
+        }
+
+        if ($role !== '') {
+            $query->where('role', (int) $role);
+        }
+
+        return $query;
     }
 
     /**
@@ -185,6 +337,15 @@ class Content extends Model
             self::ROLE_ADMIN => 'Admins',
             default => 'Unknown',
         };
+    }
+
+    /**
+     * Name of the admin who last edited the row, or who created it when it was never
+     * edited. "System" when no author was recorded (seeded rows, rows older than the stamps).
+     */
+    public function lastEditorName(): string
+    {
+        return $this->updatedByUser->username ?? $this->createdByUser->username ?? 'System';
     }
 
     /**

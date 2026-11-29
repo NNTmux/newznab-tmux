@@ -23,10 +23,13 @@ use Illuminate\Support\Facades\Schema;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 class NzbAndRssAccessTest extends TestCase
 {
+    use CreatesContentTable;
+
     private string $databasePath;
 
     /**
@@ -599,21 +602,7 @@ class NzbAndRssAccessTest extends TestCase
 
     private function createSchema(): void
     {
-        if (! Schema::hasTable('content')) {
-            Schema::create('content', function (Blueprint $table): void {
-                $table->increments('id');
-                $table->string('title')->default('');
-                $table->string('url', 2000)->nullable();
-                $table->text('body')->nullable();
-                $table->string('metadescription', 1000)->default('');
-                $table->string('metakeywords', 1000)->default('');
-                $table->integer('contenttype')->default(2);
-                $table->integer('status')->default(1);
-                $table->integer('ordinal')->nullable();
-                $table->integer('role')->default(0);
-                $table->timestamps();
-            });
-        }
+        $this->createContentTable();
 
         if (! Schema::hasTable('users')) {
             Schema::create('users', function (Blueprint $table): void {

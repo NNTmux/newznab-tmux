@@ -65,13 +65,14 @@ class GlobalDataComposer
             'siteLogoUrl' => $this->siteLogoService->url($site->logoPath),
         ];
 
-        // Cached useful links for sidebar
-        $viewData['usefulLinks'] = $this->rememberWithCacheFallback('content_useful_links', self::CACHE_TTL, function () {
+        // The cached list is shared by every viewer, so visibility is applied per request.
+        $viewerRole = Content::viewerRole(Auth::user());
+        $viewData['usefulLinks'] = $this->rememberWithCacheFallback(Content::USEFUL_LINKS_CACHE_KEY, self::CACHE_TTL, function () {
             return Content::active()
                 ->ofType(Content::TYPE_USEFUL)
                 ->ordered()
                 ->get();
-        });
+        })->filter(fn (Content $link): bool => $link->isVisibleToRole($viewerRole))->values();
 
         if (Auth::check()) {
             /** @var User $userdata */

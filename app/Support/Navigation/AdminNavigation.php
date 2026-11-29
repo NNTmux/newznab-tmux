@@ -33,8 +33,8 @@ final class AdminNavigation
             ['label' => __('Invitations'), 'icon' => 'fa-envelope-open-text', 'url' => url('/admin/invitations')],
             ['label' => __('Payments'), 'icon' => 'fa-credit-card', 'url' => url('/admin/payment-list')],
             ['label' => __('Content'), 'icon' => 'fa-file-lines', 'children' => [
-                ['label' => __('Content List'), 'icon' => 'fa-list', 'url' => url('/admin/content-list')],
-                ['label' => __('Add Content'), 'icon' => 'fa-circle-plus', 'url' => url('/admin/content-add')],
+                ['label' => __('Content List'), 'icon' => 'fa-list', 'url' => route('admin.content.index')],
+                ['label' => __('Add Content'), 'icon' => 'fa-circle-plus', 'url' => route('admin.content.create')],
             ]],
             ['label' => __('Comments'), 'icon' => 'fa-comments', 'url' => url('/admin/comments-list')],
             ['label' => __('Releases'), 'icon' => 'fa-download', 'children' => [

@@ -65,29 +65,7 @@
             </button>
             <div id="submenu-useful-links" class="sidebar-submenu ml-4 mt-1 space-y-3 hidden">
                 @foreach($usefulLinks as $link)
-                    <div class="px-2 py-2">
-                        @if($link->url)
-                            <a href="{{ $link->resolved_url }}"
-                               class="block text-white/75 transition hover:text-white"
-                               @if($link->is_external_url) target="_blank" rel="noopener noreferrer" @endif>
-                                <div class="mb-1 font-medium">{{ $link->title }}</div>
-                                @if($link->body)
-                                    <div class="useful-link-content text-sm text-white/65">
-                                        {!! html_entity_decode(trim($link->body, '\'"')) !!}
-                                    </div>
-                                @endif
-                            </a>
-                        @else
-                            <div class="text-white/75">
-                                <div class="mb-1 font-medium">{{ $link->title }}</div>
-                                @if($link->body)
-                                    <div class="useful-link-content text-sm text-white/65">
-                                        {!! html_entity_decode(trim($link->body, '\'"')) !!}
-                                    </div>
-                                @endif
-                            </div>
-                        @endif
-                    </div>
+                    @include('partials.useful-link', ['link' => $link])
                 @endforeach
             </div>
         </section>

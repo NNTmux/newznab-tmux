@@ -1,8 +1,61 @@
 /**
- * Alpine.data('contentToggle') - Admin content enable/disable toggle
- * Alpine.data('contentDelete') - Admin content delete with confirmation
+ * Alpine.data('contentToggle') - the admin content list: drag-and-drop ordering and the
+ * preview modal.
+ * Alpine.data('contentEditor') - the admin content form: fields that follow the content
+ * type, a live preview and an unsaved-changes warning.
+ *
+ * Both live in this file because they share fetchPreviewDocument(), and the Node harness in
+ * tests/Fixtures/frontend-standards.mjs loads one file at a time without resolving imports.
+ *
+ * Each [data-content-group] holds one content type; rows are dragged by [data-drag-handle]
+ * within their own group and the new order is posted to the root's data-reorder-url.
+ * Enabling, disabling and trashing rows are plain forms in the Blade view.
+ *
+ * Previews are HTML documents rendered by the server (admin.content.preview routes) and
+ * written into a sandboxed <iframe> from here: Alpine's CSP build refuses directives on an
+ * iframe, and the frame must never be given `allow-scripts`.
  */
 import Alpine from '@alpinejs/csp';
+
+/**
+ * Fetch a preview document. `url` is a saved row's preview URL; pass `body` (FormData)
+ * to preview unsaved form values instead. The page's theme is sent along because the
+ * sandboxed frame cannot run the theme script itself.
+ */
+async function fetchPreviewDocument(url, { body = null, signal } = {}) {
+    const root = document.documentElement;
+    const theme = {
+        dark: root.classList.contains('dark') ? '1' : '0',
+        scheme: root.dataset.colorScheme || '',
+    };
+    const options = {
+        headers: {
+            'Accept': 'application/json',
+            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+            'X-Requested-With': 'XMLHttpRequest',
+        },
+        signal,
+    };
+    let target = url;
+
+    if (body) {
+        body.set('dark', theme.dark);
+        body.set('scheme', theme.scheme);
+        options.method = 'POST';
+        options.body = body;
+    } else {
+        target += (url.includes('?') ? '&' : '?') + new URLSearchParams(theme).toString();
+    }
+
+    const response = await fetch(target, options);
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok || typeof data.html !== 'string') {
+        throw new Error(data.message || 'The preview could not be loaded.');
+    }
+
+    return data.html;
+}
 
 Alpine.data('contentToggle', () => ({
     dragSourceRow: null,
@@ -11,8 +64,24 @@ Alpine.data('contentToggle', () => ({
     originalOrder: [],
     dropCompleted: false,
     isSavingOrder: false,
+    reorderUrl: '',
+    previewOpen: false,
+    previewTitle: '',
+    previewLoading: false,
+    previewError: '',
+    previewRequest: 0,
+
+    get previewFailed() {
+        return this.previewError !== '';
+    },
+
+    get previewReady() {
+        return !this.previewLoading && this.previewError === '';
+    },
 
     init() {
+        // Read from the root now: inside event handlers $el can be the element that fired.
+        this.reorderUrl = this.$root.dataset.reorderUrl || '';
         this.$nextTick(() => this.initializeDragAndDrop());
     },
 
@@ -161,7 +230,7 @@ Alpine.data('contentToggle', () => ({
         const orderedIds = this.getOrderedIds(tableBody).map(Number);
         const submittedOrder = orderedIds.map(String);
 
-        if (!csrf || orderedIds.length === 0) {
+        if (!csrf || !this.reorderUrl || orderedIds.length === 0) {
             this.restoreOrder(tableBody, previousOrder);
             showToast('Error: Missing required data', 'error');
             return;
@@ -169,7 +238,7 @@ Alpine.data('contentToggle', () => ({
 
         this.isSavingOrder = true;
 
-        fetch('/admin/content-reorder', {
+        fetch(this.reorderUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf, 'X-Requested-With': 'XMLHttpRequest' },
             body: JSON.stringify({ contenttype: Number(contentType), ordered_ids: orderedIds })
@@ -181,7 +250,6 @@ Alpine.data('contentToggle', () => ({
                 throw new Error(data.message || 'Failed to reorder content');
             }
 
-            this.updateOrdinalCells(tableBody, data.ordinals || {});
             this.originalOrder = submittedOrder;
             showToast(data.message || 'Content order updated successfully', 'success');
         })
@@ -194,101 +262,214 @@ Alpine.data('contentToggle', () => ({
         });
     },
 
-    updateOrdinalCells(tableBody, ordinals) {
-        if (!tableBody) {
+    /**
+     * Open the preview modal for the row whose eye button was clicked. The button carries
+     * the row's preview URL and title as data attributes.
+     */
+    openPreview(button) {
+        const url = button?.dataset?.previewUrl;
+
+        if (!url) {
             return;
         }
 
-        Array.from(tableBody.querySelectorAll('tr[data-content-id]')).forEach(row => {
-            const ordinalCell = row.querySelector('[data-ordinal-cell]');
-            const ordinal = ordinals[row.dataset.contentId];
+        const frame = this.$root.querySelector('[data-preview-frame]');
+        const request = ++this.previewRequest;
 
-            if (ordinalCell && ordinal !== undefined) {
-                ordinalCell.textContent = ordinal;
-                row.dataset.ordinal = ordinal;
-            }
-        });
-    },
+        this.previewTitle = button.dataset.previewTitle || 'Preview';
+        this.previewError = '';
+        this.previewLoading = true;
+        this.previewOpen = true;
 
-    toggleStatus(contentId, currentStatus, el) {
-        const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
-        if (!contentId || !csrf) { showToast('Error: Missing required data', 'error'); return; }
+        if (frame) {
+            frame.srcdoc = '';
+        }
 
-        el.disabled = true;
-        el.style.opacity = '0.6';
-
-        fetch('/admin/content-toggle-status', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf, 'X-Requested-With': 'XMLHttpRequest' },
-            body: JSON.stringify({ id: contentId })
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.success) {
-                const row = el.closest('tr');
-                const statusCell = row.querySelector('[data-status-cell]');
-                const ns = data.status;
-
-                if (ns === 1) {
-                    statusCell.innerHTML = '<span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-success-100 dark:bg-success-900 text-success-800 dark:text-success-100"><i aria-hidden="true" class="fa-solid fa-check mr-1"></i>Enabled</span>';
-                    el.className = 'content-toggle-status text-success-600 dark:text-success-400 hover:text-success-900 dark:hover:text-success-300';
-                    el.innerHTML = '<i aria-hidden="true" class="fa-solid fa-toggle-on"></i>';
-                } else {
-                    statusCell.innerHTML = '<span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-danger-100 dark:bg-danger-900 text-danger-800 dark:text-danger-100"><i aria-hidden="true" class="fa-solid fa-times mr-1"></i>Disabled</span>';
-                    el.className = 'content-toggle-status text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300';
-                    el.innerHTML = '<i aria-hidden="true" class="fa-solid fa-toggle-off"></i>';
+        fetchPreviewDocument(url)
+            .then(html => {
+                // A slower answer for a row opened earlier must not replace the current one.
+                if (request === this.previewRequest && frame) {
+                    frame.srcdoc = html;
                 }
-                el.setAttribute('data-current-status', ns);
-                el.title = ns === 1 ? 'Disable' : 'Enable';
-                showToast(data.message, 'success');
-            } else {
-                showToast(data.message || 'Failed to toggle content status', 'error');
-            }
-            el.disabled = false;
-            el.style.opacity = '1';
-        })
-        .catch(() => { showToast('An error occurred while toggling content status', 'error'); el.disabled = false; el.style.opacity = '1'; });
+            })
+            .catch(error => {
+                if (request === this.previewRequest) {
+                    this.previewError = error.message || 'The preview could not be loaded.';
+                }
+            })
+            .finally(() => {
+                if (request === this.previewRequest) {
+                    this.previewLoading = false;
+                }
+            });
     },
 
-    deleteContent(contentId, contentTitle, el) {
-        const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
-        if (!contentId || !csrf) { showToast('Error: Missing required data', 'error'); return; }
+    closePreview() {
+        this.previewOpen = false;
+    },
+}));
 
-        showConfirm({
-            title: 'Delete Content',
-            message: 'Are you sure you want to delete "' + contentTitle + '"?',
-            details: 'This action cannot be undone.',
-            type: 'danger',
-            confirmText: 'Delete',
-            cancelText: 'Cancel',
-            onConfirm: () => {
-                el.disabled = true;
-                el.style.opacity = '0.6';
-                fetch('/admin/content-delete', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf, 'X-Requested-With': 'XMLHttpRequest' },
-                    body: JSON.stringify({ id: contentId })
-                })
-                .then(r => r.json())
-                .then(data => {
-                    if (data.success) {
-                        const row = el.closest('tr');
-                        if (row) {
-                            row.style.transition = 'opacity 0.3s';
-                            row.style.opacity = '0';
-                            setTimeout(() => {
-                                row.remove();
-                                const tbody = row.closest('tbody');
-                                if (tbody && tbody.children.length === 0) {
-                                    location.reload();
-                                }
-                            }, 300);
-                        }
-                        showToast(data.message, 'success');
-                    } else { showToast(data.message || 'Failed to delete content', 'error'); el.disabled = false; el.style.opacity = '1'; }
-                })
-                .catch(() => { showToast('An error occurred while deleting content', 'error'); el.disabled = false; el.style.opacity = '1'; });
-            }
-        });
-    }
+/**
+ * The content create/edit form. Root element: the <form>, with
+ *   data-preview-url   endpoint that renders unsaved form values
+ *   data-content-type  the content type selected when the page loaded
+ *   data-useful-type / data-homepage-type  the two Content::TYPE_* values
+ *   data-dirty         present after a failed save: the form already differs from the row
+ *
+ * Fields that mean nothing for the chosen type are only hidden (x-show); their values are
+ * still submitted, so switching the type and back loses nothing.
+ */
+Alpine.data('contentEditor', () => ({
+    contentType: '',
+    usefulType: '',
+    homepageType: '',
+    previewUrl: '',
+    previewLoading: false,
+    previewError: '',
+    dirty: false,
+
+    // Plain bookkeeping, deliberately not rendered.
+    form: null,
+    baseline: '',
+    baselineFromEditor: false,
+    forcedDirty: false,
+    submitting: false,
+    previewTimer: null,
+    previewAbort: null,
+    listeners: [],
+
+    get isUsefulLink() {
+        return this.contentType === this.usefulType;
+    },
+
+    get isHomepage() {
+        return this.contentType === this.homepageType;
+    },
+
+    get previewFailed() {
+        return this.previewError !== '';
+    },
+
+    init() {
+        // Read from the root now: inside event handlers $el can be the element that fired.
+        this.form = this.$root;
+        this.contentType = this.form.dataset.contentType || '';
+        this.usefulType = this.form.dataset.usefulType || '';
+        this.homepageType = this.form.dataset.homepageType || '';
+        this.previewUrl = this.form.dataset.previewUrl || '';
+        this.forcedDirty = this.form.dataset.dirty !== undefined;
+        this.baseline = this.snapshot();
+        this.dirty = this.forcedDirty;
+
+        const onChange = () => this.onFormChanged();
+        const onEditorReady = () => this.onEditorReady();
+        const onSubmit = () => { this.submitting = true; };
+        const onBeforeUnload = event => this.onBeforeUnload(event);
+
+        // `editor-sync` is how TinyMCE reports a change (see syncEditorToTextarea); `input`
+        // and `change` cover every other field, and the body too when TinyMCE fails to load.
+        this.listen(this.form, 'input', onChange);
+        this.listen(this.form, 'change', onChange);
+        this.listen(this.form, 'editor-sync', onChange);
+        this.listen(this.form, 'editor-ready', onEditorReady);
+        this.listen(this.form, 'submit', onSubmit);
+        this.listen(window, 'beforeunload', onBeforeUnload);
+
+        this.refreshPreview();
+    },
+
+    destroy() {
+        this.listeners.forEach(([target, type, handler]) => target.removeEventListener(type, handler));
+        this.listeners = [];
+        clearTimeout(this.previewTimer);
+        this.previewAbort?.abort();
+    },
+
+    listen(target, type, handler) {
+        target.addEventListener(type, handler);
+        this.listeners.push([target, type, handler]);
+    },
+
+    /**
+     * The form's values as one comparable string. The CSRF token and the method override
+     * are not content, so they are left out.
+     */
+    snapshot() {
+        const values = new FormData(this.form);
+        values.delete('_token');
+        values.delete('_method');
+
+        return JSON.stringify(Array.from(values.entries()));
+    },
+
+    /**
+     * TinyMCE rewrites the body into its own normalised HTML when it loads. That is not an
+     * edit, so the first time it reports ready the comparison baseline is taken again.
+     * Later reports (the editor is rebuilt when the theme changes) must not reset it.
+     */
+    onEditorReady() {
+        if (!this.baselineFromEditor) {
+            this.baselineFromEditor = true;
+            this.baseline = this.snapshot();
+            this.dirty = this.forcedDirty;
+        }
+
+        this.refreshPreview();
+    },
+
+    onFormChanged() {
+        this.dirty = this.forcedDirty || this.snapshot() !== this.baseline;
+        clearTimeout(this.previewTimer);
+        this.previewTimer = setTimeout(() => this.refreshPreview(), 400);
+    },
+
+    onBeforeUnload(event) {
+        if (this.submitting || !(this.forcedDirty || this.snapshot() !== this.baseline)) {
+            return;
+        }
+
+        // Both are needed: preventDefault() for current browsers, returnValue for older ones.
+        event.preventDefault();
+        event.returnValue = '';
+    },
+
+    /**
+     * Render the form's current values in the preview frame. A newer request cancels the one
+     * in flight, so answers cannot arrive out of order.
+     */
+    refreshPreview() {
+        const frame = this.form.querySelector('[data-preview-frame]');
+
+        if (!frame || !this.previewUrl) {
+            return;
+        }
+
+        const body = new FormData(this.form);
+        // The edit form carries _method=PUT; sent along, it would turn this POST into a PUT.
+        body.delete('_method');
+
+        this.previewAbort?.abort();
+        const abort = new AbortController();
+        this.previewAbort = abort;
+        this.previewLoading = true;
+
+        fetchPreviewDocument(this.previewUrl, { body, signal: abort.signal })
+            .then(html => {
+                // Same-origin sandbox: the frame's scroll position can be carried over.
+                const scrollTop = frame.contentWindow?.scrollY || 0;
+                frame.addEventListener('load', () => frame.contentWindow?.scrollTo(0, scrollTop), { once: true });
+                frame.srcdoc = html;
+                this.previewError = '';
+            })
+            .catch(error => {
+                if (error?.name !== 'AbortError') {
+                    this.previewError = error?.message || 'The preview could not be loaded.';
+                }
+            })
+            .finally(() => {
+                if (this.previewAbort === abort) {
+                    this.previewLoading = false;
+                }
+            });
+    },
 }));

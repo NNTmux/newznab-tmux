@@ -128,12 +128,22 @@ PHPUnit only (no Pest). Create tests: `php artisan make:test --phpunit {name}`
 - This workspace may have cached routes under `bootstrap/cache/routes-*.php`; after adding/changing routes, refresh with `php artisan route:cache` if a route appears missing
 
 ### Admin Content
+- Routes are conventional (`admin.content.index|create|store|edit|update|destroy`, plus `toggle`, `reorder`, `restore`, `force-destroy`, `preview` and `preview.show`) in `routes/web.php`; the old `admin/content-list` and `admin/content-add` URLs only redirect
+- `AdminContentController` sets the author stamps (`created_by`, `updated_by`) explicitly: creating, editing and enabling/disabling a row are edits; reordering, trashing and restoring are not and run inside `Content::withoutTimestamps()`. Saving an unchanged form leaves the last editor and `updated_at` alone
+- Write content through Eloquent models so `ContentObserver` forgets the cached sidebar links (`Content::USEFUL_LINKS_CACHE_KEY`); a bulk/query-builder update fires no events and must forget the key itself, as `reorder()` does
+- That cache holds every enabled Useful Link for all viewers; `GlobalDataComposer` filters it per request with `Content::isVisibleToRole(Content::viewerRole($user))`. Never cache a role-filtered list under that key
+- The public views and the admin share `resources/views/content/partials/article.blade.php` (Homepage block, single page) and `resources/views/partials/useful-link.blade.php` (sidebar entry)
 - Admin content ordering is scoped by `contenttype`, not global: Homepage rows only reorder Homepage rows, Useful Links only reorder Useful Links
-- The admin list at `resources/views/admin/content/index.blade.php` renders one draggable table per content group and uses Alpine component `contentToggle`
-- `resources/js/alpine/components/content-toggle.js` is the integration point for admin content interactions: grouped drag ordering, enable/disable toggles, and delete confirmations all live there
+- The admin list at `resources/views/admin/content/index.blade.php` renders one draggable table per content group; Alpine component `contentToggle` (`resources/js/alpine/components/content-toggle.js`) does the drag ordering (endpoint from `data-reorder-url`) and the preview modal. Enable/disable and trash are plain forms in `partials/row.blade.php`
+- `Content` uses `SoftDeletes`: deleting moves a row to the trash (`?view=trash`, `partials/trash.blade.php`) and records `deleted_by`; restoring puts it at the bottom of its group; permanent delete only works on a trashed row
+- The list is never paginated, and drag handles are only printed while it is unfiltered (`$canReorder`): `reorder()` needs every live row of a group, so a searched or filtered list cannot be reordered
 - Reorder requests go to `AdminContentController::reorder()` and must include the exact ID set for one `contenttype`; mixed-type or partial payloads are rejected
-- The ordinal field is intentionally hidden on `resources/views/admin/content/add.blade.php`; the server assigns new items to the bottom of their own group in `AdminContentController::nextBottomOrdinal()`
-- Deleting content does not renumber remaining items; gaps in per-group ordinals are expected
+- Previews are server-rendered: `admin.content.preview.show` (a saved row) and `admin.content.preview` (unsaved form values, saves nothing) return JSON `{html}` of `resources/views/admin/content/preview.blade.php`, which prints the two shared partials with the site stylesheet. `content-toggle.js` writes that HTML into an `<iframe sandbox="allow-same-origin">` via `srcdoc`. Never add `allow-scripts` to those frames (previewed markup would run in the admin session), never give the preview document scripts or the `app-shell` class (it sets `overflow: hidden`), and check previews against `npm run build`: `npm run dev` injects CSS through JS, which the sandbox blocks
+- The form's Alpine component `contentEditor` (same JS file, own `lazy-loader.js` key) shows only the fields a content type uses (Useful Link: URL; Homepage: meta description and keywords), refreshes the live preview and warns before unsaved changes are lost. Hidden fields are still submitted and the server never blanks a field by type. It listens for the `editor-ready` / `editor-sync` events that `tinyMceEditor` dispatches on its textarea (`syncEditorToTextarea()` in `components/admin/features.js`, shared with the settings page)
+- The create and edit pages share `resources/views/admin/content/partials/form.blade.php`. It has no ordinal field; the server assigns new items to the bottom of their own group in `AdminContentController::nextBottomOrdinal()`
+- An empty URL is stored as `null` (a text-only sidebar entry); `AdminContentRequest::contentAttributes()` owns URL normalisation
+- Trashing content does not renumber remaining items; gaps in per-group ordinals are expected
+- Tests that render a layout need the `content` table: use `Tests\Support\CreatesContentTable` (it runs the real author-stamp migration) and `Content::factory()`
 
 ### Release search (`app/Services/Releases/`)
 - `ReleaseSearchService::searchSimilar()` depends on `buildSearchBaseSql()` selecting `cp.id AS categoryparentid`; do not remove that alias from the web search/base SQL.
@@ -209,7 +219,7 @@ Blade + TailwindCSS v4 + Vite bundling. Run `npm run build` after changes.
 - **Alpine.js**: CSP-safe build with component architecture in `resources/js/alpine/`
   - Core components loaded eagerly in `alpine/index.js`
   - Page-specific components lazy-loaded via `alpine/lazy-loader.js`
-  - Lazy-loaded pages must declare an `x-data` name that matches a key in `alpine/lazy-loader.js`, or the component JS will never load; example: `resources/views/admin/content/index.blade.php` uses `x-data="contentToggle"` so delete/toggle handlers from `resources/js/alpine/components/content-toggle.js` are available
+  - Lazy-loaded pages must declare an `x-data` name that matches a key in `alpine/lazy-loader.js`, or the component JS will never load; example: `resources/views/admin/content/index.blade.php` uses `x-data="contentToggle"` so the drag ordering from `resources/js/alpine/components/content-toggle.js` is available
   - Stores in `alpine/stores/`, components in `alpine/components/`
 - **CSS**: Main entry is `resources/css/app.css` (imports `csp-safe.css` for component styles)
 - **Vite entry points**: `resources/js/app.js`, `resources/css/app.css`, `resources/forum/blade-tailwind/js/forum.js`, `resources/forum/blade-tailwind/css/forum.css`

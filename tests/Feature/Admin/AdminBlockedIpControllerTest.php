@@ -21,10 +21,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 class AdminBlockedIpControllerTest extends TestCase
 {
+    use CreatesContentTable;
+
     private const string IP = '203.0.113.50';
 
     private const string ADMIN_IP = '203.0.113.9';
@@ -293,17 +296,6 @@ class AdminBlockedIpControllerTest extends TestCase
             $table->json('metadata')->nullable();
             $table->timestamp('created_at')->nullable();
         });
-        Schema::create('content', function (Blueprint $table): void {
-            $table->increments('id');
-            $table->string('title')->default('');
-            $table->string('url')->nullable();
-            $table->text('body')->nullable();
-            $table->text('metadescription')->nullable();
-            $table->text('metakeywords')->nullable();
-            $table->integer('contenttype')->default(1);
-            $table->integer('status')->default(1);
-            $table->integer('ordinal')->nullable();
-            $table->integer('role')->default(0);
-        });
+        $this->createContentTable();
     }
 }

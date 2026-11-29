@@ -339,4 +339,205 @@ for (const operation of ['create', 'delete']) {
     }
 }
 
-console.log('Frontend motion, privacy, password, theme, cart and passkey behavior passed.');
+// Admin content: list preview modal and the content form (resources/js/alpine/components/content-toggle.js).
+{
+    class FakeFormData {
+        constructor(form) { this.items = form ? form.fields.map(pair => [...pair]) : []; }
+        delete(name) { this.items = this.items.filter(([key]) => key !== name); }
+        set(name, value) { this.delete(name); this.items.push([name, value]); }
+        has(name) { return this.items.some(([key]) => key === name); }
+        get(name) { return this.items.find(([key]) => key === name)?.[1]; }
+        entries() { return this.items[Symbol.iterator](); }
+    }
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const loadContentComponents = ({ fetch, dark = false }) => {
+        const factories = {};
+        const windowHandlers = {};
+        loadComponent('components/content-toggle.js', {
+            Alpine: { data: (name, callback) => { factories[name] = callback; } },
+            document: {
+                documentElement: { classList: { contains: name => dark && name === 'dark' }, dataset: { colorScheme: 'teal' } },
+                querySelector: () => ({ content: 'session-csrf-token' }),
+            },
+            window: {
+                addEventListener: (type, handler) => { windowHandlers[type] = handler; },
+                removeEventListener: (type) => { delete windowHandlers[type]; },
+            },
+            fetch,
+            FormData: FakeFormData,
+            AbortController,
+            URLSearchParams,
+            setTimeout,
+            clearTimeout,
+        });
+        return { factories, windowHandlers };
+    };
+    const editorForm = ({ dirty = false } = {}) => {
+        const handlers = {};
+        const frame = { srcdoc: '', contentWindow: { scrollY: 0, scrollTo() {} }, addEventListener() {} };
+        const dataset = { previewUrl: '/admin/content/preview', contentType: '3', usefulType: '1', homepageType: '3' };
+        if (dirty) dataset.dirty = '';
+        return {
+            dataset,
+            frame,
+            handlers,
+            fields: [['_token', 'csrf'], ['_method', 'PUT'], ['title', 'Welcome'], ['body', '<p>Hi</p>'], ['contenttype', '3']],
+            addEventListener(type, handler) { handlers[type] = handler; },
+            removeEventListener(type) { delete handlers[type]; },
+            querySelector: () => frame,
+            setField(name, value) { this.fields = this.fields.map(([key, old]) => [key, key === name ? value : old]); },
+        };
+    };
+    const unloadAttempt = (windowHandlers) => {
+        const event = { prevented: false, preventDefault() { this.prevented = true; } };
+        windowHandlers.beforeunload(event);
+        return event.prevented;
+    };
+
+    // The form previews through a POST that must not carry the edit form's _method=PUT.
+    {
+        const requests = [];
+        const { factories, windowHandlers } = loadContentComponents({
+            dark: true,
+            fetch: (url, options) => {
+                requests.push({ url, options });
+                return Promise.resolve({ ok: true, json: async () => ({ html: '<p>preview</p>' }) });
+            },
+        });
+        const form = editorForm();
+        const editor = factories.contentEditor();
+        editor.$root = form;
+        editor.init();
+        await flush();
+
+        assert.equal(requests.length, 1, 'Preview the form as soon as it loads');
+        assert.equal(requests[0].url, '/admin/content/preview');
+        assert.equal(requests[0].options.method, 'POST');
+        assert.equal(requests[0].options.headers['X-CSRF-TOKEN'], 'session-csrf-token');
+        assert.equal(requests[0].options.body.has('_method'), false, 'A spoofed PUT would miss the preview route');
+        assert.equal(requests[0].options.body.get('title'), 'Welcome');
+        assert.equal(requests[0].options.body.get('dark'), '1', 'The sandboxed frame cannot detect the theme itself');
+        assert.equal(requests[0].options.body.get('scheme'), 'teal');
+        assert.equal(form.frame.srcdoc, '<p>preview</p>');
+        assert.equal(editor.isHomepage, true);
+        assert.equal(editor.isUsefulLink, false);
+
+        // Unsaved changes: only a real difference from the loaded values counts.
+        assert.equal(editor.dirty, false);
+        assert.equal(unloadAttempt(windowHandlers), false, 'Leaving an untouched form needs no warning');
+        form.setField('title', 'Welcome back');
+        form.handlers.input();
+        assert.equal(editor.dirty, true);
+        assert.equal(unloadAttempt(windowHandlers), true, 'Warn before unsaved changes are lost');
+        form.setField('title', 'Welcome');
+        form.handlers.input();
+        assert.equal(editor.dirty, false, 'Typing a value back is not a change');
+        form.setField('title', 'Welcome back');
+        form.handlers.input();
+        form.handlers.submit();
+        assert.equal(unloadAttempt(windowHandlers), false, 'Saving must not trigger the warning');
+        editor.destroy();
+        assert.equal(windowHandlers.beforeunload, undefined, 'Remove the unload listener on teardown');
+    }
+
+    // TinyMCE normalising the body on load is not an edit; a later rebuild keeps real edits.
+    {
+        const { factories, windowHandlers } = loadContentComponents({
+            fetch: () => Promise.resolve({ ok: true, json: async () => ({ html: '' }) }),
+        });
+        const form = editorForm();
+        const editor = factories.contentEditor();
+        editor.$root = form;
+        editor.init();
+        form.setField('body', '<p>Hi</p>\n');
+        form.handlers['editor-ready']();
+        assert.equal(editor.dirty, false);
+        assert.equal(unloadAttempt(windowHandlers), false);
+        form.setField('body', '<p>Hi there</p>');
+        form.handlers['editor-sync']();
+        assert.equal(editor.dirty, true);
+        form.handlers['editor-ready']();
+        assert.equal(unloadAttempt(windowHandlers), true, 'Rebuilding the editor (theme change) must not forget edits');
+        editor.destroy();
+    }
+
+    // After a failed save the form already differs from the stored row.
+    {
+        const { factories, windowHandlers } = loadContentComponents({
+            fetch: () => Promise.resolve({ ok: false, json: async () => ({ message: 'The selected content type is invalid.' }) }),
+        });
+        const form = editorForm({ dirty: true });
+        const editor = factories.contentEditor();
+        editor.$root = form;
+        editor.init();
+        await flush();
+        assert.equal(editor.dirty, true);
+        assert.equal(unloadAttempt(windowHandlers), true);
+        assert.equal(editor.previewError, 'The selected content type is invalid.');
+        assert.equal(editor.previewFailed, true);
+        editor.destroy();
+    }
+
+    // List preview modal: a slow answer for an earlier row must not replace the current one.
+    {
+        const pending = {};
+        const { factories } = loadContentComponents({
+            fetch: (url) => new Promise(resolve => { pending[url.split('?')[0]] = { url, resolve }; }),
+        });
+        const frame = { srcdoc: 'old' };
+        const list = factories.contentToggle();
+        list.$root = { dataset: {}, querySelector: () => frame };
+        list.openPreview({ dataset: { previewUrl: '/admin/content/1/preview', previewTitle: 'First' } });
+        list.openPreview({ dataset: { previewUrl: '/admin/content/2/preview', previewTitle: 'Second' } });
+        assert.equal(list.previewOpen, true);
+        assert.equal(list.previewTitle, 'Second');
+        assert.equal(frame.srcdoc, '', 'Clear the previous row while the next one loads');
+        assert.match(pending['/admin/content/2/preview'].url, /\?dark=0&scheme=teal$/);
+        pending['/admin/content/2/preview'].resolve({ ok: true, json: async () => ({ html: '<p>second</p>' }) });
+        await flush();
+        pending['/admin/content/1/preview'].resolve({ ok: true, json: async () => ({ html: '<p>first</p>' }) });
+        await flush();
+        assert.equal(frame.srcdoc, '<p>second</p>');
+        assert.equal(list.previewReady, true);
+        list.closePreview();
+        assert.equal(list.previewOpen, false);
+    }
+}
+
+// TinyMCE keeps saving into its textarea and announces it, for the settings and content forms alike.
+{
+    const factories = {};
+    let editorConfig;
+    const dispatched = [];
+    const textarea = { dispatchEvent: event => { dispatched.push(event.type); } };
+    loadComponent('components/admin/features.js', {
+        Alpine: { data: (name, callback) => { factories[name] = callback; } },
+        document: {
+            addEventListener() {},
+            documentElement: { classList: { contains: () => false } },
+            getElementById: () => null,
+            querySelector: () => null,
+            querySelectorAll: () => [],
+        },
+        window: { addEventListener() {} },
+        tinymce: { init: config => { editorConfig = config; return Promise.resolve([]); }, editors: [] },
+        MutationObserver: class { observe() {} },
+        CustomEvent: class { constructor(type, options) { this.type = type; this.bubbles = options?.bubbles; } },
+    });
+    factories.tinyMceEditor()._doInit();
+    const editorHandlers = {};
+    let saves = 0;
+    editorConfig.setup({
+        on: (events, handler) => { events.split(' ').forEach(name => { editorHandlers[name] = handler; }); },
+        save: () => { saves++; },
+        getElement: () => textarea,
+    });
+    editorHandlers.init();
+    assert.equal(saves, 1);
+    assert.deepEqual(dispatched, ['editor-ready']);
+    for (const name of ['change', 'blur', 'keyup', 'submit']) editorHandlers[name]();
+    assert.equal(saves, 5, 'Every change must reach the textarea that the form submits');
+    assert.deepEqual(dispatched.slice(1), ['editor-sync', 'editor-sync', 'editor-sync', 'editor-sync']);
+}
+
+console.log('Frontend motion, privacy, password, theme, cart, passkey and admin content behavior passed.');

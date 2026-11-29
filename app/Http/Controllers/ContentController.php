@@ -7,73 +7,58 @@ namespace App\Http\Controllers;
 use App\Enums\UserRole;
 use App\Models\Content;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class ContentController extends BasePageController
 {
     /**
-     * Display content page(s).
-     *
-     * @return JsonResponse|View
+     * Display the front page, the content list, or a single content page.
      *
      * @throws \Exception
      */
-    public function show(Request $request)
+    public function show(Request $request): View
     {
-        $role = $this->contentRole();
-
-        /* The role column in the content table values are:
-         * 1 = logged in users
-         * 2 = admins
-         *
-         * The user role values are:
-         * 1 = user
-         * 2 = admin
-         * 3 = disabled
-         * 4 = moderator
-         *
-         * Admins and mods should be the only ones to see admin content.
-         */
+        // Content::viewerRole() explains how viewers map onto the content role column.
+        $role = Content::viewerRole(isset($this->userdata) ? $this->userdata : null);
         $isAdmin = \in_array($role, [UserRole::ADMIN->value, UserRole::MODERATOR->value], true);
 
         $contentId = $this->integerInput($request, 'id');
         $contentPage = $this->scalarInput($request, 'page');
 
+        $isFront = false;
+        $isSingle = false;
+        $meta_title = 'Contents page';
+        $meta_keywords = 'contents';
+        $meta_description = 'This is the contents page.';
+
         if ($contentId === 0 && $contentPage === 'content') {
             // Show all content except front page
             $content = $this->getAllButFront($role)->all();
-            $isFront = false;
-            $meta_title = 'Contents page';
-            $meta_keywords = 'contents';
-            $meta_description = 'This is the contents page.';
         } elseif ($contentId !== 0 && $contentPage !== '') {
-            // Show specific content by ID
+            // A page that is missing, disabled or not for this viewer does not exist for them.
             $contentItem = $this->getContentById($contentId, $role);
-            $content = $contentItem ? [$contentItem] : [];
-            $isFront = false;
-            $meta_title = 'Contents page';
-            $meta_keywords = 'contents';
-            $meta_description = 'This is the contents page.';
-        } else {
-            // Show front page content
-            $content = $this->getFrontPageContent()->all();
-            $index = $this->getIndexContent();
-            $isFront = true;
-            $meta_title = filled($index?->title) ? $index->title : 'Contents page';
-            $meta_keywords = $index->metakeywords ?? 'contents';
-            $meta_description = $index->metadescription ?? 'This is the contents page.';
-        }
+            abort_if($contentItem === null, 404);
 
-        if (empty($content)) {
-            return response()->json(['message' => 'There is nothing to see here, no content provided.'], 404);
+            $content = [$contentItem];
+            $isSingle = true;
+            $meta_title = filled($contentItem->title) ? $contentItem->title : $meta_title;
+            $meta_description = filled($contentItem->metaDescriptionText()) ? $contentItem->metaDescriptionText() : $meta_description;
+        } else {
+            // Front page: the first block this viewer may see supplies the page's meta tags.
+            $content = $this->getFrontPageContent($role)->all();
+            $index = $content[0] ?? null;
+            $isFront = true;
+            $meta_title = filled($index?->title) ? $index->title : $meta_title;
+            $meta_keywords = $index->metakeywords ?? $meta_keywords;
+            $meta_description = filled($index?->metaDescriptionText()) ? $index->metaDescriptionText() : $meta_description;
         }
 
         $this->viewData = array_merge($this->viewData, [
             'content' => $content,
             'admin' => $isAdmin,
             'front' => $isFront,
+            'single' => $isSingle,
             'meta_title' => $meta_title,
             'meta_keywords' => $meta_keywords,
             'meta_description' => $meta_description,
@@ -82,27 +67,10 @@ class ContentController extends BasePageController
         return view('content.index', $this->viewData);
     }
 
-    private function contentRole(): int
-    {
-        if (! isset($this->userdata)) {
-            return Content::ROLE_EVERYONE;
-        }
-
-        if ($this->userdata->hasRole('Admin')) {
-            return UserRole::ADMIN->value;
-        }
-
-        if ($this->userdata->hasRole('Moderator')) {
-            return UserRole::MODERATOR->value;
-        }
-
-        return Content::ROLE_LOGGED_IN;
-    }
-
     /**
      * Get all active content ordered by type and ordinal.
      *
-     * @return Collection<int, mixed>
+     * @return Collection<int, Content>
      */
     protected function getActiveContent(): Collection
     {
@@ -112,7 +80,7 @@ class ContentController extends BasePageController
     /**
      * Get all content except the front page.
      *
-     * @return Collection<int, mixed>
+     * @return Collection<int, Content>
      */
     protected function getAllButFront(int $role): Collection
     {
@@ -137,23 +105,12 @@ class ContentController extends BasePageController
     }
 
     /**
-     * Get front page content.
+     * Get the front page blocks the given viewer role may see.
      *
-     * @return Collection<int, mixed>
+     * @return Collection<int, Content>
      */
-    protected function getFrontPageContent(): Collection
+    protected function getFrontPageContent(int $role): Collection
     {
-        return Content::frontPage()->get();
-    }
-
-    /**
-     * Get index content metadata.
-     */
-    protected function getIndexContent(): ?Content
-    {
-        return Content::active()
-            ->ofType(Content::TYPE_INDEX)
-            ->ordered()
-            ->first();
+        return Content::frontPage()->forRole($role)->get();
     }
 }

@@ -17,10 +17,13 @@ use PDO;
 use ReflectionClass;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 class AdminRegexesControllerTest extends TestCase
 {
+    use CreatesContentTable;
+
     private string $databasePath;
 
     /**
@@ -410,19 +413,7 @@ class AdminRegexesControllerTest extends TestCase
             $table->unsignedInteger('categories_id');
         });
 
-        Schema::create('content', function (Blueprint $table): void {
-            $table->increments('id');
-            $table->string('title')->default('');
-            $table->string('url', 2000)->nullable();
-            $table->text('body')->nullable();
-            $table->string('metadescription', 1000)->default('');
-            $table->string('metakeywords', 1000)->default('');
-            $table->integer('contenttype')->default(2);
-            $table->integer('status')->default(1);
-            $table->integer('ordinal')->nullable();
-            $table->integer('role')->default(0);
-            $table->timestamps();
-        });
+        $this->createContentTable();
 
         Schema::create('release_naming_regexes', function (Blueprint $table): void {
             $table->increments('id');

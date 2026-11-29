@@ -23,11 +23,14 @@ use Monolog\Handler\TestHandler;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\CreatesContentTable;
 use Tests\Support\FakeLogIndex;
 use Tests\TestCase;
 
 class AdminLogViewerControllerTest extends TestCase
 {
+    use CreatesContentTable;
+
     private const array APPLICATION_LOG = [
         '[2026-03-10 09:00:00] local.INFO: first entry',
         '[2026-03-10 09:01:00] local.ERROR: payment failed',
@@ -538,18 +541,7 @@ class AdminLogViewerControllerTest extends TestCase
             $table->unsignedInteger('categories_id');
         });
 
-        Schema::create('content', function (Blueprint $table): void {
-            $table->increments('id');
-            $table->string('title')->default('');
-            $table->string('url')->nullable();
-            $table->text('body')->nullable();
-            $table->text('metadescription')->nullable();
-            $table->text('metakeywords')->nullable();
-            $table->integer('contenttype')->default(1);
-            $table->integer('status')->default(1);
-            $table->integer('ordinal')->nullable();
-            $table->integer('role')->default(0);
-        });
+        $this->createContentTable();
 
         Schema::create('user_activities', function (Blueprint $table): void {
             $table->increments('id');

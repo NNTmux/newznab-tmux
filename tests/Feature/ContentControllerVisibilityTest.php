@@ -7,27 +7,20 @@ namespace Tests\Feature;
 use App\Enums\UserRole;
 use App\Http\Controllers\ContentController;
 use App\Models\Content;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 final class ContentControllerVisibilityTest extends TestCase
 {
+    use CreatesContentTable;
+
     protected function setUp(): void
     {
         parent::setUp();
 
-        Schema::create('content', function (Blueprint $table): void {
-            $table->increments('id');
-            $table->string('title')->default('');
-            $table->integer('contenttype')->default(Content::TYPE_USEFUL);
-            $table->integer('status')->default(Content::STATUS_ENABLED);
-            $table->integer('ordinal')->nullable();
-            $table->integer('role')->default(Content::ROLE_EVERYONE);
-            $table->timestamps();
-        });
+        $this->createContentTable();
         DB::table('content')->insert([
             ['id' => 1, 'title' => 'Front', 'status' => Content::STATUS_ENABLED, 'role' => Content::ROLE_EVERYONE, 'ordinal' => 1],
             ['id' => 2, 'title' => 'Public', 'status' => Content::STATUS_ENABLED, 'role' => Content::ROLE_EVERYONE, 'ordinal' => 2],

@@ -29,10 +29,13 @@ use PragmaRX\Google2FALaravel\Facade as Google2FA;
 use ReflectionClass;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 class RememberMeAuthenticationTest extends TestCase
 {
+    use CreatesContentTable;
+
     private string $databasePath;
 
     /**
@@ -682,12 +685,7 @@ class RememberMeAuthenticationTest extends TestCase
             Schema::dropIfExists($table);
         }
 
-        Schema::create('content', function (Blueprint $table): void {
-            $table->increments('id');
-            $table->unsignedInteger('contenttype');
-            $table->boolean('status');
-            $table->unsignedInteger('ordinal')->nullable();
-        });
+        $this->createContentTable();
 
         Schema::create('root_categories', function (Blueprint $table): void {
             $table->increments('id');

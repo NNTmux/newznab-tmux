@@ -11,6 +11,7 @@ use App\Models\AnidbTitle;
 use App\Models\BookInfo;
 use App\Models\Category;
 use App\Models\ConsoleInfo;
+use App\Models\Content;
 use App\Models\GamesInfo;
 use App\Models\MovieInfo;
 use App\Models\MusicInfo;
@@ -26,6 +27,7 @@ use App\Observers\AnidbTitleObserver;
 use App\Observers\BookInfoObserver;
 use App\Observers\CategoryObserver;
 use App\Observers\ConsoleInfoObserver;
+use App\Observers\ContentObserver;
 use App\Observers\GamesInfoObserver;
 use App\Observers\MovieInfoObserver;
 use App\Observers\MusicInfoObserver;
@@ -105,6 +107,7 @@ class AppServiceProvider extends ServiceProvider
         SteamApp::observe(SteamAppObserver::class);
         AnidbTitle::observe(AnidbTitleObserver::class);
         AnidbInfo::observe(AnidbInfoObserver::class);
+        Content::observe(ContentObserver::class);
     }
 
     /**

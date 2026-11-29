@@ -4,33 +4,63 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\ColorScheme;
 use App\Http\Controllers\BasePageController;
+use App\Http\Requests\Admin\AdminContentListRequest;
 use App\Http\Requests\Admin\AdminContentRequest;
 use App\Models\Content;
-use Illuminate\Foundation\Application;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Redirector;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
+/**
+ * Admin pages for the `content` table: Homepage blocks and the sidebar's Useful Links.
+ *
+ * Author stamps: creating, editing and enabling/disabling a row record the acting admin in
+ * `created_by` / `updated_by`. Reordering is not an edit and leaves stamps and timestamps alone.
+ */
 class AdminContentController extends BasePageController
 {
+    private const ROLE_LABELS = [
+        Content::ROLE_EVERYONE => 'Everyone',
+        Content::ROLE_LOGGED_IN => 'Logged in Users',
+        Content::ROLE_ADMIN => 'Admins',
+    ];
+
+    private const STATUS_LABELS = [
+        Content::STATUS_ENABLED => 'Enabled',
+        Content::STATUS_DISABLED => 'Disabled',
+    ];
+
     /**
-     * Display list of all content.
+     * List content, one group per content type, or the trash when `view=trash`.
+     *
+     * Rows can only be dragged while the whole list is shown: reorder() needs every row of
+     * a group, so a searched or filtered list is rendered without drag handles.
      *
      * @throws \Exception
      */
-    public function index(): mixed
+    public function index(AdminContentListRequest $request): View
     {
         $this->setAdminPrefs();
 
-        $contentList = Content::query()->ordered()->get();
-        $contentGroups = $contentList
+        $filters = $request->filters();
+        $showTrash = $request->showsTrash();
+        $hasFilters = array_filter($filters, static fn (string $value): bool => $value !== '') !== [];
+
+        $contentGroups = $showTrash ? collect() : Content::query()
+            ->with(['createdByUser', 'updatedByUser'])
+            ->filter($filters)
+            ->ordered()
+            ->get()
             ->groupBy('contenttype')
             ->sortKeys()
-            ->map(function ($items, $contentType) {
+            ->map(function (Collection $items, int|string $contentType): array {
                 /** @var Collection<int, Content> $items */
                 return [
                     'contenttype' => (int) $contentType,
@@ -41,8 +71,18 @@ class AdminContentController extends BasePageController
             ->values();
 
         $this->viewData = array_merge($this->viewData, [
-            'contentlist' => $contentList,
             'contentGroups' => $contentGroups,
+            'trashedContent' => $showTrash
+                ? Content::onlyTrashed()->with('deletedByUser')->orderByDesc('deleted_at')->orderByDesc('id')->get()
+                : collect(),
+            'filters' => $filters,
+            'hasFilters' => $hasFilters,
+            'showTrash' => $showTrash,
+            'canReorder' => ! $showTrash && ! $hasFilters,
+            'activeCount' => Content::query()->count(),
+            'trashCount' => Content::onlyTrashed()->count(),
+            'roles' => self::ROLE_LABELS,
+            'statuses' => self::STATUS_LABELS,
             'meta_title' => 'Content List',
             'title' => 'Content List',
         ]);
@@ -51,131 +91,88 @@ class AdminContentController extends BasePageController
     }
 
     /**
-     * Show form to create or edit content.
-     *
-     * @return \Illuminate\Contracts\Foundation\Application|Application|RedirectResponse|Redirector|View
+     * Show the form for a new content row.
      *
      * @throws \Exception
      */
-    public function create(AdminContentRequest $request)
+    public function create(): View
     {
         $this->setAdminPrefs();
-        $meta_title = 'Content Add';
 
-        // Set the current action.
-        $action = $this->formAction($request, ['view', 'add']);
+        return $this->form(null, 'Add Content');
+    }
 
-        $content = [
-            'id' => '',
-            'title' => '',
-            'url' => '',
-            'body' => '',
-            'metadescription' => '',
-            'metakeywords' => '',
-            'contenttype' => '',
-            'status' => '',
-            'ordinal' => '',
-            'created_at' => '',
-            'role' => '',
-        ];
+    public function store(AdminContentRequest $request): RedirectResponse
+    {
+        $attributes = $request->contentAttributes();
+        $adminId = $this->adminId($request);
 
-        switch ($action) {
-            case 'add':
-                $meta_title = 'Content Add';
-                $content['status'] = Content::STATUS_ENABLED;
-                $content['contenttype'] = Content::TYPE_USEFUL;
-                break;
-
-            case 'submit':
-                $validated = $request->validated();
-
-                if ($request->missing('id') || empty($request->input('id'))) {
-                    $returnid = $this->addContent($validated);
-                    $message = 'Content created successfully';
-                } else {
-                    $this->updateContent($validated);
-                    $returnid = (int) $request->input('id');
-                    $message = 'Content updated successfully';
-                }
-
-                return redirect()
-                    ->route('admin.content-add', ['id' => $returnid])
-                    ->with('success', $message);
-
-            case 'view':
-            default:
-                if ($request->has('id')) {
-                    $meta_title = 'Content Edit';
-                    $id = (int) $request->input('id');
-                    $content = $this->getContentById($id);
-                }
-                break;
-        }
-
-        $contenttypelist = [
-            Content::TYPE_USEFUL => 'Useful Link',
-            Content::TYPE_INDEX => 'Homepage',
-        ];
-
-        $rolelist = [
-            Content::ROLE_EVERYONE => 'Everyone',
-            Content::ROLE_LOGGED_IN => 'Logged in Users',
-            Content::ROLE_ADMIN => 'Admins',
-        ];
-
-        $this->viewData = array_merge($this->viewData, [
-            'status_ids' => [Content::STATUS_ENABLED, Content::STATUS_DISABLED],
-            'status_names' => ['Enabled', 'Disabled'],
-            'yesno_ids' => [1, 0],
-            'yesno_names' => ['Yes', 'No'],
-            'contenttypelist' => $contenttypelist,
-            'content' => $content,
-            'rolelist' => $rolelist,
-            'meta_title' => $meta_title,
-            'title' => $meta_title,
+        $content = Content::query()->create($attributes + [
+            'ordinal' => $this->nextBottomOrdinal($attributes['contenttype']),
+            'created_by' => $adminId,
+            'updated_by' => $adminId,
         ]);
 
-        return view('admin.content.add', $this->viewData);
+        return redirect()
+            ->route('admin.content.edit', $content)
+            ->with('success', 'Content created successfully');
     }
 
     /**
-     * Toggle content status (enable/disable).
+     * Show the form for an existing content row.
+     *
+     * @throws \Exception
      */
-    public function toggleStatus(Request $request): mixed
+    public function edit(Content $content): View
     {
-        if ($request->has('id')) {
-            $content = Content::query()->find($request->input('id'));
+        $this->setAdminPrefs();
+        $content->load(['createdByUser', 'updatedByUser']);
 
-            if ($content) {
-                $newStatus = $content->status === Content::STATUS_ENABLED
-                    ? Content::STATUS_DISABLED
-                    : Content::STATUS_ENABLED;
+        return $this->form($content, 'Edit Content');
+    }
 
-                $content->update(['status' => $newStatus, 'updated_at' => now()]);
+    public function update(AdminContentRequest $request, Content $content): RedirectResponse
+    {
+        $content->fill($request->contentAttributes());
 
-                return response()->json([
-                    'success' => true,
-                    'status' => $newStatus,
-                    'message' => $newStatus === Content::STATUS_ENABLED ? 'Content enabled' : 'Content disabled',
-                ]);
-            }
+        // A row that changes type joins the bottom of its new group.
+        if ($content->isDirty('contenttype')) {
+            $content->ordinal = $this->nextBottomOrdinal($content->contenttype);
         }
 
-        return response()->json([
-            'success' => false,
-            'message' => 'Content not found',
-        ], 404);
+        // Saving an unchanged form is not an edit: the last editor and time stay as they were.
+        if ($content->isDirty()) {
+            $content->updated_by = $this->adminId($request);
+            $content->save();
+        }
+
+        return redirect()
+            ->route('admin.content.edit', $content)
+            ->with('success', 'Content updated successfully');
     }
 
     /**
-     * Persist a new global content order.
+     * Enable or disable a content row.
      */
-    public function reorder(Request $request): mixed
+    public function toggleStatus(Request $request, Content $content): RedirectResponse
+    {
+        $content->status = $content->isActive() ? Content::STATUS_DISABLED : Content::STATUS_ENABLED;
+        $content->updated_by = $this->adminId($request);
+        $content->save();
+
+        return back()->with('success', $content->isActive() ? 'Content enabled' : 'Content disabled');
+    }
+
+    /**
+     * Persist a new order for one content type. The payload must name every row of that
+     * type exactly once, so a stale or partial list can never renumber the group.
+     */
+    public function reorder(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'contenttype' => ['required', 'integer'],
             'ordered_ids' => ['required', 'array', 'min:1'],
-            'ordered_ids.*' => ['integer', 'distinct', 'exists:content,id'],
+            'ordered_ids.*' => ['integer', 'distinct', Rule::exists('content', 'id')->withoutTrashed()],
         ]);
 
         $contentType = (int) $validated['contenttype'];
@@ -197,180 +194,165 @@ class AdminContentController extends BasePageController
             ], 422);
         }
 
-        $timestamp = now();
-        $ordinals = [];
-
-        DB::transaction(function () use ($contentType, $orderedIds, $timestamp, &$ordinals): void {
-            foreach ($orderedIds as $index => $contentId) {
-                $ordinal = $index + 1;
-
-                Content::query()
-                    ->whereKey($contentId)
-                    ->where('contenttype', $contentType)
-                    ->update([
-                        'ordinal' => $ordinal,
-                        'updated_at' => $timestamp,
-                    ]);
-
-                $ordinals[$contentId] = $ordinal;
-            }
+        // Without timestamps: a reorder would otherwise mark the whole group as just edited.
+        Content::withoutTimestamps(function () use ($contentType, $orderedIds): void {
+            DB::transaction(function () use ($contentType, $orderedIds): void {
+                foreach ($orderedIds as $index => $contentId) {
+                    Content::query()
+                        ->whereKey($contentId)
+                        ->where('contenttype', $contentType)
+                        ->update(['ordinal' => $index + 1]);
+                }
+            });
         });
+
+        // A bulk update fires no model events, so ContentObserver never sees a reorder.
+        Cache::forget(Content::USEFUL_LINKS_CACHE_KEY);
 
         return response()->json([
             'success' => true,
             'message' => 'Content order updated successfully',
-            'contenttype' => $contentType,
-            'ordinals' => $ordinals,
         ]);
     }
 
     /**
-     * Delete content by ID.
+     * Move a content row to the trash. The remaining rows keep their ordinals.
+     *
+     * Trashing is not an edit, so `updated_at` and `updated_by` still describe the last
+     * change to the content itself; `deleted_by` records who trashed it.
      */
-    public function destroy(Request $request): mixed
+    public function destroy(Request $request, Content $content): RedirectResponse
     {
-        if ($request->has('id')) {
-            $content = Content::query()->find($request->input('id'));
+        $adminId = $this->adminId($request);
 
-            if ($content) {
-                $content->delete();
+        Content::withoutTimestamps(function () use ($content, $adminId): void {
+            // delete() only writes deleted_at, so the stamp needs its own save.
+            $content->deleted_by = $adminId;
+            $content->save();
+            $content->delete();
+        });
 
-                // If AJAX request, return JSON
-                if ($request->wantsJson() || $request->ajax()) {
-                    return response()->json([
-                        'success' => true,
-                        'message' => 'Content deleted successfully',
-                    ]);
-                }
-
-                return redirect()->route('admin.content-list')->with('success', 'Content deleted successfully');
-            }
-
-            // If AJAX request, return error JSON
-            if ($request->wantsJson() || $request->ajax()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Content not found',
-                ], 404);
-            }
-        }
-
-        $referrer = $request->server('HTTP_REFERER');
-
-        return redirect()->to($referrer)->with('error', 'Invalid request');
+        return back()->with('success', 'Content moved to trash');
     }
 
     /**
-     * Add new content.
-     *
-     * @param  array<string, mixed>  $data
+     * Bring a row back from the trash, at the bottom of its group: the group may have been
+     * renumbered while the row was away, so its old ordinal could collide.
      */
-    protected function addContent(array $data): int
+    public function restore(Content $content): RedirectResponse
     {
-        // Normalize URL
-        $data = $this->normalizeContentUrl($data);
+        abort_unless($content->trashed(), 404);
 
-        return Content::query()->insertGetId([
-            'role' => $data['role'] ?? Content::ROLE_EVERYONE,
-            'title' => $data['title'] ?? '',
-            'url' => $data['url'] ?? '/',
-            'body' => $data['body'] ?? '',
-            'metadescription' => $data['metadescription'] ?? '',
-            'metakeywords' => $data['metakeywords'] ?? '',
-            'contenttype' => $data['contenttype'] ?? Content::TYPE_USEFUL,
-            'status' => $data['status'] ?? Content::STATUS_ENABLED,
-            'ordinal' => $this->nextBottomOrdinal((int) ($data['contenttype'] ?? Content::TYPE_USEFUL)),
-            'created_at' => now(),
-            'updated_at' => now(),
+        Content::withoutTimestamps(function () use ($content): void {
+            $content->ordinal = $this->nextBottomOrdinal($content->contenttype);
+            $content->deleted_by = null;
+            $content->restore();
+        });
+
+        return back()->with('success', 'Content restored');
+    }
+
+    /**
+     * Permanently delete a row. Only rows already in the trash can be removed for good.
+     */
+    public function forceDestroy(Content $content): RedirectResponse
+    {
+        abort_unless($content->trashed(), 404);
+
+        $content->forceDelete();
+
+        return back()->with('success', 'Content permanently deleted');
+    }
+
+    /**
+     * Preview of a saved row, trashed ones included, exactly as the site prints it.
+     */
+    public function showPreview(Request $request, Content $content): JsonResponse
+    {
+        return $this->previewResponse($request, $content);
+    }
+
+    /**
+     * Preview of the form as it is filled in right now. Nothing is saved.
+     */
+    public function preview(AdminContentRequest $request): JsonResponse
+    {
+        return $this->previewResponse($request, new Content($request->contentAttributes()));
+    }
+
+    /**
+     * Old bookmark: admin/content-list.
+     */
+    public function legacyList(): RedirectResponse
+    {
+        return redirect()->route('admin.content.index');
+    }
+
+    /**
+     * Old bookmark: admin/content-add, which edited a row when given ?id=N.
+     */
+    public function legacyForm(Request $request): RedirectResponse
+    {
+        $contentId = $this->integerInput($request, 'id');
+
+        return $contentId > 0
+            ? redirect()->route('admin.content.edit', ['content' => $contentId])
+            : redirect()->route('admin.content.create');
+    }
+
+    /**
+     * @throws \Exception
+     */
+    private function form(?Content $content, string $title): View
+    {
+        $this->viewData = array_merge($this->viewData, [
+            'content' => $content,
+            'contentTypes' => [
+                Content::TYPE_USEFUL => 'Useful Link',
+                Content::TYPE_INDEX => 'Homepage',
+            ],
+            'roles' => self::ROLE_LABELS,
+            'statuses' => self::STATUS_LABELS,
+            'meta_title' => $title,
+            'title' => $title,
+        ]);
+
+        return view($content === null ? 'admin.content.create' : 'admin.content.edit', $this->viewData);
+    }
+
+    /**
+     * The preview document, wrapped in JSON so that it can only be shown by a page that puts
+     * it into a sandboxed frame; the endpoint itself never serves admin-written HTML as a page.
+     *
+     * The frame cannot run the theme script, so the caller passes its own theme along.
+     */
+    private function previewResponse(Request $request, Content $content): JsonResponse
+    {
+        return response()->json([
+            'html' => view('admin.content.preview', [
+                'content' => $content,
+                'dark' => $request->boolean('dark'),
+                'colorScheme' => ColorScheme::fromPreference($this->scalarInput($request, 'scheme'))->value,
+            ])->render(),
         ]);
     }
 
-    /**
-     * Update existing content.
-     *
-     * @param  array<string, mixed>  $data
-     */
-    protected function updateContent(array $data): int
+    private function adminId(Request $request): ?int
     {
-        // Normalize URL
-        $data = $this->normalizeContentUrl($data);
+        $adminId = $request->user()?->getAuthIdentifier();
 
-        $content = Content::query()->findOrFail($data['id']);
-        $updatedContentType = (int) ($data['contenttype'] ?? $content->contenttype);
-        $ordinal = $content->contenttype === $updatedContentType
-            ? $content->ordinal
-            : $this->nextBottomOrdinal($updatedContentType);
-
-        return Content::query()
-            ->whereKey($content->id)
-            ->update([
-                'role' => $data['role'] ?? Content::ROLE_EVERYONE,
-                'title' => $data['title'] ?? '',
-                'url' => $data['url'] ?? '/',
-                'body' => $data['body'] ?? '',
-                'metadescription' => $data['metadescription'] ?? '',
-                'metakeywords' => $data['metakeywords'] ?? '',
-                'contenttype' => $updatedContentType,
-                'status' => $data['status'] ?? Content::STATUS_ENABLED,
-                'ordinal' => $ordinal,
-                'updated_at' => now(),
-            ]);
+        return $adminId === null ? null : (int) $adminId;
     }
 
     /**
-     * Get content by ID for admin viewing.
+     * The ordinal that places a row at the bottom of its content type.
      */
-    protected function getContentById(int $id): ?Content
-    {
-        return Content::query()->find($id);
-    }
-
-    /**
-     * Normalize content URL to ensure proper formatting.
-     *
-     * @param  array<string, mixed>  $data
-     * @return array<string, mixed>
-     */
-    protected function normalizeContentUrl(array $data): array
-    {
-        if (isset($data['url']) && $data['url'] !== '') {
-            $url = $data['url'];
-
-            // Check if URL is external (has protocol or is a domain pattern)
-            $hasProtocol = str_starts_with($url, 'http://') || str_starts_with($url, 'https://');
-            $isDomain = ! str_starts_with($url, '/') && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9-]*\.[a-zA-Z]{2,}/', $url);
-
-            // Only normalize internal URLs (those starting with / or root)
-            if (! $hasProtocol && ! $isDomain) {
-                // Ensure internal URL starts with /
-                if ($url !== '/' && ! str_starts_with($url, '/')) {
-                    $data['url'] = '/'.$url;
-                }
-
-                // Ensure internal URL ends with /
-                if (! str_ends_with($data['url'], '/')) {
-                    $data['url'] .= '/';
-                }
-            }
-            // External URLs are left as-is
-        }
-
-        return $data;
-    }
-
-    /**
-     * Get the ordinal that places new content at the bottom of the list.
-     */
-    protected function nextBottomOrdinal(int $contentType): int
+    private function nextBottomOrdinal(int $contentType): int
     {
         $maximumOrdinal = Content::query()
             ->where('contenttype', $contentType)
             ->max('ordinal');
 
-        if ($maximumOrdinal === null) {
-            return 1;
-        }
-
-        return (int) $maximumOrdinal + 1;
+        return $maximumOrdinal === null ? 1 : (int) $maximumOrdinal + 1;
     }
 }

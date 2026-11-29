@@ -11,23 +11,7 @@
             @if(!empty($content) && count($content) > 0)
                 <div class="space-y-6">
                     @foreach($content as $item)
-                        <article class="surface-panel rounded-lg shadow-sm p-6 border transition-shadow duration-200 hover:shadow-md">
-                            <div class="surface-prose">
-                                @if(filled($item->title))
-                                    <h2 class="mb-4 text-3xl font-bold">{{ $item->title }}</h2>
-                                @endif
-
-                                @if(isset($item->body))
-                                    <div class="leading-relaxed">
-                                        {!! html_entity_decode(trim($item->body, '\'"')) !!}
-                                    </div>
-                                @endif
-
-                                @if(isset($item->metadescription))
-                                    <p class="mt-4 text-gray-600 dark:text-gray-400 italic">{{ $item->metadescription }}</p>
-                                @endif
-                            </div>
-                        </article>
+                        @include('content.partials.article', ['item' => $item])
                     @endforeach
                 </div>
             @else
@@ -37,6 +21,11 @@
                     message="There is no content to display at this time."
                 />
             @endif
+        </div>
+    @elseif($single)
+        <!-- Single Content Page -->
+        <div class="px-6 py-8">
+            @include('content.partials.article', ['item' => $content[0]])
         </div>
     @else
         <!-- Content List Page -->
@@ -52,8 +41,8 @@
                                     </a>
                                 </h3>
 
-                                @if(isset($item->metadescription))
-                                    <p class="text-gray-600 dark:text-gray-400 mb-4">{{ Str::limit($item->metadescription, 150) }}</p>
+                                @if(filled($item->metaDescriptionText()))
+                                    <p class="text-gray-600 dark:text-gray-400 mb-4">{{ Str::limit($item->metaDescriptionText(), 150) }}</p>
                                 @endif
 
                                 <a href="{{ url('/content?page=content&id=' . $item->id) }}" class="inline-flex items-center text-link dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-300 font-medium">

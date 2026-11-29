@@ -17,10 +17,13 @@ use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 class ContactUsFormTest extends TestCase
 {
+    use CreatesContentTable;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -219,18 +222,7 @@ class ContactUsFormTest extends TestCase
             $table->unsignedInteger('users_id');
             $table->unsignedInteger('categories_id');
         });
-        Schema::create('content', function (Blueprint $table): void {
-            $table->increments('id');
-            $table->string('title')->default('');
-            $table->string('url')->nullable();
-            $table->text('body')->nullable();
-            $table->text('metadescription')->nullable();
-            $table->text('metakeywords')->nullable();
-            $table->integer('contenttype')->default(1);
-            $table->integer('status')->default(1);
-            $table->integer('ordinal')->nullable();
-            $table->integer('role')->default(0);
-        });
+        $this->createContentTable();
         Schema::create('user_activities', function (Blueprint $table): void {
             $table->increments('id');
             $table->unsignedInteger('user_id')->nullable();

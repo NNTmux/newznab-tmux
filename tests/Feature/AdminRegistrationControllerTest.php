@@ -22,10 +22,13 @@ use Illuminate\Support\Str;
 use ReflectionClass;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 class AdminRegistrationControllerTest extends TestCase
 {
+    use CreatesContentTable;
+
     private string $logNamespace = '';
 
     protected function setUp(): void
@@ -390,18 +393,7 @@ class AdminRegistrationControllerTest extends TestCase
             $table->unsignedInteger('categories_id');
         });
 
-        Schema::create('content', function (Blueprint $table): void {
-            $table->increments('id');
-            $table->string('title')->default('');
-            $table->string('url')->nullable();
-            $table->text('body')->nullable();
-            $table->text('metadescription')->nullable();
-            $table->text('metakeywords')->nullable();
-            $table->integer('contenttype')->default(1);
-            $table->integer('status')->default(1);
-            $table->integer('ordinal')->nullable();
-            $table->integer('role')->default(0);
-        });
+        $this->createContentTable();
 
         Schema::create('user_activities', function (Blueprint $table): void {
             $table->increments('id');

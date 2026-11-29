@@ -15,7 +15,7 @@
 ])
 
 @php
-    $widths = ['sm' => 'max-w-sm', 'md' => 'max-w-md', 'lg' => 'max-w-lg', 'xl' => 'max-w-2xl'];
+    $widths = ['sm' => 'max-w-sm', 'md' => 'max-w-md', 'lg' => 'max-w-lg', 'xl' => 'max-w-2xl', '2xl' => 'max-w-4xl'];
 @endphp
 
 <dialog {{ $attributes->merge(['class' => 'app-modal confirmation-modal fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 transition-opacity dark:bg-black/70']) }}

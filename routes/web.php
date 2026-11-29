@@ -319,12 +319,23 @@ Route::middleware(['role:Admin', '2fa'])->prefix('admin')->group(function () {
     Route::get('role-edit', [AdminRoleController::class, 'edit'])->name('admin.role-edit');
     Route::post('role-edit', [AdminRoleController::class, 'edit']);
     Route::post('role-delete', [AdminRoleController::class, 'destroy'])->name('admin.role-delete');
-    Route::get('content-list', [AdminContentController::class, 'index'])->name('admin.content-list');
-    Route::get('content-add', [AdminContentController::class, 'create'])->name('admin.content-add');
-    Route::post('content-add', [AdminContentController::class, 'create']);
-    Route::post('content-reorder', [AdminContentController::class, 'reorder'])->name('admin.content-reorder');
-    Route::post('content-toggle-status', [AdminContentController::class, 'toggleStatus'])->name('admin.content-toggle');
-    Route::post('content-delete', [AdminContentController::class, 'destroy'])->name('admin.content-delete');
+
+    // Content routes. Fixed paths come first so they are never read as a content id.
+    Route::get('content', [AdminContentController::class, 'index'])->name('admin.content.index');
+    Route::get('content/create', [AdminContentController::class, 'create'])->name('admin.content.create');
+    Route::post('content', [AdminContentController::class, 'store'])->name('admin.content.store');
+    Route::post('content/reorder', [AdminContentController::class, 'reorder'])->name('admin.content.reorder');
+    Route::post('content/preview', [AdminContentController::class, 'preview'])->name('admin.content.preview');
+    Route::get('content/{content}/preview', [AdminContentController::class, 'showPreview'])->whereNumber('content')->withTrashed()->name('admin.content.preview.show');
+    Route::get('content/{content}/edit', [AdminContentController::class, 'edit'])->whereNumber('content')->name('admin.content.edit');
+    Route::put('content/{content}', [AdminContentController::class, 'update'])->whereNumber('content')->name('admin.content.update');
+    Route::patch('content/{content}/status', [AdminContentController::class, 'toggleStatus'])->whereNumber('content')->name('admin.content.toggle');
+    Route::delete('content/{content}', [AdminContentController::class, 'destroy'])->whereNumber('content')->name('admin.content.destroy');
+    Route::post('content/{content}/restore', [AdminContentController::class, 'restore'])->whereNumber('content')->withTrashed()->name('admin.content.restore');
+    Route::delete('content/{content}/force', [AdminContentController::class, 'forceDestroy'])->whereNumber('content')->withTrashed()->name('admin.content.force-destroy');
+    // Bookmarks of the pre-2026-11 content pages.
+    Route::get('content-list', [AdminContentController::class, 'legacyList']);
+    Route::get('content-add', [AdminContentController::class, 'legacyForm']);
 
     // Promotion routes
     Route::get('promotions', [AdminPromotionController::class, 'index'])->name('admin.promotions.index');

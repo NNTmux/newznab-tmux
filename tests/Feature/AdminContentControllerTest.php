@@ -16,13 +16,17 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 class AdminContentControllerTest extends TestCase
 {
+    use CreatesContentTable;
+
     private string $databasePath;
 
     /**
@@ -113,8 +117,7 @@ class AdminContentControllerTest extends TestCase
         /** @var Authenticatable $authenticatedAdmin */
         $authenticatedAdmin = $admin;
 
-        $response = $this->actingAs($authenticatedAdmin)->post(route('admin.content-add'), [
-            'action' => 'submit',
+        $response = $this->actingAs($authenticatedAdmin)->post(route('admin.content.store'), [
             'title' => '',
             'url' => 'about',
             'body' => '<p>Welcome to the new content page.</p>',
@@ -128,7 +131,7 @@ class AdminContentControllerTest extends TestCase
 
         $content = Content::query()->firstOrFail();
 
-        $response->assertRedirect(route('admin.content-add', ['id' => $content->id]));
+        $response->assertRedirect(route('admin.content.edit', $content));
         $response->assertSessionHas('success', 'Content created successfully');
         $this->assertSame('', $content->title);
         $this->assertSame('/about/', $content->url);
@@ -188,7 +191,7 @@ class AdminContentControllerTest extends TestCase
         /** @var Authenticatable $authenticatedAdmin */
         $authenticatedAdmin = $admin;
 
-        $response = $this->actingAs($authenticatedAdmin)->get(route('admin.content-add', ['action' => 'add']));
+        $response = $this->actingAs($authenticatedAdmin)->get(route('admin.content.create'));
 
         $response->assertOk();
         $response->assertSee('Leave blank to save content without a page title.');
@@ -215,7 +218,7 @@ class AdminContentControllerTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $response = $this->actingAs($authenticatedAdmin)->get(route('admin.content-add', ['id' => $content->id]));
+        $response = $this->actingAs($authenticatedAdmin)->get(route('admin.content.edit', $content));
 
         $response->assertOk();
         $response->assertSee('Leave blank to save content without a page title.');
@@ -242,11 +245,9 @@ class AdminContentControllerTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $response = $this->from(route('admin.content-add', ['id' => $content->id]))
+        $response = $this->from(route('admin.content.edit', $content))
             ->actingAs($authenticatedAdmin)
-            ->post(route('admin.content-add'), [
-                'action' => 'submit',
-                'id' => $content->id,
+            ->put(route('admin.content.update', $content), [
                 'title' => '',
                 'url' => 'existing',
                 'body' => '<p>Updated body</p>',
@@ -258,7 +259,7 @@ class AdminContentControllerTest extends TestCase
                 'role' => Content::ROLE_EVERYONE,
             ]);
 
-        $response->assertRedirect(route('admin.content-add', ['id' => $content->id]));
+        $response->assertRedirect(route('admin.content.edit', $content));
         $response->assertSessionHas('success', 'Content updated successfully');
         $response->assertSessionDoesntHaveErrors();
         $this->assertSame('', $content->fresh()->title);
@@ -271,7 +272,7 @@ class AdminContentControllerTest extends TestCase
         /** @var Authenticatable $authenticatedAdmin */
         $authenticatedAdmin = $admin;
 
-        Content::query()->create([
+        $content = Content::query()->create([
             'title' => '',
             'url' => '/untitled/',
             'body' => '<p>Untitled body</p>',
@@ -285,15 +286,15 @@ class AdminContentControllerTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $response = $this->actingAs($authenticatedAdmin)->get(route('admin.content-list'));
+        $response = $this->actingAs($authenticatedAdmin)->get(route('admin.content.index'));
 
         $response->assertOk();
         $response->assertSee('Untitled');
         $response->assertSee('x-data="contentToggle"', false);
-        $response->assertSee('x-on:click.prevent="deleteContent(', false);
+        $response->assertSee('action="'.route('admin.content.destroy', $content).'"', false);
     }
 
-    public function test_admin_can_delete_content_via_ajax(): void
+    public function test_deleting_content_moves_it_to_the_trash_and_records_who_did_it(): void
     {
         $admin = $this->createUserWithRole('Admin');
         /** @var Authenticatable $authenticatedAdmin */
@@ -314,14 +315,12 @@ class AdminContentControllerTest extends TestCase
         ]);
 
         $response = $this->actingAs($authenticatedAdmin)
-            ->postJson(route('admin.content-delete'), ['id' => $content->id]);
+            ->from(route('admin.content.index'))
+            ->delete(route('admin.content.destroy', $content));
 
-        $response->assertOk();
-        $response->assertJson([
-            'success' => true,
-            'message' => 'Content deleted successfully',
-        ]);
-        $this->assertDatabaseMissing('content', ['id' => $content->id]);
+        $response->assertRedirect(route('admin.content.index'));
+        $response->assertSessionHas('success', 'Content moved to trash');
+        $this->assertSoftDeleted('content', ['id' => $content->id, 'deleted_by' => $admin->id]);
     }
 
     public function test_admin_content_list_orders_by_lowest_ordinal_first_within_each_group(): void
@@ -352,7 +351,7 @@ class AdminContentControllerTest extends TestCase
             'ordinal' => 3,
         ]);
 
-        $response = $this->actingAs($authenticatedAdmin)->get(route('admin.content-list'));
+        $response = $this->actingAs($authenticatedAdmin)->get(route('admin.content.index'));
 
         $response->assertOk();
         $response->assertSeeInOrder(['Lower Ordinal', 'Higher Ordinal']);
@@ -387,7 +386,7 @@ class AdminContentControllerTest extends TestCase
         ]);
 
         $response = $this->actingAs($authenticatedAdmin)
-            ->postJson(route('admin.content-reorder'), [
+            ->postJson(route('admin.content.reorder'), [
                 'contenttype' => Content::TYPE_USEFUL,
                 'ordered_ids' => [$third->id, $first->id, $second->id],
             ]);
@@ -430,8 +429,7 @@ class AdminContentControllerTest extends TestCase
             'ordinal' => 99,
         ]);
 
-        $response = $this->actingAs($authenticatedAdmin)->post(route('admin.content-add'), [
-            'action' => 'submit',
+        $response = $this->actingAs($authenticatedAdmin)->post(route('admin.content.store'), [
             'title' => 'Appended Content',
             'url' => 'appended',
             'body' => '<p>Appended body</p>',
@@ -444,7 +442,7 @@ class AdminContentControllerTest extends TestCase
 
         $content = Content::query()->where('title', 'Appended Content')->firstOrFail();
 
-        $response->assertRedirect(route('admin.content-add', ['id' => $content->id]));
+        $response->assertRedirect(route('admin.content.edit', $content));
         $this->assertSame(9, $content->ordinal);
     }
 
@@ -464,12 +462,566 @@ class AdminContentControllerTest extends TestCase
             'ordinal' => 5,
         ]);
 
-        $response = $this->actingAs($authenticatedAdmin)
-            ->postJson(route('admin.content-delete'), ['id' => $deletedContent->id]);
+        $this->actingAs($authenticatedAdmin)->delete(route('admin.content.destroy', $deletedContent));
+
+        $this->assertSame(12, $remainingContent->fresh()->ordinal);
+        $this->assertSoftDeleted('content', ['id' => $deletedContent->id]);
+    }
+
+    public function test_single_content_page_shows_its_body(): void
+    {
+        $user = $this->createUserWithRole('User');
+        $content = Content::factory()->create(['title' => 'House Rules', 'body' => '<p>Be civil to each other.</p>']);
+
+        $response = $this->actingAs($user)->get(route('content', ['id' => $content->id, 'page' => 'content']));
 
         $response->assertOk();
-        $this->assertSame(12, $remainingContent->fresh()->ordinal);
-        $this->assertDatabaseMissing('content', ['id' => $deletedContent->id]);
+        $response->assertSee('<p>Be civil to each other.</p>', false);
+        $response->assertDontSee('Read More');
+    }
+
+    public function test_content_page_that_the_viewer_may_not_see_is_not_found(): void
+    {
+        $user = $this->createUserWithRole('User');
+        $content = Content::factory()->visibleTo(Content::ROLE_ADMIN)->create();
+
+        $response = $this->actingAs($user)->get(route('content', ['id' => $content->id, 'page' => 'content']));
+
+        $response->assertNotFound();
+        $this->assertStringContainsString('text/html', (string) $response->headers->get('Content-Type'));
+    }
+
+    public function test_homepage_hides_admin_only_blocks_and_their_title_from_users(): void
+    {
+        $user = $this->createUserWithRole('User');
+        Content::factory()->homepage()->visibleTo(Content::ROLE_ADMIN)->create([
+            'title' => 'Staff Notice',
+            'body' => '<p>Rotate the keys on Friday.</p>',
+            'ordinal' => 1,
+        ]);
+        Content::factory()->homepage()->create(['title' => 'Welcome Everyone', 'ordinal' => 2]);
+
+        $response = $this->actingAs($user)->get(route('home'));
+
+        $response->assertOk();
+        $response->assertSee('Welcome Everyone');
+        $response->assertDontSee('Staff Notice');
+        $response->assertDontSee('Rotate the keys on Friday.');
+    }
+
+    public function test_homepage_shows_admin_only_blocks_to_admins(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        Content::factory()->homepage()->visibleTo(Content::ROLE_ADMIN)->create(['body' => '<p>Rotate the keys on Friday.</p>']);
+
+        $response = $this->actingAs($admin)->get(route('home'));
+
+        $response->assertOk();
+        $response->assertSee('Rotate the keys on Friday.');
+    }
+
+    public function test_homepage_without_visible_blocks_shows_the_empty_state(): void
+    {
+        $user = $this->createUserWithRole('User');
+        Content::factory()->homepage()->visibleTo(Content::ROLE_ADMIN)->create();
+
+        $response = $this->actingAs($user)->get(route('home'));
+
+        $response->assertOk();
+        $response->assertSee('No Content Available');
+    }
+
+    public function test_sidebar_hides_admin_only_links_from_users_even_after_an_admin_warmed_the_cache(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $user = $this->createUserWithRole('User');
+        Content::factory()->homepage()->create();
+        Content::factory()->visibleTo(Content::ROLE_ADMIN)->create(['title' => 'Staff Wiki']);
+        Content::factory()->create(['title' => 'Public FAQ']);
+
+        $this->actingAs($admin)->get(route('home'))->assertSee('Staff Wiki');
+        $this->resetGlobalComposerState();
+        $this->flushSession();
+        $response = $this->actingAs($user)->get(route('home'));
+
+        $this->assertTrue(Cache::has(Content::USEFUL_LINKS_CACHE_KEY));
+        $response->assertSee('Public FAQ');
+        $response->assertDontSee('Staff Wiki');
+    }
+
+    #[DataProvider('contentWrites')]
+    public function test_every_admin_write_forgets_the_cached_sidebar_links(string $write): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $content = Content::factory()->create(['ordinal' => 1]);
+        $fields = [
+            'title' => 'Changed',
+            'url' => 'changed',
+            'contenttype' => Content::TYPE_USEFUL,
+            'status' => Content::STATUS_ENABLED,
+            'role' => Content::ROLE_EVERYONE,
+        ];
+        Cache::put(Content::USEFUL_LINKS_CACHE_KEY, 'stale', 300);
+        $this->actingAs($admin);
+
+        match ($write) {
+            'create' => $this->post(route('admin.content.store'), $fields),
+            'update' => $this->put(route('admin.content.update', $content), $fields),
+            'toggle' => $this->patch(route('admin.content.toggle', $content)),
+            'reorder' => $this->postJson(route('admin.content.reorder'), [
+                'contenttype' => Content::TYPE_USEFUL,
+                'ordered_ids' => [$content->id],
+            ]),
+            'delete' => $this->delete(route('admin.content.destroy', $content)),
+        };
+
+        $this->assertFalse(Cache::has(Content::USEFUL_LINKS_CACHE_KEY));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function contentWrites(): array
+    {
+        return [
+            'create' => ['create'],
+            'update' => ['update'],
+            'toggle' => ['toggle'],
+            'reorder' => ['reorder'],
+            'delete' => ['delete'],
+        ];
+    }
+
+    public function test_creating_content_records_the_admin_as_creator_and_editor(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+
+        $this->actingAs($admin)->post(route('admin.content.store'), $this->contentFields(['title' => 'Rules']));
+
+        $content = Content::query()->where('title', 'Rules')->firstOrFail();
+        $this->assertSame($admin->id, $content->created_by);
+        $this->assertSame($admin->id, $content->updated_by);
+        $this->assertNotNull($content->created_at);
+    }
+
+    public function test_editing_content_records_the_editor_and_keeps_the_creator(): void
+    {
+        $creator = $this->createUserWithRole('Admin');
+        $editor = $this->createUserWithRole('Admin');
+        $content = Content::factory()->create(['created_by' => $creator->id, 'updated_by' => $creator->id]);
+
+        $this->actingAs($editor)->put(route('admin.content.update', $content), $this->contentFields(['title' => 'Edited']));
+
+        $content->refresh();
+        $this->assertSame('Edited', $content->title);
+        $this->assertSame($creator->id, $content->created_by);
+        $this->assertSame($editor->id, $content->updated_by);
+    }
+
+    public function test_saving_an_unchanged_form_keeps_the_last_editor_and_time(): void
+    {
+        $creator = $this->createUserWithRole('Admin');
+        $visitor = $this->createUserWithRole('Admin');
+        $editedAt = now()->subDay()->startOfSecond();
+        $content = Content::factory()->create(['updated_by' => $creator->id, 'updated_at' => $editedAt]);
+
+        $this->actingAs($visitor)->put(route('admin.content.update', $content), [
+            'title' => $content->title,
+            'url' => $content->url,
+            'body' => $content->body,
+            'metadescription' => $content->metadescription,
+            'metakeywords' => $content->metakeywords,
+            'contenttype' => $content->contenttype,
+            'status' => $content->status,
+            'role' => $content->role,
+        ])->assertSessionHasNoErrors();
+
+        $content->refresh();
+        $this->assertSame($creator->id, $content->updated_by);
+        $this->assertTrue($editedAt->equalTo($content->updated_at));
+    }
+
+    public function test_toggling_status_flips_it_and_records_the_editor(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $content = Content::factory()->create();
+
+        $response = $this->actingAs($admin)
+            ->from(route('admin.content.index'))
+            ->patch(route('admin.content.toggle', $content));
+
+        $response->assertRedirect(route('admin.content.index'));
+        $response->assertSessionHas('success', 'Content disabled');
+        $content->refresh();
+        $this->assertSame(Content::STATUS_DISABLED, $content->status);
+        $this->assertSame($admin->id, $content->updated_by);
+    }
+
+    public function test_reordering_is_not_recorded_as_an_edit(): void
+    {
+        $creator = $this->createUserWithRole('Admin');
+        $admin = $this->createUserWithRole('Admin');
+        $editedAt = now()->subDay()->startOfSecond();
+        $first = Content::factory()->create(['ordinal' => 1, 'updated_by' => $creator->id, 'updated_at' => $editedAt]);
+        $second = Content::factory()->create(['ordinal' => 2, 'updated_by' => $creator->id, 'updated_at' => $editedAt]);
+
+        $this->actingAs($admin)->postJson(route('admin.content.reorder'), [
+            'contenttype' => Content::TYPE_USEFUL,
+            'ordered_ids' => [$second->id, $first->id],
+        ])->assertOk();
+
+        $second->refresh();
+        $this->assertSame(1, $second->ordinal);
+        $this->assertSame($creator->id, $second->updated_by);
+        $this->assertTrue($editedAt->equalTo($second->updated_at));
+    }
+
+    public function test_content_with_an_unknown_type_is_rejected(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+
+        $response = $this->actingAs($admin)->post(route('admin.content.store'), $this->contentFields(['contenttype' => 2]));
+
+        $response->assertSessionHasErrors('contenttype');
+        $this->assertSame(0, Content::query()->count());
+    }
+
+    public function test_a_useful_link_without_a_url_is_stored_as_a_text_only_entry(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+
+        $this->actingAs($admin)->post(route('admin.content.store'), $this->contentFields(['title' => 'Notice', 'url' => '']));
+
+        $this->assertNull(Content::query()->where('title', 'Notice')->firstOrFail()->url);
+    }
+
+    public function test_content_admin_is_forbidden_for_ordinary_users(): void
+    {
+        $user = $this->createUserWithRole('User');
+        $this->actingAs($user);
+
+        $this->get(route('admin.content.index'))->assertForbidden();
+        $this->post(route('admin.content.store'), $this->contentFields())->assertForbidden();
+        $this->assertSame(0, Content::query()->count());
+    }
+
+    public function test_old_content_urls_redirect_to_the_new_pages(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $this->actingAs($admin);
+
+        $this->get('/admin/content-list')->assertRedirect(route('admin.content.index'));
+        $this->get('/admin/content-add')->assertRedirect(route('admin.content.create'));
+        $this->get('/admin/content-add?id=7')->assertRedirect(route('admin.content.edit', ['content' => 7]));
+    }
+
+    public function test_content_list_shows_who_may_see_a_row_and_who_last_edited_it(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        Content::factory()->visibleTo(Content::ROLE_LOGGED_IN)->create(['updated_by' => $admin->id]);
+
+        $response = $this->actingAs($admin)->get(route('admin.content.index'));
+
+        $response->assertOk();
+        $response->assertSee('Logged in Users');
+        $response->assertSee($admin->username);
+    }
+
+    public function test_edit_form_shows_who_created_and_last_edited_the_row(): void
+    {
+        $creator = $this->createUserWithRole('Admin');
+        $editor = $this->createUserWithRole('Admin');
+        $content = Content::factory()->create(['created_by' => $creator->id, 'updated_by' => $editor->id]);
+
+        $response = $this->actingAs($editor)->get(route('admin.content.edit', $content));
+
+        $response->assertOk();
+        $response->assertSeeInOrder(['Created by', $creator->username, 'Last edited by', $editor->username]);
+    }
+
+    public function test_trashed_content_disappears_from_the_site_and_the_active_list(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        Content::factory()->homepage()->create(['title' => 'Still Here']);
+        Content::factory()->homepage()->trashed()->create(['title' => 'Binned Block']);
+        Content::factory()->trashed()->create(['title' => 'Binned Link']);
+        $this->actingAs($admin);
+
+        $home = $this->get(route('home'));
+        $this->resetGlobalComposerState();
+        $list = $this->get(route('admin.content.index'));
+
+        $home->assertSee('Still Here')->assertDontSee('Binned Block')->assertDontSee('Binned Link');
+        $list->assertSee('Still Here')->assertDontSee('Binned Block')->assertDontSee('Binned Link');
+    }
+
+    public function test_trash_view_lists_trashed_content_with_who_trashed_it(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $trashed = Content::factory()->trashed($admin->id)->create(['title' => 'Binned Link']);
+        Content::factory()->create(['title' => 'Live Link']);
+
+        $response = $this->actingAs($admin)->get(route('admin.content.index', ['view' => 'trash']));
+
+        $response->assertOk();
+        $response->assertSee('Binned Link')->assertSee($admin->username)->assertDontSee('Live Link');
+        $response->assertSee('action="'.route('admin.content.restore', $trashed).'"', false);
+    }
+
+    public function test_restoring_content_returns_it_to_the_bottom_of_its_group(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        Content::factory()->create(['ordinal' => 1]);
+        Content::factory()->create(['ordinal' => 2]);
+        $trashed = Content::factory()->trashed($admin->id)->create(['ordinal' => 1]);
+
+        $response = $this->actingAs($admin)->post(route('admin.content.restore', $trashed));
+
+        $response->assertSessionHas('success', 'Content restored');
+        $trashed->refresh();
+        $this->assertFalse($trashed->trashed());
+        $this->assertNull($trashed->deleted_by);
+        $this->assertSame(3, $trashed->ordinal);
+    }
+
+    public function test_content_can_only_be_deleted_permanently_from_the_trash(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $live = Content::factory()->create();
+        $trashed = Content::factory()->trashed()->create();
+        $this->actingAs($admin);
+
+        $this->delete(route('admin.content.force-destroy', $live))->assertNotFound();
+        $this->delete(route('admin.content.force-destroy', $trashed))->assertSessionHas('success', 'Content permanently deleted');
+
+        $this->assertDatabaseHas('content', ['id' => $live->id]);
+        $this->assertDatabaseMissing('content', ['id' => $trashed->id]);
+    }
+
+    public function test_reordering_ignores_trashed_rows_and_rejects_a_payload_that_names_one(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $first = Content::factory()->create(['ordinal' => 1]);
+        $second = Content::factory()->create(['ordinal' => 2]);
+        $trashed = Content::factory()->trashed()->create(['ordinal' => 3]);
+        $this->actingAs($admin);
+
+        $withTrashed = $this->postJson(route('admin.content.reorder'), [
+            'contenttype' => Content::TYPE_USEFUL,
+            'ordered_ids' => [$trashed->id, $second->id, $first->id],
+        ]);
+        $liveOnly = $this->postJson(route('admin.content.reorder'), [
+            'contenttype' => Content::TYPE_USEFUL,
+            'ordered_ids' => [$second->id, $first->id],
+        ]);
+
+        $withTrashed->assertUnprocessable();
+        $liveOnly->assertOk();
+        $this->assertSame(1, $second->fresh()->ordinal);
+        $this->assertSame(3, Content::withTrashed()->findOrFail($trashed->id)->ordinal);
+    }
+
+    public function test_content_list_can_be_searched_and_filtered(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        Content::factory()->create(['title' => 'Donation Guide', 'body' => '<p>How to donate.</p>']);
+        Content::factory()->create(['title' => 'House Rules', 'body' => '<p>See the donation page first.</p>']);
+        Content::factory()->disabled()->create(['title' => 'Old Notice', 'body' => '<p>Expired.</p>']);
+        $this->actingAs($admin);
+
+        $search = $this->get(route('admin.content.index', ['search' => 'donat']));
+        $disabled = $this->get(route('admin.content.index', ['status' => Content::STATUS_DISABLED]));
+
+        $search->assertSee('Donation Guide')->assertSee('House Rules')->assertDontSee('Old Notice');
+        $disabled->assertSee('Old Notice')->assertDontSee('Donation Guide');
+    }
+
+    public function test_rows_can_only_be_dragged_while_the_whole_list_is_shown(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        Content::factory()->create(['title' => 'Donation Guide']);
+        $this->actingAs($admin);
+
+        $whole = $this->get(route('admin.content.index'));
+        $filtered = $this->get(route('admin.content.index', ['search' => 'Donation']));
+
+        $whole->assertSee('data-drag-handle', false)->assertSee('data-content-group', false);
+        $filtered->assertSee('Donation Guide')
+            ->assertSee('Reordering is off while filters are active.')
+            ->assertDontSee('data-drag-handle', false)
+            ->assertDontSee('data-content-group', false);
+    }
+
+    public function test_content_list_shows_a_plain_text_excerpt_of_the_body(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        Content::factory()->create(['body' => '<h2>Welcome</h2><p>Read the <strong>rules</strong> first.</p>']);
+
+        $response = $this->actingAs($admin)->get(route('admin.content.index'));
+
+        $response->assertSee('Welcome Read the rules first.');
+    }
+
+    public function test_preview_of_a_homepage_block_is_the_public_article_without_scripts(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $content = Content::factory()->homepage()->create(['title' => 'Welcome', 'body' => '<p>Read the <em>rules</em>.</p>']);
+
+        $response = $this->actingAs($admin)->getJson(route('admin.content.preview.show', $content));
+
+        $response->assertOk();
+        $html = (string) $response->json('html');
+        $this->assertStringContainsString('<p>Read the <em>rules</em>.</p>', $html);
+        $this->assertStringContainsString('<h2 class="mb-4 text-3xl font-bold">Welcome</h2>', $html);
+        $this->assertStringNotContainsString('<script', $html);
+        $this->assertStringNotContainsString('app-shell', $html);
+    }
+
+    public function test_preview_of_a_useful_link_is_its_sidebar_entry_with_the_link_target(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $content = Content::factory()->create(['title' => 'Wiki', 'url' => 'https://wiki.example.com', 'body' => '<p>How-tos</p>']);
+
+        $response = $this->actingAs($admin)->getJson(route('admin.content.preview.show', $content));
+
+        $html = (string) $response->json('html');
+        $this->assertStringContainsString('useful-link-content', $html);
+        $this->assertStringContainsString('href="https://wiki.example.com"', $html);
+        $this->assertStringContainsString('opening in a new tab', $html);
+    }
+
+    public function test_preview_follows_the_theme_of_the_page_that_asks_for_it(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $content = Content::factory()->homepage()->create();
+        $this->actingAs($admin);
+
+        $dark = (string) $this->getJson(route('admin.content.preview.show', [$content, 'dark' => 1, 'scheme' => 'teal']))->json('html');
+        $unknown = (string) $this->getJson(route('admin.content.preview.show', [$content, 'scheme' => '"><script>']))->json('html');
+
+        $this->assertStringContainsString('class="dark" data-color-scheme="teal"', $dark);
+        $this->assertStringContainsString('data-color-scheme="blue"', $unknown);
+        $this->assertStringNotContainsString('class="dark"', $unknown);
+    }
+
+    public function test_trashed_content_can_still_be_previewed(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $content = Content::factory()->homepage()->trashed()->create(['body' => '<p>Binned text</p>']);
+
+        $response = $this->actingAs($admin)->getJson(route('admin.content.preview.show', $content));
+
+        $response->assertOk();
+        $this->assertStringContainsString('<p>Binned text</p>', (string) $response->json('html'));
+    }
+
+    public function test_previewing_unsaved_form_values_renders_them_and_saves_nothing(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+
+        $response = $this->actingAs($admin)->postJson(route('admin.content.preview'), $this->contentFields([
+            'title' => 'Draft Block',
+            'body' => '<p>Not saved yet</p>',
+            'contenttype' => Content::TYPE_INDEX,
+        ]));
+
+        $response->assertOk();
+        $this->assertStringContainsString('<p>Not saved yet</p>', (string) $response->json('html'));
+        $this->assertSame(0, Content::query()->count());
+    }
+
+    public function test_previewing_an_invalid_form_reports_the_error_instead_of_a_document(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+
+        $response = $this->actingAs($admin)->postJson(route('admin.content.preview'), $this->contentFields(['contenttype' => 2]));
+
+        $response->assertUnprocessable();
+        $response->assertJsonMissingPath('html');
+    }
+
+    public function test_preview_is_forbidden_for_ordinary_users(): void
+    {
+        $user = $this->createUserWithRole('User');
+        $content = Content::factory()->visibleTo(Content::ROLE_ADMIN)->create();
+
+        $this->actingAs($user)->getJson(route('admin.content.preview.show', $content))->assertForbidden();
+    }
+
+    public function test_preview_frame_is_sandboxed_without_script_execution(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $content = Content::factory()->create();
+
+        $response = $this->actingAs($admin)->get(route('admin.content.index'));
+
+        $response->assertSee('sandbox="allow-same-origin"', false);
+        $response->assertDontSee('allow-scripts', false);
+        $response->assertSee('data-preview-url="'.route('admin.content.preview.show', $content).'"', false);
+    }
+
+    public function test_content_form_only_shows_the_fields_its_type_uses(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $homepage = Content::factory()->homepage()->create();
+        $link = Content::factory()->create();
+        $this->actingAs($admin);
+
+        $homepageForm = (string) $this->get(route('admin.content.edit', $homepage))->getContent();
+        $linkForm = (string) $this->get(route('admin.content.edit', $link))->getContent();
+
+        $this->assertSame(['isUsefulLink'], $this->fieldsHiddenOnLoad($homepageForm));
+        $this->assertSame(['isHomepage', 'isHomepage'], $this->fieldsHiddenOnLoad($linkForm));
+        $this->assertStringContainsString('name="url"', $homepageForm);
+    }
+
+    public function test_content_form_has_a_sandboxed_live_preview_and_starts_dirty_after_a_failed_save(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $this->actingAs($admin);
+
+        $clean = $this->get(route('admin.content.create'));
+        $this->from(route('admin.content.create'))->post(route('admin.content.store'), $this->contentFields(['contenttype' => 2]));
+        $afterFailedSave = $this->get(route('admin.content.create'));
+
+        $clean->assertSee('x-data="contentEditor"', false)
+            ->assertSee('data-preview-url="'.route('admin.content.preview').'"', false)
+            ->assertSee('sandbox="allow-same-origin"', false)
+            ->assertDontSee('allow-scripts', false)
+            ->assertDontSee('data-dirty', false);
+        $afterFailedSave->assertSee('data-dirty', false);
+    }
+
+    /**
+     * The x-show expressions of the form fields that are printed hidden (x-cloak).
+     *
+     * @return list<string>
+     */
+    private function fieldsHiddenOnLoad(string $html): array
+    {
+        preg_match_all('/<div[^>]*\bx-cloak\b[^>]*x-show="(is[A-Za-z]+)"|<div[^>]*x-show="(is[A-Za-z]+)"[^>]*\bx-cloak\b/', $html, $matches, PREG_SET_ORDER);
+
+        return array_map(static fn (array $match): string => $match[1] !== '' ? $match[1] : $match[2], $matches);
+    }
+
+    /**
+     * A valid content form submission.
+     *
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function contentFields(array $overrides = []): array
+    {
+        return array_merge([
+            'title' => 'Test Content',
+            'url' => 'test-content',
+            'body' => '<p>Test content body</p>',
+            'metadescription' => '',
+            'metakeywords' => '',
+            'contenttype' => Content::TYPE_USEFUL,
+            'status' => Content::STATUS_ENABLED,
+            'role' => Content::ROLE_EVERYONE,
+        ], $overrides);
     }
 
     private function createContent(array $overrides = []): Content
@@ -578,19 +1130,7 @@ class AdminContentControllerTest extends TestCase
             $table->unsignedInteger('categories_id');
         });
 
-        Schema::create('content', function (Blueprint $table): void {
-            $table->increments('id');
-            $table->string('title')->default('');
-            $table->string('url', 2000)->nullable();
-            $table->text('body')->nullable();
-            $table->string('metadescription', 1000)->default('');
-            $table->string('metakeywords', 1000)->default('');
-            $table->integer('contenttype')->default(Content::TYPE_USEFUL);
-            $table->integer('status')->default(Content::STATUS_ENABLED);
-            $table->integer('ordinal')->nullable();
-            $table->integer('role')->default(Content::ROLE_EVERYONE);
-            $table->timestamps();
-        });
+        $this->createContentTable();
 
         Schema::create('user_activities', function (Blueprint $table): void {
             $table->increments('id');

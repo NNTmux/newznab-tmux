@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Http\Controllers\Admin\AdminGroupController;
-use App\Models\Content;
 use App\View\Composers\GlobalDataComposer;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Schema\Blueprint;
@@ -16,10 +15,13 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 use PDO;
 use ReflectionClass;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 class AdminGroupControllerTest extends TestCase
 {
+    use CreatesContentTable;
+
     private string $databasePath;
 
     /**
@@ -205,20 +207,7 @@ class AdminGroupControllerTest extends TestCase
     private function createSchema(): void
     {
 
-        if (! Schema::hasTable('content')) {
-            Schema::create('content', function (Blueprint $table): void {
-                $table->increments('id');
-                $table->string('title')->default('');
-                $table->string('url', 2000)->nullable();
-                $table->text('body')->nullable();
-                $table->string('metadescription', 1000)->default('');
-                $table->string('metakeywords', 1000)->default('');
-                $table->integer('contenttype')->default(Content::TYPE_USEFUL);
-                $table->integer('status')->default(Content::STATUS_ENABLED);
-                $table->integer('ordinal')->nullable();
-                $table->integer('role')->default(Content::ROLE_EVERYONE);
-            });
-        }
+        $this->createContentTable();
     }
 
     private function createUsenetGroupsTable(): void

@@ -349,12 +349,6 @@ parameters:
 			path: app/Http/Controllers/BasePageController.php
 
 		-
-			message: '#^Type mixed in generic type Illuminate\\Database\\Eloquent\\Collection\<int, mixed\> in PHPDoc tag @return is not subtype of template type TModel of Illuminate\\Database\\Eloquent\\Model of class Illuminate\\Database\\Eloquent\\Collection\.$#'
-			identifier: generics.notSubtype
-			count: 3
-			path: app/Http/Controllers/ContentController.php
-
-		-
 			message: '#^Method App\\Http\\Controllers\\CoverController\:\:respondWithPlaceholder\(\) never returns Illuminate\\Http\\Response so it can be removed from the return type\.$#'
 			identifier: return.unusedType
 			count: 1
