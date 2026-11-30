@@ -60,7 +60,7 @@
         "mhor/php-mediainfo": "^5.6",
         "php-ffmpeg/php-ffmpeg": "^1.3",
         "pragmarx/google2fa-laravel": "^3.0",
-        "propaganistas/laravel-disposable-email": "^2.4",
+        "propaganistas/laravel-disposable-email": "^3.0",
         "riari/laravel-forum": "8.x-dev",
         "sentry/sentry": "^4.21",
         "sentry/sentry-laravel": "^4.13",
