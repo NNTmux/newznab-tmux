@@ -13,6 +13,7 @@ use App\Notifications\VerifyEmailBranded;
 use App\Rules\ValidEmailDomain;
 use App\Services\Configuration\ConfigurationProvider;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Auth\MustVerifyEmail as MustVerifyEmailTrait;
 use Illuminate\Contracts\Auth\CanResetPassword as CanResetPasswordContract;
 use Illuminate\Contracts\Auth\MustVerifyEmail as MustVerifyEmailContract;
@@ -31,6 +32,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -784,6 +786,72 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
     }
 
     /**
+     * Move the queued roles so the pending role starts when the current role ends.
+     *
+     * The queue is stored twice: the next role on the user row and every queued purchase in
+     * the role history. Both are moved together and each purchase keeps its purchased length.
+     * Runs on every change of the current expiry (see UserServiceObserver).
+     *
+     * @return bool Whether the schedule had to be moved
+     */
+    public function syncPendingRoleSchedule(): bool
+    {
+        $currentExpiry = $this->rolechangedate;
+        $staleStart = $this->pending_role_start_date;
+
+        // A role that never expires has no end to queue behind, so the queue is left as it is.
+        if (! $this->hasPendingRole() || $currentExpiry === null || $staleStart === null || $staleStart->equalTo($currentExpiry)) {
+            return false;
+        }
+
+        DB::transaction(function () use ($currentExpiry, $staleStart): void {
+            $queuedPurchases = UserRoleHistory::query()
+                ->where('user_id', $this->id)
+                ->where('is_stacked', true)
+                ->where('change_reason', 'stacked_role_change')
+                ->where('effective_date', '>=', $staleStart)
+                ->orderBy('effective_date')
+                ->orderBy('id')
+                ->get();
+
+            $start = $currentExpiry->copy();
+
+            foreach ($queuedPurchases as $purchase) {
+                $end = $purchase->new_expiry_date === null
+                    ? null
+                    : $start->copy()->addDays(self::purchasedDays($purchase->effective_date, $purchase->new_expiry_date));
+
+                $purchase->update([
+                    'old_expiry_date' => $start,
+                    'effective_date' => $start,
+                    'new_expiry_date' => $end,
+                ]);
+
+                if ($end === null) {
+                    break;
+                }
+
+                $start = $end;
+            }
+
+            // Not a model save: this runs inside the "updated" event, and a nested save would
+            // mark the whole model as clean before the remaining observers have looked at it.
+            static::query()->whereKey($this->getKey())->update(['pending_role_start_date' => $currentExpiry]);
+            $this->setAttribute('pending_role_start_date', $currentExpiry);
+            $this->syncOriginalAttribute('pending_role_start_date');
+        });
+
+        Log::info('Pending role schedule moved to the current role expiry', [
+            'userId' => $this->id,
+            'pendingRoleId' => $this->pending_roles_id,
+            'previousStart' => $staleStart->toDateTimeString(),
+            'newStart' => $currentExpiry->toDateTimeString(),
+        ]);
+
+        return true;
+    }
+
+    /**
      * Get all pending stacked role changes for this user.
      * Returns an array of stacked role changes that haven't been activated yet (effective_date is in the future).
      *
@@ -1345,8 +1413,7 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
             $plannedStart = Carbon::parse($purchase->effective_date);
 
             if ($currentRoleExpiry !== null && $currentRoleExpiry->gt($plannedStart)) {
-                $purchasedDays = (int) round($plannedStart->diffInSeconds($expiryDate) / 86400);
-                $expiryDate = $currentRoleExpiry->copy()->addDays($purchasedDays);
+                $expiryDate = $currentRoleExpiry->copy()->addDays(self::purchasedDays($plannedStart, $expiryDate));
             }
 
             if ($expiryDate->gt($now)) {
@@ -1362,6 +1429,14 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
         ]);
 
         return null;
+    }
+
+    /**
+     * Length of a queued purchase in whole days, from its planned start to its planned end.
+     */
+    private static function purchasedDays(CarbonInterface $plannedStart, CarbonInterface $plannedEnd): int
+    {
+        return (int) round($plannedStart->diffInSeconds($plannedEnd) / 86400);
     }
 
     /**

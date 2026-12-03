@@ -20,5 +20,7 @@ Path-scoped and standing agent rules for NNTmux. Hand-written entries live here;
 | `app/Services/Trending/**` | [trending.md](./trending.md) | One ranking in `TrendingService`; roll-up before the hourly download-log prune; daily totals hold no user ids; `day` is a string |
 | `{routes/console.php,app/Http/Controllers/Api/RSS.php,resources/views/partials/trending-chart.blade.php}` | [trending.md](./trending.md) | Keep the roll-up inside the cleanup closure; feeds only list releases of the titles they are given |
 | `app/Services/Categorization/**` | [categorization.md](./categorization.md) | Categorizers get names with dots turned into spaces; JAV codes: curated labels anywhere, any code only in adult groups |
+| `app/{Models/{User,UserRoleHistory},Observers/UserServiceObserver}.php` | [role-stacking.md](./role-stacking.md) | Pending role always starts at `rolechangedate`; `User::syncPendingRoleSchedule()` alone moves queued dates; no nested save in the `updated` event |
+| `app/Console/Commands/{ManageRoleStacking,RepairStackedRoleActivations}.php` | [role-stacking.md](./role-stacking.md) | Change the expiry through the model so the queue follows; `role:manage sync-pending` fixes old rows |
 
 Before editing, also `grep -rin 'keyword' .ai/rules` for related notes.

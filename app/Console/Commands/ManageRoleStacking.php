@@ -18,7 +18,7 @@ class ManageRoleStacking extends Command
      * @var string
      */
     protected $signature = 'role:manage
-                          {action : Action to perform (list-pending, cancel-pending, history, activate-pending)}
+                          {action : Action to perform (list-pending, cancel-pending, history, activate-pending, sync-pending)}
                           {user? : User ID or username}
                           {--all : Apply to all users}';
 
@@ -41,6 +41,7 @@ class ManageRoleStacking extends Command
             'cancel-pending' => $this->cancelPendingRole(),
             'history' => $this->showHistory(),
             'activate-pending' => $this->activatePendingRoles(),
+            'sync-pending' => $this->syncPendingRoles(),
             default => $this->handleUnknownAction($action),
         };
     }
@@ -293,6 +294,68 @@ class ManageRoleStacking extends Command
         }
 
         return $failed > 0 ? 1 : 0;
+    }
+
+    /**
+     * Move pending roles that are out of step so they start when the current role expires.
+     */
+    protected function syncPendingRoles(): int
+    {
+        $userId = $this->argument('user');
+        if (! $userId && ! $this->option('all')) {
+            $this->error('User ID or username required. Use --all to check every user with a pending role.');
+
+            return 1;
+        }
+
+        if ($userId) {
+            $user = $this->findUser($userId);
+            if (! $user) {
+                return 1;
+            }
+
+            $users = collect([$user]);
+        } else {
+            $users = User::whereNotNull('pending_roles_id')
+                ->whereNotNull('pending_role_start_date')
+                ->whereNotNull('rolechangedate')
+                ->get();
+        }
+
+        $outOfStep = $users->filter(
+            fn (User $user): bool => $user->hasPendingRole()
+                && $user->rolechangedate !== null
+                && ! $user->pending_role_start_date->equalTo($user->rolechangedate)
+        );
+
+        if ($outOfStep->isEmpty()) {
+            $this->info('Every pending role already starts when the current role expires.');
+
+            return 0;
+        }
+
+        $this->table(
+            ['User ID', 'Username', 'Current Role Expires', 'Pending Role', 'Starts Now', 'Will Start'],
+            $outOfStep->map(fn (User $user): array => [
+                $user->id,
+                $user->username,
+                $user->rolechangedate->format('Y-m-d H:i'),
+                $user->getPendingRole()->name ?? 'Unknown',
+                $user->pending_role_start_date->format('Y-m-d H:i'),
+                $user->rolechangedate->format('Y-m-d H:i'),
+            ])->all()
+        );
+
+        if (! $this->confirm('Move these pending roles to the expiry of the current role?')) {
+            $this->info('Operation cancelled.');
+
+            return 0;
+        }
+
+        $moved = $outOfStep->filter(fn (User $user): bool => $user->syncPendingRoleSchedule())->count();
+        $this->info("Moved the pending role of {$moved} user(s).");
+
+        return 0;
     }
 
     /**

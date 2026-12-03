@@ -1015,6 +1015,109 @@ final class RoleUpgradeTest extends TestCase
         );
     }
 
+    public function test_renewing_the_current_role_moves_the_pending_role_to_the_new_expiry(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $currentExpiry = Carbon::parse('2025-02-01 00:00:00');
+        $this->queueSupporterPurchaseBehindAnotherRole($currentExpiry, purchasedYears: 2);
+
+        User::updateUserRole($this->user->id, 'Supporter 2 years', applyPromotions: false, addYears: 2);
+
+        $renewedExpiry = $currentExpiry->copy()->addDays(2 * 365);
+        $user = $this->user->fresh();
+        $purchase = DB::table('user_role_history')->where('change_reason', 'stacked_role_change')->first();
+        $this->assertSame($renewedExpiry->toDateTimeString(), $user?->rolechangedate?->toDateTimeString());
+        $this->assertSame(
+            $renewedExpiry->toDateTimeString(),
+            $user?->pending_role_start_date?->toDateTimeString(),
+            'The pending role must start when the renewed role ends'
+        );
+        $this->assertSame($renewedExpiry->toDateTimeString(), $purchase?->effective_date);
+        $this->assertSame(
+            $renewedExpiry->copy()->addDays(2 * 365)->toDateTimeString(),
+            $purchase?->new_expiry_date,
+            'The queued purchase must keep its 2 years'
+        );
+    }
+
+    public function test_extending_the_current_role_moves_every_queued_purchase(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $this->queueSupporterPurchaseBehindAnotherRole(Carbon::parse('2025-02-01 00:00:00'), purchasedYears: 2);
+        User::updateUserRole($this->user->id, 'Supporter', applyPromotions: false, addYears: 1);
+        $extendedExpiry = Carbon::parse('2025-09-01 00:00:00');
+
+        User::updateUserRoleChangeDate($this->user->id, $extendedExpiry->toDateTimeString());
+
+        $firstPurchaseEnd = $extendedExpiry->copy()->addDays(2 * 365);
+        $this->assertSame(
+            [
+                [$extendedExpiry->toDateTimeString(), $firstPurchaseEnd->toDateTimeString()],
+                [$firstPurchaseEnd->toDateTimeString(), $firstPurchaseEnd->copy()->addDays(365)->toDateTimeString()],
+            ],
+            DB::table('user_role_history')
+                ->where('change_reason', 'stacked_role_change')
+                ->orderBy('id')
+                ->get()
+                ->map(fn (object $purchase): array => [$purchase->effective_date, $purchase->new_expiry_date])
+                ->all(),
+            'Both queued purchases must follow the extended role, back to back'
+        );
+    }
+
+    public function test_pending_role_takes_over_when_the_current_role_is_shortened(): void
+    {
+        Queue::fake();
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $this->queueSupporterPurchaseBehindAnotherRole(Carbon::parse('2025-06-01 00:00:00'), purchasedYears: 2);
+        $shortenedExpiry = Carbon::parse('2025-02-01 00:00:00');
+        User::updateUserRoleChangeDate($this->user->id, $shortenedExpiry->toDateTimeString());
+
+        Carbon::setTestNow($shortenedExpiry->copy()->addDay());
+        User::updateExpiredRoles();
+
+        $user = $this->user->fresh();
+        $this->assertSame($this->supporterRole->id, $user?->roles_id, 'The pending role must not be lost to a downgrade');
+        $this->assertSame(
+            $shortenedExpiry->copy()->addDays(2 * 365)->toDateTimeString(),
+            $user?->rolechangedate?->toDateTimeString()
+        );
+    }
+
+    public function test_clearing_the_expiry_leaves_the_pending_role_queued(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $currentExpiry = Carbon::parse('2025-02-01 00:00:00');
+        $this->queueSupporterPurchaseBehindAnotherRole($currentExpiry, purchasedYears: 2);
+
+        $this->user->fresh()?->update(['rolechangedate' => null]);
+
+        $user = $this->user->fresh();
+        $this->assertSame($this->supporterRole->id, $user?->pending_roles_id);
+        $this->assertSame($currentExpiry->toDateTimeString(), $user?->pending_role_start_date?->toDateTimeString());
+    }
+
+    public function test_sync_command_moves_a_pending_role_left_behind_by_an_earlier_extension(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));
+        $this->queueSupporterPurchaseBehindAnotherRole(Carbon::parse('2025-02-01 00:00:00'), purchasedYears: 2);
+        $extendedExpiry = Carbon::parse('2027-02-01 00:00:00');
+        // A query-builder update fires no model events, which is how rows extended before the fix look.
+        DB::table('users')->where('id', $this->user->id)->update(['rolechangedate' => $extendedExpiry->toDateTimeString()]);
+
+        $this->artisan('role:manage', ['action' => 'sync-pending', '--all' => true])
+            ->expectsConfirmation('Move these pending roles to the expiry of the current role?', 'yes')
+            ->assertSuccessful();
+
+        $purchase = DB::table('user_role_history')->where('change_reason', 'stacked_role_change')->first();
+        $this->assertSame(
+            $extendedExpiry->toDateTimeString(),
+            $this->user->fresh()?->pending_role_start_date?->toDateTimeString()
+        );
+        $this->assertSame($extendedExpiry->toDateTimeString(), $purchase?->effective_date);
+        $this->assertSame($extendedExpiry->copy()->addDays(2 * 365)->toDateTimeString(), $purchase?->new_expiry_date);
+    }
+
     public function test_cancelling_a_pending_role_voids_the_purchases_queued_behind_it(): void
     {
         Carbon::setTestNow(Carbon::parse('2025-01-01 12:00:00'));

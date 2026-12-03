@@ -37,13 +37,22 @@ class UserServiceObserver
     }
 
     /**
-     * A new password ends every "trust this device" 2FA skip issued under the old one.
+     * A new password ends every "trust this device" 2FA skip issued under the old one, and a
+     * new role expiry moves the roles queued behind the current one.
      */
     public function updated(User $user): void
     {
-        // A brand-new account has no trusted devices; skip the nested update made in created().
-        if (! $user->wasRecentlyCreated && $user->wasChanged('password')) {
+        // A brand-new account has neither trusted devices nor queued roles; skip the nested update made in created().
+        if ($user->wasRecentlyCreated) {
+            return;
+        }
+
+        if ($user->wasChanged('password')) {
             TrustedDevice::query()->where('user_id', $user->id)->delete();
+        }
+
+        if ($user->wasChanged('rolechangedate')) {
+            $user->syncPendingRoleSchedule();
         }
     }
 }
