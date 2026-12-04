@@ -6,15 +6,14 @@ namespace App\Http\Controllers;
 
 use App\Enums\TrendingMediaType;
 use App\Enums\TrendingRange;
-use App\Events\UserAccessedApi;
 use App\Http\Controllers\Api\RSS;
 use App\Models\Category;
 use App\Models\User;
-use App\Models\UserDownload;
-use App\Models\UserRequest;
 use App\Services\Api\ApiUsageService;
+use App\Services\Api\ApiUserResolver;
 use App\Services\Trending\DTO\TrendingTitle;
 use App\Services\Trending\TrendingService;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -22,14 +21,12 @@ use Illuminate\Support\Carbon;
 
 class RssController extends BasePageController
 {
-    private const int MAX_FEED_ITEMS = 100;
-
-    private RSS $rss;
-
-    public function __construct(RSS $rss)
-    {
+    public function __construct(
+        private readonly RSS $rss,
+        private readonly ApiUsageService $usage,
+        private readonly ApiUserResolver $userResolver,
+    ) {
         parent::__construct();
-        $this->rss = $rss;
     }
 
     /**
@@ -45,9 +42,8 @@ class RssController extends BasePageController
         }
 
         $outputXML = ! ($request->has('o') && $request->input('o') === 'json');
-        $userNum = $request->has('num') && is_numeric($request->input('num')) ? abs((int) $request->input('num')) : 0;
 
-        $relData = $this->rss->getMyMoviesRss($userNum, $user['user_id'], User::getCachedCategoryExclusionById($user['user_id']));
+        $relData = $this->rss->getMyMoviesRss($this->feedItemCount($request), $user['user_id'], User::getCachedCategoryExclusionById($user['user_id']));
 
         return $this->rss->output($relData, $user['params'], $outputXML, 0, 'rss');
     }
@@ -65,10 +61,9 @@ class RssController extends BasePageController
         }
 
         $userAirDate = $request->has('airdate') && is_numeric($request->input('airdate')) ? abs((int) $request->input('airdate')) : -1;
-        $userNum = $request->has('num') && is_numeric($request->input('num')) ? abs((int) $request->input('num')) : 0;
         $outputXML = ! ($request->has('o') && $request->input('o') === 'json');
 
-        $relData = $this->rss->getShowsRss($userNum, $user['user_id'], User::getCachedCategoryExclusionById($user['user_id']), $userAirDate);
+        $relData = $this->rss->getShowsRss($this->feedItemCount($request), $user['user_id'], User::getCachedCategoryExclusionById($user['user_id']), $userAirDate);
 
         return $this->rss->output($relData, $user['params'], $outputXML, 0, 'rss');
     }
@@ -85,9 +80,9 @@ class RssController extends BasePageController
             return $user;
         }
 
-        [$userShow, $userAnidb, $userAirDate, $userNum, $userLimit, $outputXML] = $this->parseCommonRssParams($request);
+        [$userShow, $userAnidb, $userAirDate, $itemCount, $outputXML] = $this->parseCommonRssParams($request);
 
-        $relData = $this->rss->getRss([0], $userShow, $userAnidb, $user['user_id'], $userAirDate, $userLimit, $userNum);
+        $relData = $this->rss->getRss([0], $userShow, $userAnidb, $user['user_id'], $userAirDate, $itemCount, User::getCachedCategoryExclusionById($user['user_id']));
 
         return $this->rss->output($relData, $user['params'], $outputXML, 0, 'rss');
     }
@@ -133,9 +128,9 @@ class RssController extends BasePageController
             return $user;
         }
 
-        [$userShow, $userAnidb, $userAirDate, $userNum, $userLimit, $outputXML] = $this->parseCommonRssParams($request);
+        [$userShow, $userAnidb, $userAirDate, $itemCount, $outputXML] = $this->parseCommonRssParams($request);
 
-        $relData = $this->rss->getRss([-2], $userShow, $userAnidb, $user['user_id'], $userAirDate, $userLimit, $userNum);
+        $relData = $this->rss->getRss([-2], $userShow, $userAnidb, $user['user_id'], $userAirDate, $itemCount);
 
         return $this->rss->output($relData, $user['params'], $outputXML, 0, 'rss', $this->cartRssNoCacheHeaders());
     }
@@ -181,9 +176,9 @@ class RssController extends BasePageController
             return response()->json(['error' => 'Category ID is missing'], 403);
         }
 
-        [$userShow, $userAnidb, $userAirDate, $userNum, $userLimit, $outputXML] = $this->parseCommonRssParams($request);
+        [$userShow, $userAnidb, $userAirDate, $itemCount, $outputXML] = $this->parseCommonRssParams($request);
 
-        $relData = $this->rss->getRss($categoryId, $userShow, $userAnidb, $user['user_id'], $userAirDate, $userLimit, $userNum);
+        $relData = $this->rss->getRss($categoryId, $userShow, $userAnidb, $user['user_id'], $userAirDate, $itemCount, User::getCachedCategoryExclusionById($user['user_id']));
 
         return $this->rss->output($relData, $user['params'], $outputXML, 0, 'rss');
     }
@@ -243,9 +238,9 @@ class RssController extends BasePageController
     }
 
     /**
-     * Parse common RSS request parameters (show, anidb, airdate, num, limit, outputXML).
+     * Parse common RSS request parameters (show, anidb, airdate, item count, outputXML).
      *
-     * @return array{int, int, int, int, int|string, bool}
+     * @return array{int, int, int, int, bool}
      */
     private function parseCommonRssParams(Request $request): array
     {
@@ -257,14 +252,30 @@ class RssController extends BasePageController
         }
 
         $userAirDate = $request->has('airdate') && is_numeric($request->input('airdate')) ? abs((int) $request->input('airdate')) : -1;
-        $userNum = $request->has('num') && is_numeric($request->input('num')) ? abs((int) $request->input('num')) : 0;
-        $userLimit = $request->has('limit') && is_numeric($request->input('limit')) ? min(self::MAX_FEED_ITEMS, max(1, (int) $request->input('limit'))) : self::MAX_FEED_ITEMS;
         $outputXML = ! ($request->has('o') && $request->input('o') === 'json');
 
-        return [$userShow, $userAnidb, $userAirDate, $userNum, $userLimit, $outputXML];
+        return [$userShow, $userAnidb, $userAirDate, $this->feedItemCount($request), $outputXML];
     }
 
     /**
+     * How many items the client wants: `num`, as in newznab, where a feed always
+     * starts at the newest release. `limit` is an older NNTmux name for the same thing.
+     */
+    private function feedItemCount(Request $request): int
+    {
+        foreach (['num', 'limit'] as $parameter) {
+            $value = $request->input($parameter);
+            if (is_numeric($value) && (int) $value > 0) {
+                return min(RSS::MAX_FEED_ITEMS, (int) $value);
+            }
+        }
+
+        return RSS::MAX_FEED_ITEMS;
+    }
+
+    /**
+     * Authenticate the feed's API token and count the request against the user's daily quota.
+     *
      * @return JsonResponse|array<string, mixed>
      *
      * @throws \Throwable
@@ -275,47 +286,49 @@ class RssController extends BasePageController
             return apiJsonError(200, 'Missing parameter (api_token)');
         }
 
-        $res = User::findVerifiedByApiToken((string) $request->input('api_token'));
+        $user = $this->userResolver->v1((string) $request->input('api_token'));
 
-        if ($res === null) {
+        if ($user === null) {
             return apiJsonError(100);
         }
 
-        $uid = $res['id'];
-        $rssToken = $res['api_token'];
-        $maxRequests = $res->role->apirequests;
-        $maxDownloads = $res->role->downloadrequests;
-        $usedRequests = UserRequest::getApiRequests($uid);
-        $time = UserRequest::whereUsersId($uid)->min('timestamp');
-        $apiOldestTime = $time !== null ? Carbon::createFromTimeString($time)->toRfc2822String() : '';
-        $grabTime = UserDownload::whereUsersId($uid)->min('timestamp');
-        $oldestGrabTime = $grabTime !== null ? Carbon::createFromTimeString($grabTime)->toRfc2822String() : '';
-
-        if ($res->is_disabled || $res->hasRole('Disabled')) {
+        if ($user->is_disabled || $user->hasRole('Disabled')) {
             return apiJsonError(101);
         }
 
-        if ($usedRequests > $maxRequests) {
-            return apiJsonError(500, 'Request limit reached ('.$usedRequests.'/'.$maxRequests.')');
+        $maxRequests = (int) $user->role->apirequests;
+
+        try {
+            $usedRequests = $this->usage->reserve($user, $request, $maxRequests);
+        } catch (LockTimeoutException) {
+            return apiJsonError(500, 'Too many concurrent requests, retry shortly');
         }
 
-        UserRequest::addApiRequest($rssToken, app(ApiUsageService::class)->auditEntry($request));
-        event(new UserAccessedApi($res, $request->ip()));
+        if ($usedRequests === null) {
+            return apiJsonError(500, 'Request limit reached');
+        }
+
+        $statistics = $this->usage->statistics($user->id);
 
         $params = [
             'dl' => $request->has('dl') && $request->input('dl') === '1' ? '1' : '0',
             'del' => $request->has('del') && $request->input('del') === '1' ? '1' : '0',
             'extended' => 1,
-            'uid' => $uid,
-            'token' => $rssToken,
+            'uid' => $user->id,
+            'token' => $user->api_token,
             'apilimit' => $maxRequests,
             'requests' => $usedRequests,
-            'downloadlimit' => $maxDownloads,
-            'grabs' => UserDownload::getDownloadRequests($uid),
-            'oldestapi' => $apiOldestTime,
-            'oldestgrab' => $oldestGrabTime,
+            'downloadlimit' => $user->role->downloadrequests,
+            'grabs' => (int) ($statistics->grab_count ?? 0),
+            'oldestapi' => $this->rfc2822($statistics->api_time ?? null),
+            'oldestgrab' => $this->rfc2822($statistics->grab_time ?? null),
         ];
 
-        return ['user' => $res, 'user_id' => $uid, 'rss_token' => $rssToken, 'max_requests' => $maxRequests, 'params' => $params];
+        return ['user' => $user, 'user_id' => $user->id, 'rss_token' => $user->api_token, 'max_requests' => $maxRequests, 'params' => $params];
+    }
+
+    private function rfc2822(?string $timestamp): string
+    {
+        return $timestamp !== null && $timestamp !== '' ? Carbon::parse($timestamp)->toRfc2822String() : '';
     }
 }

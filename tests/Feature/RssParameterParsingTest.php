@@ -6,19 +6,39 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\RssController;
 use Illuminate\Http\Request;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 final class RssParameterParsingTest extends TestCase
 {
+    /**
+     * @param  array<string, string>  $query
+     */
     #[Test]
-    public function feed_limit_is_an_integer_capped_at_one_hundred(): void
+    #[DataProvider('itemCounts')]
+    public function feed_item_count_comes_from_num_and_never_exceeds_one_hundred(array $query, int $expected): void
     {
-        [, , , , $limit] = $this->parse(['limit' => '500']);
-        [, , , , $smallLimit] = $this->parse(['limit' => '-3']);
+        [, , , $itemCount] = $this->parse($query);
 
-        $this->assertSame(100, $limit);
-        $this->assertSame(1, $smallLimit);
+        $this->assertSame($expected, $itemCount);
+    }
+
+    /**
+     * @return array<string, array{array<string, string>, int}>
+     */
+    public static function itemCounts(): array
+    {
+        return [
+            'no number asked for' => [[], 100],
+            'num' => [['num' => '50'], 50],
+            'num above the maximum' => [['num' => '500'], 100],
+            'limit is another name for num' => [['limit' => '25'], 25],
+            'num wins over limit' => [['num' => '10', 'limit' => '60'], 10],
+            'zero' => [['num' => '0'], 100],
+            'negative' => [['num' => '-3'], 100],
+            'not a number' => [['num' => 'abc'], 100],
+        ];
     }
 
     #[Test]

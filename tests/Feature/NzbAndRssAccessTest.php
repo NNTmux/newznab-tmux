@@ -7,17 +7,20 @@ namespace Tests\Feature;
 use App\Http\Controllers\Api\RSS;
 use App\Http\Middleware\Google2FAMiddleware;
 use App\Http\Middleware\TrustedDevice2FAMiddleware;
+use App\Jobs\UpdateUserApiAccess;
 use App\Models\PasswordSecurity;
 use App\Models\TrustedDevice;
 use App\Models\User;
 use App\Support\Google2FAAuthenticator;
 use App\View\Composers\GlobalDataComposer;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use PDO;
@@ -276,47 +279,63 @@ class NzbAndRssAccessTest extends TestCase
 
     public function test_authenticated_rss_feed_returns_output_response_body(): void
     {
-        DB::table('roles')->insert([
-            'id' => 1,
-            'name' => 'User',
-            'guard_name' => 'web',
-            'apirequests' => 100,
-            'downloadrequests' => 10,
-        ]);
-
-        DB::table('users')->insert([
-            'username' => 'valid-rss-user',
-            'email' => 'valid-rss@example.test',
-            'password' => 'secret',
-            'roles_id' => 1,
-            'api_token' => 'valid-rss-token',
-            'rate_limit' => 60,
-            'verified' => 1,
-            'email_verified_at' => now(),
-        ]);
-
-        $this->app->instance(RSS::class, new class extends RSS
-        {
-            public function __construct() {}
-
-            public function getRss(mixed $cat, mixed $videosId, mixed $aniDbID, int $userID = 0, int $airDate = -1, int $limit = 100, int $offset = 0)
-            {
-                return [];
-            }
-
-            public function output(mixed $data, array $params, bool $xml, int $offset, string $type = '', array $headers = [])
-            {
-                return response('<rss>ok</rss>', 200, array_merge(['Content-type' => 'text/xml'], $headers));
-            }
-        });
+        $this->rssUser('valid-rss-token');
+        $this->fakeRssFeed();
 
         $this->get('/rss/full-feed?api_token=valid-rss-token')
             ->assertOk()
             ->assertSee('<rss>ok</rss>', false);
 
+        $this->assertSame(1, DB::table('user_requests')->count());
         $loggedRequest = (string) DB::table('user_requests')->value('request');
         $this->assertStringStartsWith('/rss/full-feed', $loggedRequest);
         $this->assertStringNotContainsString('valid-rss-token', $loggedRequest);
+    }
+
+    public function test_rss_num_parameter_is_the_number_of_items_not_an_offset(): void
+    {
+        $this->rssUser('num-rss-token');
+        $feed = $this->fakeRssFeed();
+
+        $this->get('/rss/category?api_token=num-rss-token&id=2040&num=30')->assertOk();
+
+        $this->assertSame([30], $feed->requestedLimits);
+    }
+
+    public function test_rss_category_feed_is_given_the_categories_hidden_from_the_user(): void
+    {
+        $this->rssUser('restricted-rss-token', excludedCategories: [6010, 6020]);
+        $feed = $this->fakeRssFeed();
+
+        $this->get('/rss/category?api_token=restricted-rss-token&id=6000')->assertOk();
+
+        $this->assertSame([[6010, 6020]], $feed->requestedExclusions);
+    }
+
+    public function test_rss_feed_refuses_a_user_who_has_used_the_daily_request_quota(): void
+    {
+        $userId = $this->rssUser('quota-rss-token', apiRequests: 1);
+        $this->fakeRssFeed();
+        DB::table('user_requests')->insert(['users_id' => $userId, 'request' => '/rss/full-feed', 'timestamp' => now()->subMinutes(5)]);
+
+        $this->get('/rss/full-feed?api_token=quota-rss-token')
+            ->assertStatus(429)
+            ->assertJsonPath('error', 'Request limit reached');
+
+        $this->assertSame(1, DB::table('user_requests')->count(), 'A refused request is not counted.');
+    }
+
+    public function test_rss_feed_leaves_the_last_access_update_to_the_queued_job(): void
+    {
+        Queue::fake();
+        config(['nntmux.api.async_audit' => true]);
+        $userId = $this->rssUser('queued-rss-token');
+        $this->fakeRssFeed();
+
+        $this->get('/rss/full-feed?api_token=queued-rss-token')->assertOk();
+
+        Queue::assertPushed(UpdateUserApiAccess::class, static fn (UpdateUserApiAccess $job): bool => $job->userId === $userId);
+        $this->assertNull(DB::table('users')->where('id', $userId)->value('apiaccess'));
     }
 
     public function test_contact_form_is_publicly_accessible_to_guests(): void
@@ -584,6 +603,68 @@ class NzbAndRssAccessTest extends TestCase
 
         $this->assertFalse($authenticator->isAuthenticated());
         $this->assertFalse($request->session()->has('google2fa.auth_passed'));
+    }
+
+    /**
+     * A verified user whose role allows the given number of API requests a day.
+     *
+     * @param  list<int>  $excludedCategories  Stored as the user's cached exclusions; this schema has no permission tables to derive them from.
+     */
+    private function rssUser(string $apiToken, int $apiRequests = 100, array $excludedCategories = []): int
+    {
+        $roleId = DB::table('roles')->insertGetId([
+            'name' => 'Role '.$apiToken,
+            'guard_name' => 'web',
+            'apirequests' => $apiRequests,
+            'downloadrequests' => 10,
+        ]);
+
+        $userId = DB::table('users')->insertGetId([
+            'username' => $apiToken,
+            'email' => $apiToken.'@example.test',
+            'password' => 'secret',
+            'roles_id' => $roleId,
+            'api_token' => $apiToken,
+            'rate_limit' => 60,
+            'verified' => 1,
+            'email_verified_at' => now(),
+        ]);
+        Cache::put(User::categoryExclusionCacheKey($userId), $excludedCategories, 300);
+
+        return $userId;
+    }
+
+    /**
+     * Replaces the feed's release queries and XML output, and records the item count and hidden categories each feed asked for.
+     */
+    private function fakeRssFeed(): RSS
+    {
+        $feed = new class extends RSS
+        {
+            /** @var list<int> */
+            public array $requestedLimits = [];
+
+            /** @var list<array<int, int|string>> */
+            public array $requestedExclusions = [];
+
+            public function __construct() {}
+
+            public function getRss(array $cat, int $videosId, int $aniDbID, int $userID = 0, int $airDate = -1, int $limit = 100, array $excludedCats = []): Collection
+            {
+                $this->requestedLimits[] = $limit;
+                $this->requestedExclusions[] = $excludedCats;
+
+                return new Collection;
+            }
+
+            public function output(mixed $data, array $params, bool $xml, int $offset, string $type = '', array $headers = [])
+            {
+                return response('<rss>ok</rss>', 200, array_merge(['Content-type' => 'text/xml'], $headers));
+            }
+        };
+        $this->app->instance(RSS::class, $feed);
+
+        return $feed;
     }
 
     private function setEnvironmentValue(string $key, ?string $value): void

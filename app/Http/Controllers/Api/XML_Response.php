@@ -181,12 +181,23 @@ class XML_Response
      */
     public function returnArray(): array|false
     {
-        return match ($this->type) {
-            'caps' => $this->buildCapsArray(),
-            'api' => $this->buildApiArray(),
-            'reg' => $this->buildRegArray(),
-            default => false,
-        };
+        switch ($this->type) {
+            case 'caps':
+                return $this->buildCapsArray();
+            case 'api':
+                $this->namespace = 'newznab';
+
+                return $this->buildApiArray();
+            case 'rss':
+                // A feed as JSON lists the same items as the API does, without the API-only TV attributes.
+                $this->namespace = 'nntmux';
+
+                return $this->buildApiArray();
+            case 'reg':
+                return $this->buildRegArray();
+        }
+
+        return false;
     }
 
     /**
@@ -703,10 +714,10 @@ class XML_Response
             default => 'Unknown',
         };
         $this->cdata .= "\t<li>Password: {$pstatus}</li>\n";
-        if ($this->release->nfostatus === 1) {
+        if ((int) ($this->release->nfostatus ?? 0) === 1) {
             $this->cdata .=
                 "\t<li>Nfo: ".
-                "<a href=\"{$this->server['server']['url']}/api?t=nfo&id={$this->release->guid}&raw=1&i={$this->parameters['uid']}&r={$this->parameters['token']}\">".
+                "<a href=\"{$this->server['server']['url']}/api/v1/api?t=nfo&amp;id={$this->release->guid}&amp;apikey={$this->parameters['token']}\">".
                 "{$this->escapeHtml($this->release->searchname)}.nfo</a></li>\n";
         }
 

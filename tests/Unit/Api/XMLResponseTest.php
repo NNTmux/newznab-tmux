@@ -99,6 +99,17 @@ final class XMLResponseTest extends TestCase
         self::assertStringContainsString('<newznab:attr name="group" value="alt.binaries.testing"/>', $xml);
     }
 
+    public function test_info_attribute_links_to_the_nfo_endpoint_of_the_api(): void
+    {
+        $array = $this->response([$this->release(['nfostatus' => 1])], ['extended' => '1'])->returnArray();
+
+        self::assertIsArray($array);
+        self::assertSame(
+            'https://indexer.example.test/api/v1/api?t=info&id=release-guid&apikey=test-token',
+            $array['item'][0]['attr']['info'],
+        );
+    }
+
     public function test_extended_api_falls_back_to_adddate_for_invalid_postdate(): void
     {
         $release = $this->release([
@@ -228,6 +239,43 @@ final class XMLResponseTest extends TestCase
         libxml_use_internal_errors($previous);
 
         self::assertNotFalse($parsed);
+    }
+
+    public function test_rss_feed_is_available_as_an_array_for_json_output(): void
+    {
+        $release = $this->release(['videos_id' => 99, 'title' => 'Show Title', 'group_name' => 'alt.binaries.testing']);
+
+        $array = $this->response([$release], ['extended' => '1'], 'rss')->returnArray();
+
+        self::assertIsArray($array);
+        self::assertSame(1, $array['total']);
+        self::assertSame('Clean Title', $array['item'][0]['title']);
+        self::assertSame('alt.binaries.testing', $array['item'][0]['attr']['group']);
+        self::assertArrayNotHasKey('title', $array['item'][0]['attr'], 'Feeds do not carry the API-only TV attributes.');
+    }
+
+    public function test_rss_description_links_the_nfo_of_a_release_that_has_one(): void
+    {
+        $release = $this->release([
+            'group_name' => 'alt.binaries.testing',
+            'fromname' => 'poster',
+            'postdate' => '2026-05-28 08:30:00',
+            'passwordstatus' => 0,
+            'nfostatus' => 1,
+            'parentid' => Category::TV_ROOT,
+            'imdbid' => '',
+            'musicinfo_id' => 0,
+            'consoleinfo_id' => 0,
+        ]);
+
+        $xml = $this->response([$release], ['uid' => 1], 'rss')->returnXML();
+
+        self::assertIsString($xml);
+        $description = (string) simplexml_load_string($xml)->channel->item[0]->description;
+        self::assertStringContainsString(
+            '<a href="https://indexer.example.test/api/v1/api?t=nfo&amp;id=release-guid&amp;apikey=test-token">Clean Title.nfo</a>',
+            $description,
+        );
     }
 
     public function test_rss_description_escapes_usenet_fields_and_cannot_break_out_of_cdata(): void
