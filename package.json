@@ -10,28 +10,31 @@
     },
     "devDependencies": {
         "@tailwindcss/forms": "^0.5.11",
-        "@tailwindcss/vite": "^4.3.3",
-        "axios": "1.21.0",
+        "@tailwindcss/vite": "^4.3.5",
+        "axios": "1.22.0",
         "npm-check-updates": "^23.1.1",
-        "prettier": "3.9.10",
+        "prettier": "3.10.2",
         "prettier-plugin-blade": "3.3.3",
         "prettier-plugin-tailwindcss": "^0.7.4",
-        "tailwindcss": "^4.3.3",
-        "vite": "^8.3",
-        "vue": "^3.5.44"
+        "tailwindcss": "^4.3.5",
+        "vite": "^8.4",
+        "vue": "^3.5.47"
     },
     "dependencies": {
-        "@alpinejs/csp": "^3.17.5",
+        "@alpinejs/csp": "^3.17.6",
         "@fontsource-variable/figtree": "^5.3.0",
         "@fortawesome/fontawesome-free": "^7.3.1",
-        "@melloware/coloris": "^0.25.1",
-        "@simonwep/pickr": "^1.10.2",
+        "@melloware/coloris": "^0.26.0",
+        "@simonwep/pickr": "^1.10.3",
         "@simplewebauthn/browser": "^14.0.0",
-        "chart.js": "^4.6.1",
+        "chart.js": "^4.6.2",
         "date-fns": "^4.4.0",
         "feather-icons": "^4.29.2",
         "laravel-vite-plugin": "^3.2",
         "nested-sort": "^5.2.0",
         "vuedraggable": "^4.1.0"
+    },
+    "allowScripts": {
+        "core-js@3.37.0": true
     }
 }
