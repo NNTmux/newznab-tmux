@@ -407,7 +407,7 @@ trait DetectsHashedNames
 
             if ($prevIsDigit !== $currIsDigit) {
                 $transitions++;
-            } elseif (! $prevIsDigit && ! $currIsDigit && $prevIsUpper !== $currIsUpper) {
+            } elseif (! $prevIsDigit && $prevIsUpper !== $currIsUpper) {
                 $transitions++;
             }
         }

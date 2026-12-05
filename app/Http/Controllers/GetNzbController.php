@@ -433,12 +433,12 @@ class GetNzbController extends BasePageController
             $buffer .= $chunk;
 
             // Check if this is the last chunk
-            if (gzeof($fileHandle)) { // @phpstan-ignore if.alwaysFalse
+            if (gzeof($fileHandle)) {
                 $lastChunk = true;
             }
 
             // Process buffer
-            if ($lastChunk) { // @phpstan-ignore if.alwaysFalse
+            if ($lastChunk) {
                 // On last chunk, modify poster attributes
                 $buffer = preg_replace('/file poster="/', 'file poster="'.$uid.'-', $buffer);
                 echo $buffer;

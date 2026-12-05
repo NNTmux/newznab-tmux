@@ -1457,7 +1457,7 @@ class NfoService
      * Extract software-specific information from NFO content.
      *
      * @param  string  $nfoContent  The NFO content to parse.
-     * @return list<string>
+     * @return array{platform?: string, version?: string, protection?: string, has_crack?: true}
      */
     public function extractSoftwareInfo(string $nfoContent): array
     {
