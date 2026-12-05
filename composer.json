@@ -48,7 +48,7 @@
         "dariusiii/rarinfo": "^3.0",
         "dariusiii/tv-maze-php-api": "^2.0.0",
         "elasticsearch/elasticsearch": "^9.5",
-        "guzzlehttp/guzzle": "^7.9",
+        "guzzlehttp/guzzle": "^8.6",
         "intervention/image": "^4.0",
         "laravel/framework": "^13.0",
         "laravel/horizon": "^5.45",
