@@ -337,7 +337,7 @@ class BlockAbusiveServices
 
     /**
      * Get ASN information for an IP address.
-     * Uses ip-api.com with caching to minimize API calls.
+     * Uses the configured lookup provider (ip-api.com by default) with caching to minimize API calls.
      *
      * @return array{asn: int, org: string}|null
      */
@@ -369,11 +369,24 @@ class BlockAbusiveServices
     }
 
     /**
-     * Fetch ASN info from ip-api.com.
+     * Fetch ASN info from the provider set in nntmux.asn_lookup_provider.
      *
      * @return array{asn: int, org: string}|null
      */
     protected function fetchAsnFromApi(string $ip): ?array
+    {
+        return match (strtolower(trim((string) config('nntmux.asn_lookup_provider', 'ip-api')))) {
+            'internetdata' => $this->fetchAsnFromInternetData($ip),
+            default => $this->fetchAsnFromIpApi($ip),
+        };
+    }
+
+    /**
+     * Fetch ASN info from ip-api.com.
+     *
+     * @return array{asn: int, org: string}|null
+     */
+    protected function fetchAsnFromIpApi(string $ip): ?array
     {
         try {
             $response = Http::timeout(3)
@@ -403,6 +416,50 @@ class BlockAbusiveServices
             }
 
             return null;
+        } catch (\Exception $e) {
+            Log::debug('ASN lookup exception', ['ip' => $ip, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * Fetch ASN info from InternetData (https://internetdata.io), which answers without an API key.
+     * An optional key (nntmux.internetdata_api_key) is sent as a bearer token.
+     *
+     * @return array{asn: int, org: string}|null
+     */
+    protected function fetchAsnFromInternetData(string $ip): ?array
+    {
+        try {
+            $request = Http::timeout(3)->retry(2, 100)->acceptJson();
+
+            $apiKey = trim((string) config('nntmux.internetdata_api_key', ''));
+            if ($apiKey !== '') {
+                $request = $request->withToken($apiKey);
+            }
+
+            $response = $request->get("https://api.internetdata.io/{$ip}");
+
+            if (! $response->successful()) {
+                Log::debug('ASN lookup failed', ['ip' => $ip, 'status' => $response->status()]);
+
+                return null;
+            }
+
+            $data = $response->json();
+            $asn = $data['asn']['asn'] ?? null;
+
+            if (! is_numeric($asn) || (int) $asn <= 0) {
+                return null;
+            }
+
+            $name = $data['asn']['name'] ?? null;
+
+            return [
+                'asn' => (int) $asn,
+                'org' => is_string($name) && $name !== '' ? $name : 'AS'.(int) $asn,
+            ];
         } catch (\Exception $e) {
             Log::debug('ASN lookup exception', ['ip' => $ip, 'error' => $e->getMessage()]);
 

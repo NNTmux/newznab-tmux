@@ -195,6 +195,130 @@ final class BlockAbusiveServicesTest extends TestCase
     }
 
     /**
+     * Test that ip-api.com stays the ASN source unless InternetData is selected.
+     */
+    public function test_internetdata_is_not_called_by_default(): void
+    {
+        Http::fake([
+            'ip-api.com/*' => Http::response([
+                'status' => 'success',
+                'as' => 'AS15169 Google LLC',
+                'org' => 'Google LLC',
+            ], 200),
+        ]);
+
+        $response = $this->handleFromAddress('8.8.8.8');
+
+        $this->assertEquals(200, $response->getStatusCode());
+        Http::assertSent(fn ($request) => str_starts_with($request->url(), 'http://ip-api.com/json/8.8.8.8'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'internetdata.io'));
+    }
+
+    /**
+     * Test that a blocked ASN is blocked when InternetData is the ASN source, and that it
+     * is asked without a key unless one is configured.
+     */
+    public function test_internetdata_blocks_oracle_cloud_asn_without_a_key(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'internetdata');
+        config()->set('nntmux.internetdata_api_key', null);
+
+        Http::fake([
+            'api.internetdata.io/*' => Http::response([
+                'ip' => '129.146.10.50',
+                'asn' => ['asn' => 31898, 'name' => 'Oracle Corporation', 'domain' => 'oracle.com'],
+            ], 200),
+        ]);
+
+        $response = $this->handleFromAddress('129.146.10.50');
+
+        $this->assertEquals(403, $response->getStatusCode());
+        $json = json_decode($response->getContent(), true);
+        $this->assertStringContainsString('Oracle Cloud', $json['message']);
+        Http::assertSent(fn ($request) => $request->url() === 'https://api.internetdata.io/129.146.10.50'
+            && ! $request->hasHeader('Authorization'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'ip-api.com'));
+    }
+
+    /**
+     * Test that a configured InternetData key is sent as a bearer token.
+     */
+    public function test_internetdata_sends_the_configured_key_as_bearer_token(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'internetdata');
+        config()->set('nntmux.internetdata_api_key', 'test-key');
+
+        Http::fake([
+            'api.internetdata.io/*' => Http::response([
+                'asn' => ['asn' => 13335, 'name' => 'Cloudflare, Inc.'],
+            ], 200),
+        ]);
+
+        $response = $this->handleFromAddress('104.28.1.1');
+
+        $this->assertEquals(403, $response->getStatusCode());
+        $json = json_decode($response->getContent(), true);
+        $this->assertStringContainsString('Cloudflare WARP', $json['message']);
+        Http::assertSent(fn ($request) => $request->header('Authorization') === ['Bearer test-key']);
+    }
+
+    /**
+     * Test that an ASN that is not blocked passes when InternetData is the ASN source.
+     */
+    public function test_internetdata_allows_non_blocked_asn(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'internetdata');
+
+        Http::fake([
+            'api.internetdata.io/*' => Http::response([
+                'ip' => '8.8.8.8',
+                'asn' => ['asn' => 15169, 'name' => 'Google LLC', 'domain' => 'google.com'],
+            ], 200),
+        ]);
+
+        $response = $this->handleFromAddress('8.8.8.8');
+
+        $this->assertEquals(200, $response->getStatusCode());
+    }
+
+    /**
+     * Test that InternetData answers without an ASN, or with a failure, never block a request,
+     * and that the failure is not looked up again on the next one.
+     */
+    public function test_internetdata_failures_allow_the_request(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'internetdata');
+
+        Http::fake([
+            'api.internetdata.io/1.1.1.1' => Http::response(['ip' => '1.1.1.1', 'is_bogon' => false], 200),
+            'api.internetdata.io/*' => Http::response(null, 429),
+        ]);
+
+        $this->assertEquals(200, $this->handleFromAddress('1.1.1.1')->getStatusCode());
+        $this->assertEquals(200, $this->handleFromAddress('129.146.10.50')->getStatusCode());
+        $this->assertEquals(200, $this->handleFromAddress('129.146.10.50')->getStatusCode());
+    }
+
+    /**
+     * Test that InternetData lookups are cached like the others.
+     */
+    public function test_internetdata_lookups_are_cached(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'internetdata');
+
+        Http::fake([
+            'api.internetdata.io/*' => Http::response([
+                'asn' => ['asn' => 15169, 'name' => 'Google LLC'],
+            ], 200),
+        ]);
+
+        $this->handleFromAddress('8.8.8.8');
+        $this->handleFromAddress('8.8.8.8');
+
+        Http::assertSentCount(1);
+    }
+
+    /**
      * Test that non-blocked ASNs pass through.
      */
     public function test_allows_non_blocked_asn(): void
@@ -427,5 +551,19 @@ final class BlockAbusiveServicesTest extends TestCase
         });
 
         $this->assertEquals(200, $response->getStatusCode());
+    }
+
+    /**
+     * Run a plain browser request from the given address through the middleware.
+     */
+    private function handleFromAddress(string $ip): Response
+    {
+        $request = Request::create('/api/test', 'GET');
+        $request->headers->set('User-Agent', 'Mozilla/5.0');
+        $request->server->set('REMOTE_ADDR', $ip);
+
+        return $this->middleware->handle($request, function ($req) {
+            return new Response('OK', 200);
+        });
     }
 }
