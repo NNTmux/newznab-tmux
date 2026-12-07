@@ -377,6 +377,7 @@ class BlockAbusiveServices
     {
         return match (strtolower(trim((string) config('nntmux.asn_lookup_provider', 'ip-api')))) {
             'internetdata' => $this->fetchAsnFromInternetData($ip),
+            'ip2location' => $this->fetchAsnFromIp2Location($ip),
             default => $this->fetchAsnFromIpApi($ip),
         };
     }
@@ -455,6 +456,50 @@ class BlockAbusiveServices
             }
 
             $name = $data['asn']['name'] ?? null;
+
+            return [
+                'asn' => (int) $asn,
+                'org' => is_string($name) && $name !== '' ? $name : 'AS'.(int) $asn,
+            ];
+        } catch (\Exception $e) {
+            Log::debug('ASN lookup exception', ['ip' => $ip, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * Fetch ASN info from IP2Location.io (https://www.ip2location.io), which answers without an API key
+     * up to 1,000 lookups a day. An optional key (nntmux.ip2location_io_api_key) is sent as a bearer token.
+     *
+     * @return array{asn: int, org: string}|null
+     */
+    protected function fetchAsnFromIp2Location(string $ip): ?array
+    {
+        try {
+            $request = Http::timeout(3)->retry(2, 100)->acceptJson();
+
+            $apiKey = trim((string) config('nntmux.ip2location_io_api_key', ''));
+            if ($apiKey !== '') {
+                $request = $request->withToken($apiKey);
+            }
+
+            $response = $request->get('https://api.ip2location.io/', ['ip' => $ip]);
+
+            if (! $response->successful()) {
+                Log::debug('ASN lookup failed', ['ip' => $ip, 'status' => $response->status()]);
+
+                return null;
+            }
+
+            $data = $response->json();
+            $asn = $data['asn'] ?? null;
+
+            if (! is_numeric($asn) || (int) $asn <= 0) {
+                return null;
+            }
+
+            $name = $data['as'] ?? null;
 
             return [
                 'asn' => (int) $asn,

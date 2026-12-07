@@ -128,10 +128,12 @@ return [
     'block_proxy_indexer_apps' => (bool) env('BLOCK_PROXY_INDEXER_APPS', false),
     'block_proxy_indexer_app_user_agents' => env('BLOCK_PROXY_INDEXER_APP_USER_AGENTS', 'Prowlarr/,NZBHydra2'),
 
-    // Where BlockAbusiveServices looks up the ASN of a request address: 'ip-api' (ip-api.com) or 'internetdata'.
+    // Where BlockAbusiveServices looks up the ASN of a request address: 'ip-api' (ip-api.com), 'internetdata' or 'ip2location'.
     // InternetData answers without a key; the key is optional and sent as a bearer token when set.
     'asn_lookup_provider' => env('ASN_LOOKUP_PROVIDER', 'ip-api'),
     'internetdata_api_key' => env('INTERNETDATA_API_KEY'),
+    // IP2Location.io answers without a key up to 1,000 lookups a day; a free key raises that. Sent as a bearer token when set.
+    'ip2location_io_api_key' => env('IP2LOCATION_IO_API_KEY'),
 
     // Behavioural detection of direct proxy fetches (NZBHydra2/Prowlarr) that spoof a downloader UA.
     // Combines Referer, UA-pair, download/search ratio, and IP-correlation signals into a score; blocks
