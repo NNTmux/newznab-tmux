@@ -319,6 +319,116 @@ final class BlockAbusiveServicesTest extends TestCase
     }
 
     /**
+     * Test that a blocked ASN is blocked when IP2Location.io is the ASN source, and that it
+     * is asked without a key unless one is configured.
+     */
+    public function test_ip2location_blocks_oracle_cloud_asn_without_a_key(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'ip2location');
+        config()->set('nntmux.ip2location_io_api_key', null);
+
+        Http::fake([
+            'api.ip2location.io/*' => Http::response([
+                'ip' => '129.146.10.50',
+                'country_code' => 'US',
+                'asn' => '31898',
+                'as' => 'Oracle Corporation',
+                'is_proxy' => false,
+            ], 200),
+        ]);
+
+        $response = $this->handleFromAddress('129.146.10.50');
+
+        $this->assertEquals(403, $response->getStatusCode());
+        $json = json_decode($response->getContent(), true);
+        $this->assertStringContainsString('Oracle Cloud', $json['message']);
+        Http::assertSent(fn ($request) => $request->url() === 'https://api.ip2location.io/?ip=129.146.10.50'
+            && ! $request->hasHeader('Authorization'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'ip-api.com'));
+    }
+
+    /**
+     * Test that a configured IP2Location.io key is sent as a bearer token.
+     */
+    public function test_ip2location_sends_the_configured_key_as_bearer_token(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'ip2location');
+        config()->set('nntmux.ip2location_io_api_key', 'test-key');
+
+        Http::fake([
+            'api.ip2location.io/*' => Http::response([
+                'asn' => '13335',
+                'as' => 'CloudFlare Inc',
+            ], 200),
+        ]);
+
+        $response = $this->handleFromAddress('104.28.1.1');
+
+        $this->assertEquals(403, $response->getStatusCode());
+        $json = json_decode($response->getContent(), true);
+        $this->assertStringContainsString('Cloudflare WARP', $json['message']);
+        Http::assertSent(fn ($request) => $request->header('Authorization') === ['Bearer test-key']);
+    }
+
+    /**
+     * Test that an ASN that is not blocked passes when IP2Location.io is the ASN source.
+     */
+    public function test_ip2location_allows_non_blocked_asn(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'ip2location');
+
+        Http::fake([
+            'api.ip2location.io/*' => Http::response([
+                'ip' => '8.8.8.8',
+                'asn' => '15169',
+                'as' => 'Google LLC',
+            ], 200),
+        ]);
+
+        $response = $this->handleFromAddress('8.8.8.8');
+
+        $this->assertEquals(200, $response->getStatusCode());
+    }
+
+    /**
+     * Test that IP2Location.io answers without an ASN, or with an error, never block a request,
+     * and that the failure is not looked up again on the next one.
+     */
+    public function test_ip2location_failures_allow_the_request(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'ip2location');
+
+        Http::fake([
+            'api.ip2location.io/?ip=10.0.0.1' => Http::response(['ip' => '10.0.0.1', 'asn' => null, 'as' => null], 200),
+            'api.ip2location.io/*' => Http::response(['error' => ['error_code' => 10000, 'error_message' => 'Invalid API key.']], 401),
+        ]);
+
+        $this->assertEquals(200, $this->handleFromAddress('10.0.0.1')->getStatusCode());
+        $this->assertEquals(200, $this->handleFromAddress('129.146.10.50')->getStatusCode());
+        $this->assertEquals(200, $this->handleFromAddress('129.146.10.50')->getStatusCode());
+    }
+
+    /**
+     * Test that IP2Location.io lookups are cached like the others.
+     */
+    public function test_ip2location_lookups_are_cached(): void
+    {
+        config()->set('nntmux.asn_lookup_provider', 'ip2location');
+
+        Http::fake([
+            'api.ip2location.io/*' => Http::response([
+                'asn' => '15169',
+                'as' => 'Google LLC',
+            ], 200),
+        ]);
+
+        $this->handleFromAddress('8.8.8.8');
+        $this->handleFromAddress('8.8.8.8');
+
+        Http::assertSentCount(1);
+    }
+
+    /**
      * Test that non-blocked ASNs pass through.
      */
     public function test_allows_non_blocked_asn(): void
