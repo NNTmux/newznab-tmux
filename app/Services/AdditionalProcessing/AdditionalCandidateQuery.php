@@ -8,8 +8,8 @@ use App\Models\Release;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\Runners\PostProcessRunner;
 use App\Support\ReleaseSearchIndexSync;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -27,6 +27,9 @@ use Illuminate\Support\Facades\Schema;
  * size filters / nzbstatus caused releases to be advertised by the bucket
  * query but rejected by the orchestrator, accumulating forever in the
  * "passwordstatus=-1, haspreview=-1" backlog.
+ *
+ * `haspreview = -1` marks a release as not yet processed. Its password status is the one
+ * it was inserted with: see {@see self::UNPROCESSED_PASSWORD_STATUSES}.
  */
 final class AdditionalCandidateQuery
 {
@@ -55,6 +58,39 @@ final class AdditionalCandidateQuery
 
     /** Set by `releases:retry-archive-inspection` when it requeues a release by hand, so it's only requeued once. */
     public const string ARCHIVE_RETRY_COLUMN = 'archive_retry_at';
+
+    /**
+     * Release columns the pipeline reads from a claimed release. `guid`, `name`, `searchname`
+     * and `predb_id` also feed the stale-rename guard and must stay in this list.
+     *
+     * @var list<string>
+     */
+    public const array RELEASE_COLUMNS = [
+        'id',
+        'guid',
+        'name',
+        'size',
+        'groups_id',
+        'nfostatus',
+        'fromname',
+        'completion',
+        'categories_id',
+        'searchname',
+        'predb_id',
+        'pp_timeout_count',
+        'isrenamed',
+    ];
+
+    /**
+     * Password states a release that was not processed yet can be in, in claim order.
+     *
+     * {@see Release::insertRelease()} stores new releases as unknown (-1) while passwords are
+     * checked and as not passworded (0) while they are not. Both must be claimable whatever
+     * the setting is now, or releases stored before it was changed are never processed.
+     *
+     * @var list<int>
+     */
+    public const array UNPROCESSED_PASSWORD_STATUSES = [-1, 0];
 
     private static ?bool $supportsClaims = null;
 
@@ -91,14 +127,28 @@ final class AdditionalCandidateQuery
     }
 
     /**
-     * Apply the candidate-selection predicates to an Eloquent builder.
+     * Restrict a releases query to rows that were not processed yet.
+     *
+     * Pass one password status to read the claim queue index in `postdate` order; a list
+     * of statuses cannot be read in order and is sorted by the database instead.
+     */
+    private static function applyUnprocessed(Builder $query, string $prefix = '', ?int $passwordStatus = null): void
+    {
+        if ($passwordStatus === null) {
+            $query->whereIn($prefix.'passwordstatus', self::UNPROCESSED_PASSWORD_STATUSES);
+        } else {
+            $query->where($prefix.'passwordstatus', $passwordStatus);
+        }
+        $query->where($prefix.'haspreview', -1);
+    }
+
+    /**
+     * Apply the candidate-selection predicates to a query builder.
      *
      * The builder MUST already be aliased as `r` for releases and joined to
      * `categories as c`. Optional group / GUID-character constraints can be
-     * applied on top.
-     *
-     * @param  Builder<Release>  $query
-     * @return Builder<Release>
+     * applied on top. `$passwordStatus` narrows the selection to one of
+     * {@see self::UNPROCESSED_PASSWORD_STATUSES}.
      */
     public static function applyPredicates(
         Builder $query,
@@ -107,12 +157,12 @@ final class AdditionalCandidateQuery
         ?int $minSizeBytes = null,
         ?int $maxSizeBytes = null,
         bool $includeClaimed = false,
+        ?int $passwordStatus = null,
     ): Builder {
         $min = $minSizeBytes ?? self::minSizeBytes();
         $max = $maxSizeBytes ?? self::maxSizeBytes();
+        self::applyUnprocessed($query, 'r.', $passwordStatus);
         $query
-            ->where('r.passwordstatus', -1)
-            ->where('r.haspreview', -1)
             ->where('r.nzbstatus', 1)
             ->where('c.disablepreview', 0);
         if ($min > 0) {
@@ -135,10 +185,8 @@ final class AdditionalCandidateQuery
     }
 
     /**
-     * Return a fresh Eloquent builder, joined and predicate-applied, ready for
-     * the orchestrator to add selects / order / limit.
-     *
-     * @return Builder<Release>
+     * Return a fresh query builder, joined and predicate-applied, ready for
+     * the caller to add selects / order / limit. It returns plain rows, not models.
      */
     public static function baseBuilder(
         int|string $groupID = '',
@@ -146,12 +194,12 @@ final class AdditionalCandidateQuery
         ?int $minSizeBytes = null,
         ?int $maxSizeBytes = null,
         bool $includeClaimed = false,
+        ?int $passwordStatus = null,
     ): Builder {
-        $query = Release::query()
-            ->from('releases as r')
+        $query = DB::table('releases as r')
             ->leftJoin('categories as c', 'c.id', '=', 'r.categories_id');
 
-        return self::applyPredicates($query, $groupID, $guidChar, $minSizeBytes, $maxSizeBytes, $includeClaimed);
+        return self::applyPredicates($query, $groupID, $guidChar, $minSizeBytes, $maxSizeBytes, $includeClaimed, $passwordStatus);
     }
 
     /**
@@ -255,7 +303,7 @@ final class AdditionalCandidateQuery
         }
 
         /** @var object{total_count: int|string|null, available_count: int|string|null}|null $counts */
-        $counts = $query->toBase()->first();
+        $counts = $query->first();
 
         return [
             'total' => (int) ($counts->total_count ?? 0),
@@ -278,17 +326,19 @@ final class AdditionalCandidateQuery
     public static function claimSingle(int $id, string $token): ?Release
     {
         return DB::transaction(function () use ($id, $token): ?Release {
-            $query = Release::query()->from('releases as r')->where('r.id', $id);
+            $query = DB::table('releases as r')->where('r.id', $id);
             self::applyClaimWindow($query);
-            $release = $query->lockForUpdate()->first();
-            if ($release === null) {
+            $row = $query->lockForUpdate()->first(self::qualifiedColumns(self::RELEASE_COLUMNS));
+            if ($row === null) {
                 return null;
             }
             if (self::supportsClaims()) {
-                $release->forceFill([self::CLAIMED_AT_COLUMN => now(), self::CLAIM_TOKEN_COLUMN => $token])->saveQuietly();
+                DB::table('releases')
+                    ->where('id', $id)
+                    ->update([self::CLAIMED_AT_COLUMN => now(), self::CLAIM_TOKEN_COLUMN => $token]);
             }
 
-            return $release;
+            return (new Release)->newFromBuilder((array) $row);
         }, 3);
     }
 
@@ -315,35 +365,42 @@ final class AdditionalCandidateQuery
             $supportsClaims = self::supportsClaims();
             // Pick candidates without a lock: FOR UPDATE would also lock the joined
             // category rows, which every release shares, and serialize all workers.
-            $query = self::baseBuilder($groupID, $guidChar, $minSizeBytes, $maxSizeBytes)
-                ->select('r.id')
-                ->orderByDesc('r.postdate')
-                ->orderBy('r.id')
-                ->limit($effectiveLimit * self::CLAIM_CANDIDATE_FACTOR);
+            // One query per password status, so each reads the claim queue index in order.
+            $candidateLimit = $effectiveLimit * self::CLAIM_CANDIDATE_FACTOR;
+            $candidateIds = [];
+            foreach (self::UNPROCESSED_PASSWORD_STATUSES as $passwordStatus) {
+                $query = self::baseBuilder($groupID, $guidChar, $minSizeBytes, $maxSizeBytes, passwordStatus: $passwordStatus)
+                    ->select('r.id')
+                    ->orderByDesc('r.postdate')
+                    ->orderBy('r.id')
+                    ->limit($candidateLimit - \count($candidateIds));
 
-            if ($excludedReleaseIds !== []) {
-                $query->whereNotIn('r.id', $excludedReleaseIds);
+                if ($excludedReleaseIds !== []) {
+                    $query->whereNotIn('r.id', $excludedReleaseIds);
+                }
+
+                foreach ($query->pluck('r.id') as $id) {
+                    $candidateIds[] = (int) $id;
+                }
+                if (\count($candidateIds) >= $candidateLimit) {
+                    break;
+                }
             }
-
-            $candidateIds = $query
-                ->pluck('r.id')
-                ->map(static fn (mixed $id): int => (int) $id)
-                ->all();
             if ($candidateIds === []) {
                 return (new Release)->newCollection();
             }
 
             // Lock only release rows, in small chunks in candidate order, skipping rows
-            // another worker holds.
-            $ids = [];
+            // another worker holds. The locking read returns the requested columns itself,
+            // so a claimed row is not read a second time.
+            $selectColumns = self::lockedRowColumns(self::selectableColumns($columns, $supportsClaims));
+            $rows = [];
             foreach (array_chunk($candidateIds, $effectiveLimit) as $chunk) {
-                $lockQuery = Release::query()
-                    ->from('releases as r')
-                    ->select('r.id')
-                    ->whereIn('r.id', $chunk)
-                    ->where('r.passwordstatus', -1)
-                    ->where('r.haspreview', -1)
-                    ->where('r.nzbstatus', 1);
+                $lockQuery = DB::table('releases as r')
+                    ->select($selectColumns)
+                    ->whereIn('r.id', $chunk);
+                self::applyUnprocessed($lockQuery, 'r.');
+                $lockQuery->where('r.nzbstatus', 1);
                 // Re-check what the unlocked candidate pick saw: rows may have changed meanwhile.
                 $lockQuery->whereExists(function ($category): void {
                     $category->selectRaw('1')->from('categories as c')->whereColumn('c.id', 'r.categories_id')->where('c.disablepreview', 0);
@@ -369,35 +426,43 @@ final class AdditionalCandidateQuery
                     $lockQuery->forceIndex('PRIMARY')->lock('for update skip locked');
                 }
 
-                $locked = $lockQuery
-                    ->pluck('r.id')
-                    ->map(static fn (mixed $id): int => (int) $id)
-                    ->all();
-                array_push($ids, ...array_values(array_intersect($chunk, $locked)));
-                if (count($ids) >= $effectiveLimit) {
+                $locked = $lockQuery->get()->keyBy(static fn (object $row): int => (int) $row->id);
+                foreach ($chunk as $id) {
+                    if ($locked->has($id)) {
+                        $rows[$id] = $locked->get($id);
+                    }
+                }
+                if (count($rows) >= $effectiveLimit) {
                     break;
                 }
             }
-            $ids = array_slice($ids, 0, $effectiveLimit);
+            $rows = array_slice($rows, 0, $effectiveLimit, true);
 
-            if ($ids === []) {
+            if ($rows === []) {
                 return (new Release)->newCollection();
             }
 
             if ($supportsClaims) {
-                Release::query()
-                    ->whereIn('id', $ids)
+                $claimedAt = now();
+                DB::table('releases')
+                    ->whereIn('id', array_keys($rows))
                     ->update([
-                        self::CLAIMED_AT_COLUMN => now(),
+                        self::CLAIMED_AT_COLUMN => $claimedAt,
                         self::CLAIM_TOKEN_COLUMN => $token,
                     ]);
+
+                // The rows were read before the stamp: show the claim on any that carry its columns.
+                foreach ($rows as $row) {
+                    if (property_exists($row, self::CLAIMED_AT_COLUMN)) {
+                        $row->{self::CLAIMED_AT_COLUMN} = $claimedAt->format('Y-m-d H:i:s');
+                    }
+                    if (property_exists($row, self::CLAIM_TOKEN_COLUMN)) {
+                        $row->{self::CLAIM_TOKEN_COLUMN} = $token;
+                    }
+                }
             }
 
-            return Release::query()
-                ->whereIn('id', $ids)
-                ->select(self::selectableColumns($columns, $supportsClaims))
-                ->orderByRaw(self::idOrderExpression($ids))
-                ->get();
+            return Release::hydrate(array_map(static fn (object $row): array => (array) $row, array_values($rows)));
         }, 3);
     }
 
@@ -407,7 +472,7 @@ final class AdditionalCandidateQuery
             return;
         }
 
-        $query = Release::query()->where('id', $releaseId);
+        $query = DB::table('releases')->where('id', $releaseId);
         if ($token !== null && $token !== '') {
             $query->where(self::CLAIM_TOKEN_COLUMN, $token);
         }
@@ -421,16 +486,15 @@ final class AdditionalCandidateQuery
     /**
      * Finish a release whose processing failed, so it isn't selected again.
      *
-     * The password status stays unknown (-1), the same end state as an unreadable
-     * archive. A release that was already finalized is left untouched.
+     * The password status stays as it was (unknown, -1, when passwords are checked), the
+     * same end state as an unreadable archive. A release that was already finalized is
+     * left untouched.
      */
     public static function markFailed(int $releaseId): void
     {
-        $updated = Release::query()
-            ->where('id', $releaseId)
-            ->where('passwordstatus', -1)
-            ->where('haspreview', -1)
-            ->update(['haspreview' => 0, ...self::claimResetValues()]);
+        $query = DB::table('releases')->where('id', $releaseId);
+        self::applyUnprocessed($query);
+        $updated = $query->update(['haspreview' => 0, ...self::claimResetValues()]);
 
         if ($updated > 0) {
             ReleaseSearchIndexSync::forIds([$releaseId]);
@@ -466,9 +530,6 @@ final class AdditionalCandidateQuery
             && Schema::hasColumn('releases', self::CLAIM_TOKEN_COLUMN);
     }
 
-    /**
-     * @param  Builder<Release>  $query
-     */
     private static function applyClaimWindow(Builder $query): void
     {
         if (! self::supportsClaims()) {
@@ -513,19 +574,26 @@ final class AdditionalCandidateQuery
     }
 
     /**
-     * @param  list<int>  $ids
+     * @param  list<string>  $columns
+     * @return list<string>
      */
-    private static function idOrderExpression(array $ids): string
+    private static function qualifiedColumns(array $columns): array
     {
-        if (DB::getDriverName() !== 'sqlite') {
-            return 'FIELD(id, '.implode(',', $ids).')';
+        return array_map(static fn (string $column): string => 'r.'.$column, $columns);
+    }
+
+    /**
+     * Columns for the locking read of a claim: the requested ones plus the id that keys the rows.
+     *
+     * @param  list<string>  $columns
+     * @return list<string>
+     */
+    private static function lockedRowColumns(array $columns): array
+    {
+        if (in_array('*', $columns, true)) {
+            return ['r.*'];
         }
 
-        $cases = [];
-        foreach ($ids as $position => $id) {
-            $cases[] = 'WHEN '.(int) $id.' THEN '.(int) $position;
-        }
-
-        return 'CASE id '.implode(' ', $cases).' ELSE '.count($ids).' END';
+        return self::qualifiedColumns(array_values(array_unique(['id', ...$columns])));
     }
 }

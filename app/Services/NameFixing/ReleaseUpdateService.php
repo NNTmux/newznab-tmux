@@ -617,7 +617,7 @@ class ReleaseUpdateService
                 return RenameApplyResult::Unchanged;
             }
 
-            Release::query()->where('id', $releaseId)->update($columns);
+            DB::table('releases')->where('id', $releaseId)->update($columns);
             $previous = $stored;
 
             return RenameApplyResult::Applied;
@@ -747,7 +747,11 @@ class ReleaseUpdateService
         }
 
         $result = DB::transaction(function () use ($releaseId, $predbId, $identity, $expectedTitle): RenameApplyResult {
-            $stored = DB::table('releases')->where('id', $releaseId)->lockForUpdate()->first();
+            // Only the columns the identity and PreDB checks compare.
+            $stored = DB::table('releases')
+                ->where('id', $releaseId)
+                ->lockForUpdate()
+                ->first(['id', 'guid', 'name', 'searchname', 'predb_id']);
             if ($stored === null) {
                 return RenameApplyResult::Missing;
             }

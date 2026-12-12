@@ -6,8 +6,6 @@ namespace App\Services\AdditionalProcessing;
 
 use App\Facades\Search;
 use App\Models\Category;
-use App\Models\MediaInfo as MediaInfoModel;
-use App\Models\ParHash;
 use App\Models\Predb;
 use App\Models\Release;
 use App\Models\ReleaseFile;
@@ -187,7 +185,9 @@ class ReleaseFileManager
 
         $context->totalFileInfo++;
 
-        $added = ReleaseFile::addReleaseFiles(
+        // Queued like archive files: written in one insert when the release is finalized.
+        $queued = $this->queueReleaseFile(
+            $context,
             $context->release->id,
             $file['name'],
             $this->normalizeFileSize($file['size'] ?? 0) ?? 0,
@@ -197,9 +197,7 @@ class ReleaseFileManager
             (string) ($file['crc32'] ?? ''),
         );
 
-        if (! empty($added)) {
-            $context->addedFileInfo++;
-
+        if ($queued) {
             // Run PreDB filename check
             if (! str_starts_with($file['name'], '.') && ! $context->protectsReleaseNameFromFileNames()) {
                 $context->release['filename'] = $file['name'];
@@ -310,24 +308,24 @@ class ReleaseFileManager
         ): int {
             $inserted = $pendingReleaseFiles === []
                 ? 0
-                : ReleaseFile::query()->insertOrIgnore($pendingReleaseFiles);
+                : DB::table('release_files')->insertOrIgnore($pendingReleaseFiles);
 
             if ($pendingParHashes !== []) {
-                ParHash::query()->insertOrIgnore($pendingParHashes);
+                DB::table('par_hashes')->insertOrIgnore($pendingParHashes);
             }
 
-            $releaseFilesCount = ReleaseFile::whereReleasesId($context->release->id)->count('releases_id') ?? 0;
+            $releaseFilesCount = DB::table('release_files')->where('releases_id', $context->release->id)->count();
 
             if (! $context->releaseHasPassword && $context->nzbHasCompressedFile && ! $context->archivesAreCompanions
                 && ! $context->compressedFilesAreMedia() && $releaseFilesCount === 0
             ) {
                 // No file list could be read: the password status stays unknown.
-                Release::query()->where('id', $context->release->id)->update($updateRows);
+                DB::table('releases')->where('id', $context->release->id)->update($updateRows);
             } elseif ($context->nzbHasRawMediaFile && ! $context->nzbHasCompressedFile) {
                 // Raw media files (no archives) have no password.
                 $updateRows['passwordstatus'] = ReleaseBrowseService::PASSWD_NONE;
                 $updateRows['rarinnerfilecount'] = $releaseFilesCount;
-                Release::query()->where('id', $context->release->id)->update($updateRows);
+                DB::table('releases')->where('id', $context->release->id)->update($updateRows);
             } else {
                 // A cut-off listing can't rule out an encrypted entry past the cut: keep the status unknown
                 if (! $processPasswords) {
@@ -336,7 +334,7 @@ class ReleaseFileManager
                     $updateRows['passwordstatus'] = $passwordStatus;
                 }
                 $updateRows['rarinnerfilecount'] = $releaseFilesCount;
-                Release::query()->where('id', $context->release->id)->update($updateRows);
+                DB::table('releases')->where('id', $context->release->id)->update($updateRows);
             }
 
             return $inserted;
@@ -376,7 +374,7 @@ class ReleaseFileManager
         }
 
         // Increment the timeout counter and mark as processed to skip re-selection
-        Release::query()->where('id', $release->id)->update(array_merge([
+        DB::table('releases')->where('id', $release->id)->update(array_merge([
             'pp_timeout_count' => $newCount,
             'haspreview' => 0,
             'passwordstatus' => ReleaseBrowseService::PASSWD_NONE,
@@ -431,12 +429,12 @@ class ReleaseFileManager
 
             // Delete related database rows
             try {
-                ReleaseFile::where('releases_id', $id)->delete();
+                DB::table('release_files')->where('releases_id', $id)->delete();
             } catch (\Throwable) {
             }
 
             try {
-                MediaInfoModel::where('releases_id', $id)->delete();
+                DB::table('media_infos')->where('releases_id', $id)->delete();
             } catch (\Throwable) {
             }
 
@@ -449,7 +447,7 @@ class ReleaseFileManager
 
             // Delete release row
             try {
-                Release::where('id', $id)->delete();
+                DB::table('releases')->where('id', $id)->delete();
             } catch (\Throwable) {
             }
         } catch (\Throwable) {
@@ -471,10 +469,9 @@ class ReleaseFileManager
             return false;
         }
 
-        $releaseInfo = Release::query()
+        $releaseInfo = DB::table('releases')
             ->where('id', $context->release->id)
-            ->select(['postdate', 'proc_pp'])
-            ->first();
+            ->first(['postdate', 'proc_pp']);
 
         if ($releaseInfo === null) {
             return false;
@@ -710,7 +707,7 @@ class ReleaseFileManager
         $extractedName = $this->extractReleaseNameFromFile($rarFileName[0]);
 
         if ($extractedName !== null) {
-            $preCheck = Predb::whereTitle($extractedName)->first();
+            $preCheck = Predb::findByTitle($extractedName);
             $context->release->preid = $preCheck?->id ?? 0;
             $candidate = $preCheck?->title ?? $extractedName;
             $candidate = $this->normalizeCandidateTitle($candidate);
@@ -736,7 +733,7 @@ class ReleaseFileManager
             $extractedName = $this->extractReleaseNameFromFile($archiveFileName[0] ?? '');
 
             if ($extractedName !== null) {
-                $preCheck = Predb::whereTitle($extractedName)->first();
+                $preCheck = Predb::findByTitle($extractedName);
                 $context->release->preid = $preCheck?->id ?? 0;
                 $candidate = $preCheck?->title ?? $extractedName;
                 $candidate = $this->normalizeCandidateTitle($candidate);
@@ -847,7 +844,7 @@ class ReleaseFileManager
             return;
         }
 
-        $existingNames = ReleaseFile::query()
+        $existingNames = DB::table('release_files')
             ->where('releases_id', $context->release->id)
             ->pluck('name')
             ->all();

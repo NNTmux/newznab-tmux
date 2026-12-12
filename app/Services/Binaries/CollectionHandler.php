@@ -66,6 +66,14 @@ final class CollectionHandler
     }
 
     /**
+     * The cleaner that names this handler's collections.
+     */
+    public function cleaning(): CollectionsCleaningService
+    {
+        return $this->collectionsCleaning;
+    }
+
+    /**
      * Reset state for a new batch.
      */
     public function reset(): void
@@ -189,8 +197,10 @@ final class CollectionHandler
 
         foreach ($headers as $index => $header) {
             $totalFiles = (int) ($totalFilesByIndex[$index] ?? 0);
+            // A separately named image joins the collection of the upload it was posted with.
+            $source = $header[CompanionImageMatcher::COLLECTION_SOURCE] ?? $header;
             $collMatch = $this->collectionsCleaning->collectionsCleaner(
-                $header['matches'][1],
+                $source['matches'][1],
                 $groupName
             );
 
@@ -219,14 +229,14 @@ final class CollectionHandler
 
             $hashesToPrefetch[$collectionKey] = $collectionHash;
 
-            $headerDate = is_numeric($header['Date']) ? (int) $header['Date'] : strtotime($header['Date']);
+            $headerDate = is_numeric($source['Date']) ? (int) $source['Date'] : strtotime($source['Date']);
             $now = now()->timestamp;
             $unixtime = min($headerDate, $now) ?: $now;
-            $headerTokens = $this->xrefService->extractTokens($header['Xref'] ?? '');
+            $headerTokens = $this->xrefService->extractTokens($source['Xref'] ?? '');
 
             $pending[$collectionKey] = [
-                'subject' => substr(Utf8::clean($header['matches'][1]), 0, 255),
-                'fromname' => Utf8::clean($header['From']),
+                'subject' => substr(Utf8::clean($source['matches'][1]), 0, 255),
+                'fromname' => Utf8::clean($source['From']),
                 'unixtime' => $unixtime,
                 'xref' => implode(' ', $headerTokens),
                 'groups_id' => $groupId,

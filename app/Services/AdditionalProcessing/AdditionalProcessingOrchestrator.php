@@ -13,6 +13,7 @@ use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
 use App\Services\TempWorkspaceService;
 use Exception;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -84,7 +85,7 @@ class AdditionalProcessingOrchestrator
         try {
             $this->finish();
             $this->claimToken = bin2hex(random_bytes(16));
-            $id = Release::query()->where('guid', $guid)->value('id');
+            $id = DB::table('releases')->where('guid', $guid)->value('id');
             $release = $id !== null ? AdditionalCandidateQuery::claimSingle((int) $id, $this->claimToken) : null;
             if ($release === null) {
                 $this->output->warning($id === null ? 'Release not found for GUID: '.$guid : 'Release is already claimed by another worker.');
@@ -101,7 +102,7 @@ class AdditionalProcessingOrchestrator
 
             $this->releases = collect([$release]);
             $this->totalReleases = 1;
-            $guidChar = $release->leftguid ?? substr($release->guid, 0, 1);
+            $guidChar = substr((string) $release->guid, 0, 1);
             $groupID = '';
             if (! $this->setupTempPath($guidChar, $groupID)) {
                 return new ReleaseProcessingResult(
@@ -193,24 +194,7 @@ class AdditionalProcessingOrchestrator
             $groupID,
             $this->config->minSizeBytes,
             $this->config->maxSizeBytes,
-            [
-                'id',
-                'guid',
-                'name',
-                'size',
-                'groups_id',
-                'nfostatus',
-                'fromname',
-                'completion',
-                'categories_id',
-                'searchname',
-                'predb_id',
-                'pp_timeout_count',
-                'passwordstatus',
-                'haspreview',
-                'isrenamed',
-                AdditionalCandidateQuery::CLAIM_TOKEN_COLUMN,
-            ],
+            AdditionalCandidateQuery::RELEASE_COLUMNS,
             $excludedReleaseIds,
         );
         $this->totalReleases = $this->releases->count();

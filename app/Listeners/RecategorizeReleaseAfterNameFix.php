@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Listeners;
 
 use App\Events\ReleaseNameFixed;
-use App\Models\Release;
 use App\Services\Categorization\CategorizationService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class RecategorizeReleaseAfterNameFix
@@ -15,7 +15,7 @@ class RecategorizeReleaseAfterNameFix
 
     public function handle(ReleaseNameFixed $event): void
     {
-        $release = Release::query()->find($event->releaseId, [
+        $release = DB::table('releases')->where('id', $event->releaseId)->first([
             'id',
             'groups_id',
             'fromname',
@@ -43,7 +43,7 @@ class RecategorizeReleaseAfterNameFix
             return;
         }
 
-        Release::query()
+        DB::table('releases')
             ->where('id', $release->id)
             ->update([
                 'categories_id' => $newCategoryId,

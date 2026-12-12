@@ -173,9 +173,7 @@ class UsenetGroup extends Model
      */
     public static function getNameByID($id): string
     {
-        $res = self::query()->where('id', $id)->first(['name']);
-
-        return $res !== null ? $res->name : '';
+        return (string) (self::query()->toBase()->where('id', $id)->value('name') ?? '');
     }
 
     /**

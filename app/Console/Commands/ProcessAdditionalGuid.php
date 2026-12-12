@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Facades\Search;
-use App\Models\Release;
 use App\Services\AdditionalProcessing\AdditionalProcessingOrchestrator;
 use App\Services\AdditionalProcessing\DTO\ReleaseProcessingResult;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 class ProcessAdditionalGuid extends Command
 {
@@ -38,7 +38,6 @@ class ProcessAdditionalGuid extends Command
             return 4; // conflicting identifiers
         }
 
-        $release = null;
         $guid = '';
 
         if ($idOpt !== null && $idOpt !== '') {
@@ -47,13 +46,14 @@ class ProcessAdditionalGuid extends Command
 
                 return 5; // invalid id format
             }
-            $release = Release::find((int) $idOpt);
-            if ($release === null) {
+            $releaseId = (int) $idOpt;
+            $guid = DB::table('releases')->where('id', $releaseId)->value('guid');
+            if ($guid === null) {
                 $this->error('Release not found for ID: '.$idOpt);
 
                 return 2; // not found
             }
-            $guid = $release->guid;
+            $guid = (string) $guid;
         } else {
             $guid = $guidArg;
             if ($guid === '') { // should not happen but guard
@@ -61,16 +61,17 @@ class ProcessAdditionalGuid extends Command
 
                 return 1;
             }
-            $release = Release::where('guid', $guid)->first();
-            if ($release === null) {
+            $releaseId = DB::table('releases')->where('guid', $guid)->value('id');
+            if ($releaseId === null) {
                 $this->error('Release not found for GUID: '.$guid);
 
                 return 2;
             }
+            $releaseId = (int) $releaseId;
         }
 
         if ($this->option('reset')) {
-            Release::where('id', $release->id)->update([
+            DB::table('releases')->where('id', $releaseId)->update([
                 'passwordstatus' => -1,
                 'haspreview' => -1,
                 'archive_retry_at' => null,
@@ -79,8 +80,8 @@ class ProcessAdditionalGuid extends Command
                 'videostatus' => 0,
                 'nfostatus' => -1,
             ]);
-            Search::updateRelease((int) $release->id);
-            $this->info('Reset postprocessing flags for release ID '.$release->id.' (GUID '.$guid.')');
+            Search::updateRelease($releaseId);
+            $this->info('Reset postprocessing flags for release ID '.$releaseId.' (GUID '.$guid.')');
         }
 
         if ($this->option('no-progress')) {

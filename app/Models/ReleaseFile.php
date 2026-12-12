@@ -139,10 +139,10 @@ class ReleaseFile extends Model
         }
 
         // Check if we already have this data in table
-        $duplicateCheck = self::query()->where('releases_id', $id)->where('name', $name)->first();
+        $isDuplicate = self::query()->toBase()->where('releases_id', $id)->where('name', $name)->exists();
 
         // Check if the release exists in releases table to prevent foreign key error
-        $releaseCheck = Release::query()->where('id', $id)->first();
+        $releaseExists = Release::query()->toBase()->where('id', $id)->exists();
 
         if (is_int($createdTime)) {
             if ($createdTime === 0) {
@@ -154,7 +154,7 @@ class ReleaseFile extends Model
             $adjustedCreatedTime = $createdTime;
         }
 
-        if ($duplicateCheck === null && $releaseCheck !== null) {
+        if (! $isDuplicate && $releaseExists) {
             try {
                 $insert = self::insertOrIgnore([
                     'releases_id' => $id,

@@ -96,6 +96,19 @@ class Predb extends Model
     }
 
     /**
+     * The id and title of the PreDB entry with this title, as a plain row.
+     *
+     * @return object{id: int|string, title: string}|null
+     */
+    public static function findByTitle(string $title): ?object
+    {
+        /** @var object{id: int|string, title: string}|null $row */
+        $row = self::query()->toBase()->where('title', $title)->first(['id', 'title']);
+
+        return $row;
+    }
+
+    /**
      * Attempts to match PreDB titles to releases.
      *
      *

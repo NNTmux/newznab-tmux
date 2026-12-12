@@ -146,6 +146,35 @@ class AdditionalProcessingReleaseFileManagerTest extends TestCase
         $this->assertNull(DB::table('releases')->where('id', 1)->value('additional_pp_claim_token'));
     }
 
+    public function test_raw_media_files_are_queued_and_written_once_when_the_release_is_finalized(): void
+    {
+        DB::table('releases')->insert($this->releaseRow());
+        Search::shouldReceive('updateRelease')->once()->with(1);
+        $nameFixing = new CountingNameFixingService;
+        $manager = $this->makeManager($nameFixing);
+        $context = new ReleaseProcessingContext(Release::query()->findOrFail(1));
+        $context->nzbHasRawMediaFile = true;
+        $movie = ['name' => 'Example.Movie.2026.mkv', 'size' => 2048, 'date' => now(), 'pass' => false, 'crc32' => ''];
+        $sample = ['name' => 'Example.Movie.2026.sample.mkv'] + $movie;
+
+        $added = [
+            $manager->addRawFileInfo($movie, $context),
+            $manager->addRawFileInfo($movie, $context),
+            $manager->addRawFileInfo($sample, $context),
+        ];
+        $storedBeforeFinalize = DB::table('release_files')->count();
+        $manager->finalizeRelease($context, false);
+
+        $this->assertSame([true, false, true], $added, 'A repeated raw file must not be queued twice.');
+        $this->assertSame(0, $storedBeforeFinalize, 'Raw files must not be written before the release is finalized.');
+        $this->assertSame(
+            ['Example.Movie.2026.mkv', 'Example.Movie.2026.sample.mkv'],
+            DB::table('release_files')->where('releases_id', 1)->orderBy('name')->pluck('name')->all(),
+        );
+        $this->assertSame(2, DB::table('releases')->where('id', 1)->value('rarinnerfilecount'));
+        $this->assertSame(2, $nameFixing->matchPreDbFilesCalls);
+    }
+
     public function test_season_pack_files_are_not_matched_to_predb_one_by_one(): void
     {
         DB::table('releases')->insert(['searchname' => 'Show.S01.1080p.WEB-DL-GRP'] + $this->releaseRow());

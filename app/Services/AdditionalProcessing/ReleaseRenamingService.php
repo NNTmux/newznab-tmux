@@ -96,7 +96,7 @@ class ReleaseRenamingService
             && ! ($seasonPack && $this->isEpisodeOnlyName($rarFileName[0]))
             && preg_match(ReleaseUpdateService::PREDB_REGEX, $rarFileName[0], $hit)
         ) {
-            $preCheck = Predb::whereTitle($hit[0])->first();
+            $preCheck = Predb::findByTitle($hit[0]);
             $context->release->preid = $preCheck !== null ? $preCheck->id : 0;
             $candidate = $preCheck->title ?? ucwords($hit[0], '.');
             $candidate = $this->normalizeCandidateTitle($candidate);
@@ -133,7 +133,7 @@ class ReleaseRenamingService
                 && ! ($seasonPack && $this->isEpisodeOnlyName($archiveFileName[0]))
                 && preg_match(ReleaseUpdateService::PREDB_REGEX, $archiveFileName[0], $match2)
             ) {
-                $preCheck = Predb::whereTitle($match2[0])->first();
+                $preCheck = Predb::findByTitle($match2[0]);
                 $context->release->preid = $preCheck !== null ? $preCheck->id : 0;
                 $candidate = $preCheck->title ?? ucwords($match2[0], '.');
                 $candidate = $this->normalizeCandidateTitle($candidate);
@@ -271,7 +271,7 @@ class ReleaseRenamingService
                 // Check PreDB for a matching title
                 $preCheck = null;
                 if (preg_match(ReleaseUpdateService::PREDB_REGEX, $newName, $hit)) {
-                    $preCheck = Predb::whereTitle($hit[0])->first();
+                    $preCheck = Predb::findByTitle($hit[0]);
                 }
                 $preId = $preCheck !== null ? $preCheck->id : 0;
                 $finalName = $preCheck->title ?? $newName;
@@ -300,7 +300,7 @@ class ReleaseRenamingService
         $cleanedForMatch = $cleaner->cleanForMatching($candidate);
         if ($cleanedForMatch !== false && strlen($cleanedForMatch) >= 8) {
             if (preg_match(ReleaseUpdateService::PREDB_REGEX, $cleanedForMatch, $hit)) {
-                $preCheck = Predb::whereTitle($hit[0])->first();
+                $preCheck = Predb::findByTitle($hit[0]);
                 if ($preCheck !== null && $preCheck->title !== $context->release->searchname) {
                     $this->updateService->updateRelease(
                         $context->release,
@@ -403,7 +403,7 @@ class ReleaseRenamingService
             return false;
         }
 
-        $preCheck = Predb::whereTitle($candidate)->first();
+        $preCheck = Predb::findByTitle($candidate);
         if ($this->isGoodSeasonPackName($currentName)
             && ($preCheck === null || strcasecmp((string) $preCheck->title, $currentName) === 0)
         ) {

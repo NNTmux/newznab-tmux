@@ -108,7 +108,7 @@ final class AdditionalCandidateQueryMariaDbTest extends TestCase
                    SUM(CASE WHEN r.additional_pp_claimed_at IS NULL OR r.additional_pp_claimed_at < DATE_SUB(NOW(), INTERVAL 300 SECOND) THEN 1 ELSE 0 END) AS available_count
             FROM `{$releasesTable}` r
             LEFT JOIN `{$categoriesTable}` c ON c.id = r.categories_id
-            WHERE r.passwordstatus = -1
+            WHERE r.passwordstatus IN (-1, 0)
               AND r.haspreview = -1
               AND r.nzbstatus = 1
               AND c.disablepreview = 0
@@ -122,7 +122,7 @@ final class AdditionalCandidateQueryMariaDbTest extends TestCase
                    SUM(CASE WHEN r.additional_pp_claimed_at IS NULL OR r.additional_pp_claimed_at < DATE_SUB(NOW(), INTERVAL 300 SECOND) THEN 1 ELSE 0 END) AS available_count
             FROM `{$releasesTable}` r
             LEFT JOIN `{$categoriesTable}` c ON c.id = r.categories_id
-            WHERE r.passwordstatus = -1
+            WHERE r.passwordstatus IN (-1, 0)
               AND r.haspreview = -1
               AND r.nzbstatus = 1
               AND c.disablepreview = 0

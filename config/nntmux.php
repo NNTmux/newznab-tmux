@@ -82,6 +82,9 @@ return [
         'orphan_collection_window' => (int) env('CBP_ORPHAN_COLLECTION_WINDOW', 100000),
         // Explicit maintenance-window approval for the destructive hash/key migration.
         'storage_migration_execute' => (bool) env('CBP_STORAGE_MIGRATION_EXECUTE', false),
+        // Store an image posted under a name of its own ("[5/6] 00-thumbnail.jpg") in the collection
+        // of the upload it was posted with, so it reaches the NZB. See CompanionImageMatcher.
+        'companion_images' => (bool) env('CBP_COMPANION_IMAGES', true),
         // Rebuild uploads whose every article carries its own random subject (each article
         // otherwise becomes a one-part collection that is never released). See ObfuscatedUploadAssembler.
         'obfuscated' => [

@@ -26,6 +26,8 @@ final class HeaderStorageService
 
     private BinariesConfig $config;
 
+    private ?CompanionImageMatcher $companionImages;
+
     /** @var array<int, int|string> Article numbers that failed to insert */
     private array $failedInserts = [];
 
@@ -44,6 +46,9 @@ final class HeaderStorageService
             $this->config->sqlChunkSize,
             true
         );
+        $this->companionImages = $this->config->companionImages
+            ? new CompanionImageMatcher($this->collectionHandler->cleaning())
+            : null;
     }
 
     /**
@@ -61,6 +66,11 @@ final class HeaderStorageService
         }
 
         $this->failedInserts = [];
+
+        // Matched over the whole scan, so an image and its upload may sit in different chunks.
+        foreach ($this->companionImages?->match($headers, (string) $groupMySQL['name']) ?? [] as $image => $sibling) {
+            $headers[$image][CompanionImageMatcher::COLLECTION_SOURCE] = $headers[$sibling];
+        }
 
         // Header and SQL chunking are configured independently, but both are
         // clamped by BinariesConfig so generated statements remain bounded.

@@ -564,13 +564,11 @@ class NfoService
     public function addAlternateNfo(bool|string &$nfo, mixed $release, NNTPService $nntp): bool
     {
         if ($release->id > 0 && $this->isNFO($nfo, $release->guid)) {
-            $check = ReleaseNfo::whereReleasesId($release->id)->first(['releases_id']);
-
-            if ($check === null) {
-                ReleaseNfo::query()->insert(['releases_id' => $release->id, 'nfo' => "\x1f\x8b\x08\x00".gzcompress($nfo)]);
+            if (! DB::table('release_nfos')->where('releases_id', $release->id)->exists()) {
+                DB::table('release_nfos')->insert(['releases_id' => $release->id, 'nfo' => "\x1f\x8b\x08\x00".gzcompress($nfo)]);
             }
 
-            Release::whereId($release->id)->update(['nfostatus' => self::NFO_FOUND]);
+            DB::table('releases')->where('id', $release->id)->update(['nfostatus' => self::NFO_FOUND]);
 
             if (! isset($release->completion)) {
                 $release->completion = 0;

@@ -110,8 +110,9 @@ class ReleaseExtraService
      *
      * @param  int  $releaseID  Release ID
      * @param  MediaInfoContainer  $arrXml  Parsed MediaInfo container
+     * @param  bool  $reindex  False when the caller re-indexes the release itself (for example once per release)
      */
-    public function addFromXml(int $releaseID, MediaInfoContainer $arrXml): void
+    public function addFromXml(int $releaseID, MediaInfoContainer $arrXml, bool $reindex = true): void
     {
         $containerFormat = '';
         $overallBitRate = '';
@@ -252,7 +253,9 @@ class ReleaseExtraService
             }
         }
 
-        ReleaseSearchIndexSync::forIds([$releaseID]);
+        if ($reindex) {
+            ReleaseSearchIndexSync::forIds([$releaseID]);
+        }
     }
 
     /**
@@ -271,22 +274,20 @@ class ReleaseExtraService
         string $videoFrameRate,
         mixed $videoLibrary
     ): void {
-        $ckid = VideoData::query()->where('releases_id', $releaseID)->first(['releases_id']);
-        if ($ckid === null) {
-            VideoData::insertOrIgnore([
-                'releases_id' => $releaseID,
-                'containerformat' => $containerFormat,
-                'overallbitrate' => $overallBitRate,
-                'videoduration' => is_numeric($videoDuration) ? realDuration($videoDuration) : $videoDuration,
-                'videoformat' => $videoFormat,
-                'videocodec' => $videoCodec,
-                'videowidth' => $videoWidth,
-                'videoheight' => $videoHeight,
-                'videoaspect' => $videoAspect,
-                'videoframerate' => $videoFrameRate,
-                'videolibrary' => $videoLibrary,
-            ]);
-        }
+        // The primary key (releases_id) keeps the first video track; no lookup is needed first.
+        DB::table('video_data')->insertOrIgnore([
+            'releases_id' => $releaseID,
+            'containerformat' => $containerFormat,
+            'overallbitrate' => $overallBitRate,
+            'videoduration' => is_numeric($videoDuration) ? realDuration($videoDuration) : $videoDuration,
+            'videoformat' => $videoFormat,
+            'videocodec' => $videoCodec,
+            'videowidth' => $videoWidth,
+            'videoheight' => $videoHeight,
+            'videoaspect' => $videoAspect,
+            'videoframerate' => $videoFrameRate,
+            'videolibrary' => $videoLibrary,
+        ]);
     }
 
     /**
@@ -305,22 +306,20 @@ class ReleaseExtraService
         mixed $audioLanguage,
         mixed $audioTitle
     ): void {
-        $ckid = AudioData::query()->where('releases_id', $releaseID)->where('audioid', '=', $audioID)->first(['releases_id']);
-        if ($ckid === null) {
-            AudioData::insertOrIgnore([
-                'releases_id' => $releaseID,
-                'audioid' => $audioID,
-                'audioformat' => \is_array($audioFormat) ? implode($audioFormat) : $audioFormat,
-                'audiomode' => \is_array($audioMode) ? implode($audioMode) : $audioMode,
-                'audiobitratemode' => \is_array($audioBitRateMode) ? implode($audioBitRateMode) : $audioBitRateMode,
-                'audiobitrate' => \is_array($audioBitRate) ? implode($audioBitRate) : $audioBitRate,
-                'audiochannels' => \is_array($audioChannels) ? implode($audioChannels) : $audioChannels,
-                'audiosamplerate' => \is_array($audioSampleRate) ? implode($audioSampleRate) : $audioSampleRate,
-                'audiolibrary' => \is_array($audioLibrary) ? implode($audioLibrary) : $audioLibrary,
-                'audiolanguage' => ! empty($audioLanguage) ? $audioLanguage[1] : '',
-                'audiotitle' => \is_array($audioTitle) ? implode($audioTitle) : $audioTitle,
-            ]);
-        }
+        // Unique on (releases_id, audioid): a track that is already stored is ignored.
+        DB::table('audio_data')->insertOrIgnore([
+            'releases_id' => $releaseID,
+            'audioid' => $audioID,
+            'audioformat' => \is_array($audioFormat) ? implode($audioFormat) : $audioFormat,
+            'audiomode' => \is_array($audioMode) ? implode($audioMode) : $audioMode,
+            'audiobitratemode' => \is_array($audioBitRateMode) ? implode($audioBitRateMode) : $audioBitRateMode,
+            'audiobitrate' => \is_array($audioBitRate) ? implode($audioBitRate) : $audioBitRate,
+            'audiochannels' => \is_array($audioChannels) ? implode($audioChannels) : $audioChannels,
+            'audiosamplerate' => \is_array($audioSampleRate) ? implode($audioSampleRate) : $audioSampleRate,
+            'audiolibrary' => \is_array($audioLibrary) ? implode($audioLibrary) : $audioLibrary,
+            'audiolanguage' => ! empty($audioLanguage) ? $audioLanguage[1] : '',
+            'audiotitle' => \is_array($audioTitle) ? implode($audioTitle) : $audioTitle,
+        ]);
     }
 
     /**
@@ -328,7 +327,6 @@ class ReleaseExtraService
      */
     private function addSubs(int $releaseID, mixed $subsID, mixed $subsLanguage): void
     {
-        $ckid = ReleaseSubtitle::query()->where('releases_id', $releaseID)->where('subsid', '=', $subsID)->first(['releases_id']);
         $subs = '';
         if (! empty($subsLanguage)) {
             if (! empty($subsLanguage[1])) {
@@ -337,12 +335,12 @@ class ReleaseExtraService
                 $subs = $subsLanguage[0];
             }
         }
-        if ($ckid === null) {
-            ReleaseSubtitle::insertOrIgnore([
-                'releases_id' => $releaseID,
-                'subsid' => $subsID,
-                'subslanguage' => $subs,
-            ]);
-        }
+
+        // Unique on (releases_id, subsid): a track that is already stored is ignored.
+        DB::table('release_subtitles')->insertOrIgnore([
+            'releases_id' => $releaseID,
+            'subsid' => $subsID,
+            'subslanguage' => $subs,
+        ]);
     }
 }

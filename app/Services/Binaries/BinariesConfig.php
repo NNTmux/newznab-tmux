@@ -32,6 +32,8 @@ final readonly class BinariesConfig
         public int $sqlChunkSize = 500,
         public int $reconcileBatchSize = 500,
         public int $nzbStreamRows = 5000,
+        // Store a separately named image with the upload it was posted with.
+        public bool $companionImages = true,
     ) {}
 
     /**
@@ -55,6 +57,7 @@ final readonly class BinariesConfig
             sqlChunkSize: max(50, min(1000, (int) config('nntmux.cbp.sql_chunk_size', 500))),
             reconcileBatchSize: max(50, min(2000, (int) config('nntmux.cbp.reconcile_batch_size', 500))),
             nzbStreamRows: max(500, min(20000, (int) config('nntmux.cbp.nzb_stream_rows', 5000))),
+            companionImages: (bool) config('nntmux.cbp.companion_images', true),
         );
     }
 }

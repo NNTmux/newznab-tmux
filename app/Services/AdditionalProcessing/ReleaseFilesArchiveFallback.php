@@ -9,7 +9,6 @@ use App\Services\AdditionalProcessing\DTO\ArchiveCandidate;
 use App\Services\AdditionalProcessing\Enums\DownloadKind;
 use App\Services\AdditionalProcessing\Media\ImageCandidateRanker;
 use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
-use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\File;
 
 /**
@@ -95,21 +94,22 @@ class ReleaseFilesArchiveFallback
             })
             ->orderByDesc('size')
             ->limit(10)
-            ->get();
+            ->toBase()
+            ->get(['name', 'size']);
 
         if ($imageFiles->isEmpty()) {
             return;
         }
 
-        $imageFiles = new EloquentCollection(array_slice(ImageCandidateRanker::sort(
+        $imageFiles = array_slice(ImageCandidateRanker::sort(
             $imageFiles->all(),
-            static fn (ReleaseFile $file): string => (string) $file->name,
-            static fn (ReleaseFile $file): int => (int) $file->size,
-        ), 0, 3));
+            static fn (object $file): string => (string) $file->name,
+            static fn (object $file): int => (int) $file->size,
+        ), 0, 3);
 
         $this->processStoredReleaseFiles(
             $context,
-            $imageFiles,
+            self::storedFileNames(array_column($imageFiles, 'name')),
             'release_file_',
             static fn (ReleaseProcessingContext $context): bool => $context->foundJPGSample,
             function (string $tempPath, ReleaseProcessingContext $context): bool {
@@ -138,9 +138,10 @@ class ReleaseFilesArchiveFallback
             ->where('releases_id', $context->release->id)
             ->nfoFiles()
             ->limit(3)
-            ->get();
+            ->pluck('name')
+            ->all();
 
-        if ($nfoFiles->isEmpty()) {
+        if ($nfoFiles === []) {
             return;
         }
 
@@ -148,7 +149,7 @@ class ReleaseFilesArchiveFallback
 
         $this->processStoredReleaseFiles(
             $context,
-            $nfoFiles,
+            self::storedFileNames($nfoFiles),
             'release_file_',
             static fn (ReleaseProcessingContext $context): bool => ! $context->releaseHasNoNFO,
             function (string $tempPath, ReleaseProcessingContext $context) use ($nntp): bool {
@@ -203,19 +204,19 @@ class ReleaseFilesArchiveFallback
     }
 
     /**
-     * @param  EloquentCollection<int, ReleaseFile>  $candidates
+     * @param  list<string>  $filenames  Names of stored release files to extract
      * @param  callable(ReleaseProcessingContext): bool  $shouldStop
      * @param  callable(string, ReleaseProcessingContext): bool  $handler
      */
     private function processStoredReleaseFiles(
         ReleaseProcessingContext $context,
-        EloquentCollection $candidates,
+        array $filenames,
         string $tempPrefix,
         callable $shouldStop,
         callable $handler
     ): void {
         $archiveCandidates = $this->archiveCandidates($context);
-        if ($candidates->isEmpty() || $archiveCandidates === []) {
+        if ($filenames === [] || $archiveCandidates === []) {
             return;
         }
 
@@ -243,29 +244,36 @@ class ReleaseFilesArchiveFallback
                 continue;
             }
 
-            $filenames = $candidates
-                ->pluck('name')
-                ->filter(static fn (mixed $filename): bool => is_string($filename) && $filename !== '')
-                ->values()
-                ->all();
             $extractedFiles = $this->extractCandidateFiles(
                 $result['data'],
                 $filenames,
                 $context->tmpPath,
             );
 
-            foreach ($candidates as $candidate) {
-                $fileData = $extractedFiles[$candidate->name] ?? null;
+            foreach ($filenames as $filename) {
+                $fileData = $extractedFiles[$filename] ?? null;
 
                 if ($fileData === null || $fileData === '') {
                     continue;
                 }
 
-                if ($this->withExtractedTempFile($candidate->name, $fileData, $context, $tempPrefix, $handler)) {
+                if ($this->withExtractedTempFile($filename, $fileData, $context, $tempPrefix, $handler)) {
                     return;
                 }
             }
         }
+    }
+
+    /**
+     * @param  array<int, mixed>  $names
+     * @return list<string>
+     */
+    private static function storedFileNames(array $names): array
+    {
+        return array_values(array_filter(
+            $names,
+            static fn (mixed $name): bool => is_string($name) && $name !== '',
+        ));
     }
 
     /**

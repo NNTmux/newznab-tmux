@@ -264,6 +264,7 @@ class AdditionalProcessingOrchestratorClaimTest extends TestCase
             $table->unsignedInteger('categories_id');
             $table->unsignedInteger('predb_id')->default(0);
             $table->integer('pp_timeout_count')->default(0);
+            $table->boolean('isrenamed')->default(false);
             $table->integer('passwordstatus');
             $table->integer('haspreview');
             $table->integer('nzbstatus');

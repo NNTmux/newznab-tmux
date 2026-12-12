@@ -507,9 +507,13 @@ class Category extends Model
      */
     public static function getNameByID(mixed $categoryId): string
     {
-        $cat = self::query()->where('id', $categoryId)->first();
+        $category = self::query()
+            ->toBase()
+            ->leftJoin('root_categories', 'root_categories.id', '=', 'categories.root_categories_id')
+            ->where('categories.id', $categoryId)
+            ->first(['categories.title', 'root_categories.title as parent_title']);
 
-        return $cat !== null ? $cat->parent->title.' -> '.$cat->title : '';
+        return $category !== null ? $category->parent_title.' -> '.$category->title : '';
     }
 
     /**

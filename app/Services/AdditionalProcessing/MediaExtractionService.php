@@ -6,7 +6,6 @@ namespace App\Services\AdditionalProcessing;
 
 use App\Enums\ImageAssetProfile;
 use App\Models\Category;
-use App\Models\Release;
 use App\Services\AdditionalProcessing\Config\ProcessingConfiguration;
 use App\Services\AdditionalProcessing\DTO\MediaSourceHints;
 use App\Services\AdditionalProcessing\Enums\SourcePosition;
@@ -29,8 +28,10 @@ use FFMpeg\FFProbe;
 use FFMpeg\Filters\Video\ResizeFilter;
 use FFMpeg\Format\Video\Ogg;
 use FFMpeg\Media\Video;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Mhor\MediaInfo\Container\MediaInfoContainer;
 use Mhor\MediaInfo\MediaInfo;
 
 /**
@@ -198,7 +199,7 @@ class MediaExtractionService
         }
 
         @chmod($newFile, 0764);
-        Release::query()->where('guid', $guid)->update(['videostatus' => 1]);
+        DB::table('releases')->where('guid', $guid)->update(['videostatus' => 1]);
 
         return true;
     }
@@ -215,7 +216,7 @@ class MediaExtractionService
         try {
             $xmlArray = $this->mediaInfo()->getInfo($fileLocation, true);
             \App\Models\MediaInfo::addData($releaseId, $xmlArray);
-            $this->releaseExtra->addFromXml($releaseId, $xmlArray);
+            $this->addMediaTracks($releaseId, $xmlArray);
 
             return true;
         } catch (\Throwable $e) {
@@ -223,6 +224,16 @@ class MediaExtractionService
 
             return false;
         }
+    }
+
+    /**
+     * Store the media tracks and ask for one search re-index: inside a release it is merged with
+     * the re-index that finalizing the release requests, outside one it runs straight away.
+     */
+    private function addMediaTracks(int $releaseId, MediaInfoContainer $mediaInfo): void
+    {
+        $this->releaseExtra->addFromXml($releaseId, $mediaInfo, reindex: false);
+        $this->searchSyncCoordinator->request($releaseId);
     }
 
     /**
@@ -238,7 +249,7 @@ class MediaExtractionService
         );
 
         if ($saved->success) {
-            Release::query()->where('guid', $guid)->update(['jpgstatus' => 1]);
+            DB::table('releases')->where('guid', $guid)->update(['jpgstatus' => 1]);
 
             return true;
         }
@@ -266,9 +277,9 @@ class MediaExtractionService
             $result['audioInfo'] = true;
         }
 
-        $rQuery = Release::query()->where('proc_pp', '=', 0)->where('id', $context->release->id)->select([
+        $rQuery = DB::table('releases')->where('proc_pp', '=', 0)->where('id', $context->release->id)->first([
             'searchname', 'fromname', 'categories_id', 'groups_id',
-        ])->first();
+        ]);
 
         $musicParent = (string) Category::MUSIC_ROOT;
         if ($rQuery === null || ! preg_match(
@@ -337,7 +348,7 @@ class MediaExtractionService
                             }
                         }
 
-                        $this->releaseExtra->addFromXml($context->release->id, $xmlArray);
+                        $this->addMediaTracks((int) $context->release->id, $xmlArray);
                         $result['audioInfo'] = true;
                         $context->foundAudioInfo = true;
                         break;
