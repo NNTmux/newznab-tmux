@@ -2534,16 +2534,16 @@
         },
         {
             "name": "league/commonmark",
-            "version": "2.10.11",
+            "version": "2.10.12",
             "source": {
                 "type": "git",
                 "url": "https://github.com/thephpleague/commonmark.git",
-                "reference": "6b3e51fc89ef73ae5f0178ebe4e426492c230c07"
+                "reference": "a5f8f142e6c17e01da2a1df5b4da00488cc77f47"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/thephpleague/commonmark/zipball/6b3e51fc89ef73ae5f0178ebe4e426492c230c07",
-                "reference": "6b3e51fc89ef73ae5f0178ebe4e426492c230c07",
+                "url": "https://api.github.com/repos/thephpleague/commonmark/zipball/a5f8f142e6c17e01da2a1df5b4da00488cc77f47",
+                "reference": "a5f8f142e6c17e01da2a1df5b4da00488cc77f47",
                 "shasum": ""
             },
             "require": {
@@ -2637,7 +2637,7 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-01T12:13:14+00:00"
+            "time": "2026-12-10T23:24:15+00:00"
         },
         {
             "name": "league/config",
@@ -7185,16 +7185,16 @@
         },
         {
             "name": "stechstudio/laravel-zipstream",
-            "version": "5.11",
+            "version": "5.12",
             "source": {
                 "type": "git",
                 "url": "https://github.com/stechstudio/laravel-zipstream.git",
-                "reference": "e3c2f33131c0c08edccb2f00775d6ea41b5c5cdd"
+                "reference": "eac22cd0296297620c51e7ff23a9fffd75ddc3f8"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/stechstudio/laravel-zipstream/zipball/e3c2f33131c0c08edccb2f00775d6ea41b5c5cdd",
-                "reference": "e3c2f33131c0c08edccb2f00775d6ea41b5c5cdd",
+                "url": "https://api.github.com/repos/stechstudio/laravel-zipstream/zipball/eac22cd0296297620c51e7ff23a9fffd75ddc3f8",
+                "reference": "eac22cd0296297620c51e7ff23a9fffd75ddc3f8",
                 "shasum": ""
             },
             "require": {
@@ -7246,9 +7246,9 @@
             ],
             "support": {
                 "issues": "https://github.com/stechstudio/laravel-zipstream/issues",
-                "source": "https://github.com/stechstudio/laravel-zipstream/tree/5.11"
+                "source": "https://github.com/stechstudio/laravel-zipstream/tree/5.12"
             },
-            "time": "2026-10-10T22:23:05+00:00"
+            "time": "2026-12-12T02:37:26+00:00"
         },
         {
             "name": "symfony/cache",
