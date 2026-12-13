@@ -519,7 +519,7 @@ class NzbAndRssAccessTest extends TestCase
         $user = User::factory()->make(['id' => 42]);
         $user->setRelation('passwordSecurity', new PasswordSecurity([
             'google2fa_enable' => true,
-            'google2fa_secret' => 'JBSWY3DPEHPK3PXP',
+            'google2fa_secret' => 'your_google_2fa_secret_here',
         ]));
         Auth::setUser($user);
         $issued = TrustedDevice::issueForUser($user);
@@ -582,7 +582,7 @@ class NzbAndRssAccessTest extends TestCase
         $user = User::factory()->make(['id' => 42]);
         $user->setRelation('passwordSecurity', new PasswordSecurity([
             'google2fa_enable' => true,
-            'google2fa_secret' => 'JBSWY3DPEHPK3PXP',
+            'google2fa_secret' => 'your_google_2fa_secret_here',
         ]));
         Auth::setUser($user);
         $issued = TrustedDevice::issueForUser($user);

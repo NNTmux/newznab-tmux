@@ -52,7 +52,7 @@ class PasskeyAuthenticationTest extends TestCase
         PasswordSecurity::query()->create([
             'user_id' => $user->id,
             'google2fa_enable' => true,
-            'google2fa_secret' => 'JBSWY3DPEHPK3PXP',
+            'google2fa_secret' => 'your_google_2fa_secret_here',
         ]);
 
         $passkey = new Passkey;
