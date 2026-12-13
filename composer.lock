@@ -1642,16 +1642,16 @@
         },
         {
             "name": "intervention/gif",
-            "version": "5.0.2",
+            "version": "5.0.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Intervention/gif.git",
-                "reference": "1a7ff8a0784a32d97f9374fbe625ea5db5f8ef12"
+                "reference": "59f422d64056ff3819a5594bf9491ab34297b189"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Intervention/gif/zipball/1a7ff8a0784a32d97f9374fbe625ea5db5f8ef12",
-                "reference": "1a7ff8a0784a32d97f9374fbe625ea5db5f8ef12",
+                "url": "https://api.github.com/repos/Intervention/gif/zipball/59f422d64056ff3819a5594bf9491ab34297b189",
+                "reference": "59f422d64056ff3819a5594bf9491ab34297b189",
                 "shasum": ""
             },
             "require": {
@@ -1689,7 +1689,7 @@
             ],
             "support": {
                 "issues": "https://github.com/Intervention/gif/issues",
-                "source": "https://github.com/Intervention/gif/tree/5.0.2"
+                "source": "https://github.com/Intervention/gif/tree/5.0.3"
             },
             "funding": [
                 {
@@ -1705,7 +1705,7 @@
                     "type": "ko_fi"
                 }
             ],
-            "time": "2026-11-15T07:30:24+00:00"
+            "time": "2026-12-13T08:29:13+00:00"
         },
         {
             "name": "intervention/image",
@@ -7185,16 +7185,16 @@
         },
         {
             "name": "stechstudio/laravel-zipstream",
-            "version": "5.12",
+            "version": "5.14.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/stechstudio/laravel-zipstream.git",
-                "reference": "eac22cd0296297620c51e7ff23a9fffd75ddc3f8"
+                "reference": "c7b561e8a8d8197b0154fb66cb8e4a304d30ee03"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/stechstudio/laravel-zipstream/zipball/eac22cd0296297620c51e7ff23a9fffd75ddc3f8",
-                "reference": "eac22cd0296297620c51e7ff23a9fffd75ddc3f8",
+                "url": "https://api.github.com/repos/stechstudio/laravel-zipstream/zipball/c7b561e8a8d8197b0154fb66cb8e4a304d30ee03",
+                "reference": "c7b561e8a8d8197b0154fb66cb8e4a304d30ee03",
                 "shasum": ""
             },
             "require": {
@@ -7246,9 +7246,9 @@
             ],
             "support": {
                 "issues": "https://github.com/stechstudio/laravel-zipstream/issues",
-                "source": "https://github.com/stechstudio/laravel-zipstream/tree/5.12"
+                "source": "https://github.com/stechstudio/laravel-zipstream/tree/5.14.1"
             },
-            "time": "2026-12-12T02:37:26+00:00"
+            "time": "2026-12-13T13:43:52+00:00"
         },
         {
             "name": "symfony/cache",
@@ -11373,7 +11373,7 @@
         },
         {
             "name": "web-auth/webauthn-lib",
-            "version": "5.3.18",
+            "version": "5.3.19",
             "source": {
                 "type": "git",
                 "url": "https://github.com/web-auth/webauthn-lib.git",
@@ -11443,7 +11443,7 @@
                 "webauthn"
             ],
             "support": {
-                "source": "https://github.com/web-auth/webauthn-lib/tree/5.3.18"
+                "source": "https://github.com/web-auth/webauthn-lib/tree/5.3.19"
             },
             "funding": [
                 {
