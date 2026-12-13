@@ -16,7 +16,6 @@ use App\Services\NameFixing\Data\ReleaseIdentity;
 use App\Services\ReleaseCleaningService;
 use App\Services\TvProcessing\TvProcessingCandidateQuery;
 use Closure;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -230,8 +229,8 @@ class ReleaseUpdateService
                     return;
                 }
 
-                $this->relid = (int) $release->releases_id;
                 if ($echo !== true) {
+                    $this->relid = (int) $release->releases_id;
                     $this->matched = true;
                     $this->fixed++;
                 }
@@ -259,6 +258,7 @@ class ReleaseUpdateService
                         $ownershipCheck,
                     );
                     if ($this->lastResult->written()) {
+                        $this->relid = (int) $release->releases_id;
                         $this->matched = true;
                     }
                 }
@@ -491,42 +491,21 @@ class ReleaseUpdateService
         $releaseId = (int) $release->releases_id;
         $identity ??= ReleaseIdentity::fromRelease($release);
 
-        if ($nameStatus === true) {
-            $updateColumns = [
-                ...TvProcessingCandidateQuery::resetColumns(),
-                'imdbid' => null,
-                'movieinfo_id' => null,
-                'musicinfo_id' => null,
-                'consoleinfo_id' => null,
-                'bookinfo_id' => null,
-                'book_lookup_attempts' => 0,
-                'book_lookup_retry_at' => null,
-                'book_name_normalized_at' => null,
-                'anidbid' => null,
-                'predb_id' => $preId,
-                'searchname' => $newTitle,
-            ];
-
-            foreach ($this->getStatusColumnsForType($type) as $key => $stat) {
-                $updateColumns = Arr::add($updateColumns, $key, $stat);
-            }
-        } else {
-            $updateColumns = [
-                ...TvProcessingCandidateQuery::resetColumns(),
-                'imdbid' => null,
-                'movieinfo_id' => null,
-                'musicinfo_id' => null,
-                'consoleinfo_id' => null,
-                'bookinfo_id' => null,
-                'book_lookup_attempts' => 0,
-                'book_lookup_retry_at' => null,
-                'book_name_normalized_at' => null,
-                'anidbid' => null,
-                'predb_id' => $preId,
-                'searchname' => $newTitle,
-                'iscategorized' => 1,
-            ];
-        }
+        $updateColumns = [
+            ...TvProcessingCandidateQuery::resetColumns(),
+            'imdbid' => null,
+            'movieinfo_id' => null,
+            'musicinfo_id' => null,
+            'consoleinfo_id' => null,
+            'bookinfo_id' => null,
+            'book_lookup_attempts' => 0,
+            'book_lookup_retry_at' => null,
+            'book_name_normalized_at' => null,
+            'anidbid' => null,
+            'predb_id' => $preId,
+            'searchname' => $newTitle,
+            ...($nameStatus ? $this->getStatusColumnsForType($type) : ['iscategorized' => 1]),
+        ];
 
         [$result, $previous] = $this->guardedWrite($releaseId, $identity, $updateColumns, function (object $stored) use ($ownershipCheck, $preId, $canonicalTitle): ?RenameApplyResult {
             if ($ownershipCheck !== null && ! $ownershipCheck($stored)) {
@@ -699,18 +678,44 @@ class ReleaseUpdateService
      */
     protected function getStatusColumnsForType(string $type): array
     {
-        return match ($type) {
-            'NFO, ' => ['isrenamed' => 1, 'iscategorized' => 1, 'proc_nfo' => 1],
-            'PAR2, ' => ['isrenamed' => 1, 'iscategorized' => 1, 'proc_par2' => 1],
-            'Filenames, ', 'file matched source: ' => ['isrenamed' => 1, 'iscategorized' => 1, 'proc_files' => 1],
-            'PreDB FT Exact, ' => ['isrenamed' => 1, 'iscategorized' => 1],
-            'sorter, ' => ['isrenamed' => 1, 'iscategorized' => 1],
-            'UID, ', 'Mediainfo, ' => ['isrenamed' => 1, 'iscategorized' => 1, 'proc_uid' => 1],
-            'PAR2 hash, ' => ['isrenamed' => 1, 'iscategorized' => 1, 'proc_hash16k' => 1],
-            'SRR, ' => ['isrenamed' => 1, 'iscategorized' => 1, 'proc_srr' => 1],
-            'CRC32, ', 'CRC/OSO, ', 'CRC/Size, ' => ['isrenamed' => 1, 'iscategorized' => 1, 'proc_crc32' => 1],
-            default => [],
-        };
+        $source = NameFixSource::forType($type);
+        if ($source !== null) {
+            return ['isrenamed' => 1, 'iscategorized' => 1, $source->column() => 1];
+        }
+
+        return in_array($type, ['PreDB FT Exact, ', 'sorter, '], true)
+            ? ['isrenamed' => 1, 'iscategorized' => 1]
+            : [];
+    }
+
+    /**
+     * A single conditional update records misses without taking a lock during matching.
+     * The text comparisons must be as strict as ReleaseIdentity::matches().
+     *
+     * @param  list<NameFixSource>  $sources
+     */
+    public function markSourcesProcessed(ReleaseIdentity $identity, array $sources): void
+    {
+        if ($sources === [] || $identity->id <= 0) {
+            return;
+        }
+
+        $query = DB::table('releases')->where('id', $identity->id);
+        $sqlite = DB::connection()->getDriverName() === 'sqlite';
+        foreach (['guid' => $identity->guid, 'name' => $identity->name, 'searchname' => $identity->searchname] as $column => $value) {
+            if ($value !== null) {
+                $query->whereRaw($sqlite ? "{$column} COLLATE BINARY = ?" : "BINARY {$column} = ?", [$value]);
+            }
+        }
+        if ($identity->predbId !== null) {
+            $query->where('predb_id', $identity->predbId);
+        }
+
+        $columns = [];
+        foreach ($sources as $source) {
+            $columns[$source->column()] = 1;
+        }
+        $query->update($columns);
     }
 
     /**
@@ -804,13 +809,11 @@ class ReleaseUpdateService
         }
 
         $candidateValues = array_values($candidates);
-        $rows = DB::select(
-            'SELECT id, title FROM predb WHERE title IN ('.implode(',', array_fill(0, count($candidateValues), '?')).')',
-            $candidateValues
-        );
         $matches = [];
-        foreach ($rows as $row) {
-            $matches[(string) $row->title] = ['title' => (string) $row->title, 'id' => (int) $row->id];
+        foreach (array_chunk($candidateValues, 500) as $titles) {
+            foreach (DB::table('predb')->whereIn('title', $titles)->get(['id', 'title']) as $row) {
+                $matches[(string) $row->title] = ['title' => (string) $row->title, 'id' => (int) $row->id];
+            }
         }
 
         foreach ($candidateValues as $candidate) {
@@ -838,6 +841,8 @@ class ReleaseUpdateService
     public function reset(): void
     {
         $this->done = $this->matched = false;
+        $this->lastResult = null;
+        $this->relid = 0;
     }
 
     /**

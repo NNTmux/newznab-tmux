@@ -148,7 +148,7 @@ class HouseOfUsenetCleanerService
         ];
 
         $query = Release::query()
-            ->select(['id', 'guid', 'name', 'searchname', 'groups_id', 'categories_id'])
+            ->select(['id', 'guid', 'predb_id', 'name', 'searchname', 'groups_id', 'categories_id'])
             ->where(function ($q) {
                 $q->where('name', 'LIKE', '%house-of-usenet%')
                     ->orWhere('name', 'LIKE', '%HOUSE-OF-USENET%');
@@ -158,10 +158,10 @@ class HouseOfUsenetCleanerService
             $query->limit($limit);
         }
 
-        $releases = $query->get();
+        $releases = $query->lazyById(500);
 
         if ($this->echoOutput) {
-            cli()->info('Found '.count($releases).' releases with House-of-Usenet patterns.');
+            cli()->info('Checking releases with House-of-Usenet patterns.');
         }
 
         foreach ($releases as $release) {

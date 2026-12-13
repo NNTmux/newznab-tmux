@@ -38,6 +38,7 @@ class PredbFulltextNameFixingTest extends TestCase
             ]);
 
         $updates = $this->createMock(ReleaseUpdateService::class);
+        $updates->matched = true;
         $updates->expects($this->once())->method('attachPredbId')->with(42, 7);
         $service = new NameFixingService(
             updateService: $updates,

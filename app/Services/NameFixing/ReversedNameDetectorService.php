@@ -389,7 +389,7 @@ class ReversedNameDetectorService
         // Query releases that haven't been renamed and might be reversed
         // Look for patterns that suggest reversed names
         $query = Release::query()
-            ->select(['id', 'guid', 'searchname', 'name', 'isrenamed'])
+            ->select(['id', 'guid', 'predb_id', 'searchname', 'name', 'isrenamed'])
             ->where('isrenamed', '=', 0)
             ->where(function ($q) {
                 // Look for names that might be reversed
@@ -410,7 +410,7 @@ class ReversedNameDetectorService
             $query->limit($limit);
         }
 
-        $releases = $query->get();
+        $releases = $query->lazyByIdDesc(500);
 
         foreach ($releases as $release) {
             $stats['processed']++;

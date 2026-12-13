@@ -86,8 +86,6 @@ class NameFixingService
 
     protected bool $echoOutput;
 
-    protected int $_totalReleases = 0;
-
     public function __construct(
         ?ReleaseUpdateService $updateService = null,
         ?NameCheckerService $checkerService = null,
@@ -121,16 +119,9 @@ class NameFixingService
     public function fixNamesWithNfo(int $time, bool $echo, int $cats, bool $nameStatus, bool $show): void
     {
         $this->echoStartMessage($time, '.nfo files');
-        $type = 'NFO, ';
         $preIdOnly = $cats === 3;
 
-        if (! $this->startBatch(NameFixingQueryService::SOURCE_NFO, $time, $cats, ' releases to process.')) {
-            cli()->info('Nothing to fix.');
-
-            return;
-        }
-
-        foreach ($this->candidateBatches(NameFixingQueryService::SOURCE_NFO, $time, $cats) as $releases) {
+        foreach ($this->queries->candidateBatches(NameFixingQueryService::SOURCE_NFO, $time, $cats) as $releases) {
             $nfos = $this->queries->groupByReleaseId($this->queries->nfoRows($this->releaseIds($releases)));
 
             foreach ($releases as $release) {
@@ -138,37 +129,12 @@ class NameFixingService
                 $this->updateService->reset();
                 $nfo = $nfos[(int) $release->releases_id][0] ?? null;
                 if ($nfo === null) {
-                    $this->markProcessed($echo, $nameStatus, 'proc_nfo', (int) $release->releases_id);
-
                     continue;
                 }
-
-                $release->textstring = (string) ($nfo->textstring ?? '');
-                if (preg_match('/^=newz\[NZB\]=\w+/', $release->textstring)) {
-                    $this->markProcessed($echo, $nameStatus, 'proc_nfo', (int) $release->releases_id);
-
-                    continue;
-                }
-
-                $nfoResult = $this->nfoExtractor->extractFromNfo($release->textstring);
-                if ($nfoResult !== null) {
-                    $this->updateService->updateRelease(
-                        $release,
-                        $nfoResult->newName,
-                        'nfoCheck: '.$nfoResult->method,
-                        $echo,
-                        $type,
-                        $nameStatus,
-                        $show
-                    );
-                }
+                $this->matchNfo($release, $nfo, $echo, $nameStatus, $show, $preIdOnly);
 
                 if (! $this->updateService->matched) {
-                    $this->checkWithPatternMatchers($release, $echo, $type, $nameStatus, $show, $preIdOnly);
-                }
-
-                if (! $this->updateService->matched) {
-                    $this->markProcessed($echo, $nameStatus, 'proc_nfo', (int) $release->releases_id);
+                    $this->markProcessed($echo, $nameStatus, NameFixSource::Nfo, $release);
                 }
 
                 $this->echoRenamed($show);
@@ -178,25 +144,51 @@ class NameFixingService
         $this->echoFoundCount($echo, ' NFO\'s');
     }
 
+    private function matchNfo(object $release, object $nfo, bool $persist, bool $nameStatus, bool $show, bool $preIdOnly): void
+    {
+        $type = 'NFO, ';
+        $release->textstring = (string) ($nfo->textstring ?? '');
+        if (preg_match('/^=newz\[NZB\]=\w+/', $release->textstring)) {
+            return;
+        }
+
+        $nfoResult = $this->nfoExtractor->extractFromNfo($release->textstring);
+        if ($nfoResult !== null) {
+            $this->updateService->updateRelease(
+                $release,
+                $nfoResult->newName,
+                'nfoCheck: '.$nfoResult->method,
+                $persist,
+                $type,
+                $nameStatus,
+                $show
+            );
+        }
+
+        if (! $this->updateService->matched) {
+            $this->checkWithPatternMatchers($release, $persist, $type, $nameStatus, $show, $preIdOnly);
+        }
+
+    }
+
     /**
      * Fix names using file names.
      */
     public function fixNamesWithFiles(int $time, bool $echo, int $cats, bool $nameStatus, bool $show): void
     {
         $this->echoStartMessage($time, 'file names');
-        $type = 'Filenames, ';
 
-        if (! $this->startBatch(NameFixingQueryService::SOURCE_FILES, $time, $cats, ' file names to process.')) {
-            cli()->info('Nothing to fix.');
-
-            return;
-        }
-
-        foreach ($this->candidateBatches(NameFixingQueryService::SOURCE_FILES, $time, $cats) as $releases) {
+        foreach ($this->queries->candidateBatches(NameFixingQueryService::SOURCE_FILES, $time, $cats) as $releases) {
             $files = $this->queries->groupByReleaseId($this->queries->fileRows($this->releaseIds($releases)));
 
             foreach ($releases as $release) {
+                $this->updateService->incrementChecked();
+                $this->updateService->reset();
                 $this->processFileCandidates($release, $files[(int) $release->releases_id] ?? [], $echo, $nameStatus, $show);
+                if (! $this->updateService->matched) {
+                    $this->markProcessed($echo, $nameStatus, NameFixSource::Files, $release);
+                }
+                $this->echoRenamed($show);
             }
         }
 
@@ -209,15 +201,8 @@ class NameFixingService
     public function fixNamesWithSrr(int $time, bool $echo, int $cats, bool $nameStatus, bool $show): void
     {
         $this->echoStartMessage($time, 'SRR file names');
-        $type = 'SRR, ';
 
-        if (! $this->startBatch(NameFixingQueryService::SOURCE_SRR, $time, $cats, ' srr file extensions to process.')) {
-            cli()->info('Nothing to fix.');
-
-            return;
-        }
-
-        foreach ($this->candidateBatches(NameFixingQueryService::SOURCE_SRR, $time, $cats) as $releases) {
+        foreach ($this->queries->candidateBatches(NameFixingQueryService::SOURCE_SRR, $time, $cats) as $releases) {
             $files = $this->queries->groupByReleaseId(
                 $this->queries->fileRows($this->releaseIds($releases), NameFixingQueryService::SOURCE_SRR)
             );
@@ -226,16 +211,10 @@ class NameFixingService
                 $this->updateService->reset();
                 $this->updateService->incrementChecked();
 
-                foreach ($files[(int) $release->releases_id] ?? [] as $file) {
-                    $candidate = clone $release;
-                    $candidate->textstring = (string) $file->textstring;
-                    if ($this->srrNameCheck($candidate, $echo, $type, $nameStatus, $show)) {
-                        break;
-                    }
-                }
+                $this->matchSrr($release, $files[(int) $release->releases_id] ?? [], $echo, $nameStatus, $show);
 
                 if (! $this->updateService->matched) {
-                    $this->markProcessed($echo, $nameStatus, 'proc_srr', (int) $release->releases_id);
+                    $this->markProcessed($echo, $nameStatus, NameFixSource::Srr, $release);
                 }
 
                 $this->echoRenamed($show);
@@ -251,13 +230,7 @@ class NameFixingService
     public function fixNamesWithCrc(int $time, bool $echo, int $cats, bool $nameStatus, bool $show): void
     {
         $this->echoStartMessage($time, 'CRC32');
-        if (! $this->startBatch(NameFixingQueryService::SOURCE_CRC, $time, $cats, ' CRC32\'s to process.')) {
-            cli()->info('Nothing to fix.');
-
-            return;
-        }
-
-        foreach ($this->candidateBatches(NameFixingQueryService::SOURCE_CRC, $time, $cats) as $releases) {
+        foreach ($this->queries->candidateBatches(NameFixingQueryService::SOURCE_CRC, $time, $cats) as $releases) {
             $files = $this->queries->groupByReleaseId(
                 $this->queries->fileRows($this->releaseIds($releases), NameFixingQueryService::SOURCE_CRC)
             );
@@ -274,7 +247,7 @@ class NameFixingService
                     $echo,
                     $show
                 )) {
-                    $this->markProcessed($echo, $nameStatus, 'proc_crc32', (int) $release->releases_id);
+                    $this->markProcessed($echo, $nameStatus, NameFixSource::Crc, $release);
                 }
 
                 $this->echoRenamed($show);
@@ -289,16 +262,9 @@ class NameFixingService
      */
     public function fixNamesWithMedia(int $time, bool $echo, int $cats, bool $nameStatus, bool $show): void
     {
-        $type = 'UID, ';
         $this->echoStartMessage($time, 'mediainfo Unique_IDs');
 
-        if (! $this->startBatch(NameFixingQueryService::SOURCE_UID, $time, $cats, ' unique ids to process.')) {
-            cli()->info('Nothing to fix.');
-
-            return;
-        }
-
-        foreach ($this->candidateBatches(NameFixingQueryService::SOURCE_UID, $time, $cats) as $releases) {
+        foreach ($this->queries->candidateBatches(NameFixingQueryService::SOURCE_UID, $time, $cats) as $releases) {
             $media = $this->queries->groupByReleaseId($this->queries->mediaRows($this->releaseIds($releases)));
             $uids = $this->distinctValues($media, 'uid');
             $donors = $this->queries->uidDonors($uids);
@@ -307,15 +273,10 @@ class NameFixingService
                 $this->updateService->reset();
                 $this->updateService->incrementChecked();
 
-                foreach ($media[(int) $release->releases_id] ?? [] as $row) {
-                    $uid = (string) ($row->uid ?? '');
-                    if ($uid !== '' && $this->applyDonorMatch($release, $donors[$uid] ?? [], 10, 'uidCheck: Unique_ID', $type, $echo, $nameStatus, $show)) {
-                        break;
-                    }
-                }
+                $this->matchDonors($release, $media[(int) $release->releases_id] ?? [], $donors, NameFixSource::Uid, $echo, $nameStatus, $show);
 
                 if (! $this->updateService->matched) {
-                    $this->markProcessed($echo, $nameStatus, 'proc_uid', (int) $release->releases_id);
+                    $this->markProcessed($echo, $nameStatus, NameFixSource::Uid, $release);
                 }
 
                 $this->echoRenamed($show);
@@ -330,16 +291,9 @@ class NameFixingService
      */
     public function fixNamesWithParHash(int $time, bool $echo, int $cats, bool $nameStatus, bool $show): void
     {
-        $type = 'PAR2 hash, ';
         $this->echoStartMessage($time, 'PAR2 hash_16K');
 
-        if (! $this->startBatch(NameFixingQueryService::SOURCE_HASH, $time, $cats, ' hash_16K to process.')) {
-            cli()->info('Nothing to fix.');
-
-            return;
-        }
-
-        foreach ($this->candidateBatches(NameFixingQueryService::SOURCE_HASH, $time, $cats) as $releases) {
+        foreach ($this->queries->candidateBatches(NameFixingQueryService::SOURCE_HASH, $time, $cats) as $releases) {
             $hashes = $this->queries->groupByReleaseId($this->queries->hashRows($this->releaseIds($releases)));
             $hashValues = $this->distinctValues($hashes, 'hash');
             $donors = $this->queries->hashDonors($hashValues);
@@ -348,15 +302,10 @@ class NameFixingService
                 $this->updateService->reset();
                 $this->updateService->incrementChecked();
 
-                foreach ($hashes[(int) $release->releases_id] ?? [] as $row) {
-                    $hash = (string) ($row->hash ?? '');
-                    if ($hash !== '' && $this->applyDonorMatch($release, $donors[$hash] ?? [], 5, 'hashCheck: PAR2 hash_16K', $type, $echo, $nameStatus, $show)) {
-                        break;
-                    }
-                }
+                $this->matchDonors($release, $hashes[(int) $release->releases_id] ?? [], $donors, NameFixSource::Hash, $echo, $nameStatus, $show);
 
                 if (! $this->updateService->matched) {
-                    $this->markProcessed($echo, $nameStatus, 'proc_hash16k', (int) $release->releases_id);
+                    $this->markProcessed($echo, $nameStatus, NameFixSource::Hash, $release);
                 }
 
                 $this->echoRenamed($show);
@@ -369,7 +318,7 @@ class NameFixingService
     /**
      * Check with pattern matchers (TV, Movie, Game, App).
      */
-    protected function checkWithPatternMatchers(object $release, bool $echo, string $type, bool $nameStatus, bool $show, bool $preId): void
+    protected function checkWithPatternMatchers(object $release, bool $persist, string $type, bool $nameStatus, bool $show, bool $preId): void
     {
         // Check for PreDB match first
         $preDbMatch = $this->updateService->checkPreDbMatch($release, $release->textstring);
@@ -378,11 +327,12 @@ class NameFixingService
                 $release,
                 $preDbMatch['title'],
                 'preDB: Match',
-                $echo,
+                $persist,
                 $type,
                 $nameStatus,
                 $show,
-                $preDbMatch['id']
+                $preDbMatch['id'],
+                canonicalTitle: (string) $preDbMatch['title'],
             );
 
             return;
@@ -399,7 +349,7 @@ class NameFixingService
                 $release,
                 $result->newName,
                 $result->getFormattedMethod(),
-                $echo,
+                $persist,
                 $type,
                 $nameStatus,
                 $show
@@ -410,7 +360,7 @@ class NameFixingService
     /**
      * Check SRR file for release name.
      */
-    protected function srrNameCheck(object $release, bool $echo, string $type, bool $nameStatus, bool $show): bool
+    protected function srrNameCheck(object $release, bool $persist, string $type, bool $nameStatus, bool $show): bool
     {
         $extractedName = null;
 
@@ -430,7 +380,7 @@ class NameFixingService
                     $release,
                     $extractedName,
                     'fileCheck: SRR extension',
-                    $echo,
+                    $persist,
                     $type,
                     $nameStatus,
                     $show
@@ -446,7 +396,7 @@ class NameFixingService
     /**
      * Check PreDB for filename matches.
      */
-    protected function preDbFileCheck(object $release, bool $echo, string $type, bool $nameStatus, bool $show): bool
+    protected function preDbFileCheck(object $release, bool $persist, string $type, bool $nameStatus, bool $show): bool
     {
         $fileName = $this->fileNameCleaner->cleanForMatching($release->textstring);
 
@@ -457,6 +407,12 @@ class NameFixingService
         $bestMatch = $this->findBestPredbMatch($fileName);
         if ($bestMatch !== null && ! $this->exceedsPredbFanout($bestMatch)) {
             if (strcasecmp((string) ($bestMatch['title'] ?? ''), (string) $release->searchname) === 0) {
+                if (! $persist) {
+                    $this->updateService->matched = true;
+
+                    return true;
+                }
+
                 $this->updateService->attachPredbId(
                     (int) $release->releases_id,
                     (int) ($bestMatch['id'] ?? 0),
@@ -471,7 +427,7 @@ class NameFixingService
                 $release,
                 $bestMatch['title'] ?? '',
                 'PreDb: Filename match',
-                $echo,
+                $persist,
                 $type,
                 $nameStatus,
                 $show,
@@ -525,87 +481,6 @@ class NameFixingService
     }
 
     /**
-     * @return \Generator<int, list<object>>
-     */
-    protected function candidateBatches(string $source, int $time, int $categories): \Generator
-    {
-        $afterId = 0;
-        $seenReleaseIds = [];
-
-        do {
-            $batch = $this->queries->candidateBatch($source, $time, $categories, $afterId);
-            if ($batch === []) {
-                break;
-            }
-
-            $uniqueBatch = [];
-            foreach ($batch as $release) {
-                $releaseId = (int) $release->releases_id;
-                if ($releaseId <= 0 || isset($seenReleaseIds[$releaseId])) {
-                    continue;
-                }
-
-                $seenReleaseIds[$releaseId] = true;
-                $uniqueBatch[] = $release;
-            }
-
-            if ($uniqueBatch !== []) {
-                yield $uniqueBatch;
-            }
-            $afterId = (int) $batch[array_key_last($batch)]->releases_id;
-        } while (count($batch) === NameFixingQueryService::BATCH_SIZE);
-
-        if (count($seenReleaseIds) >= $this->_totalReleases) {
-            return;
-        }
-
-        $fallbackAfterId = 0;
-        do {
-            $fallbackBatch = $this->queries->fallbackCandidateBatch(
-                $source,
-                $time,
-                $categories,
-                $fallbackAfterId
-            );
-            if ($fallbackBatch === []) {
-                break;
-            }
-
-            $missingBatch = [];
-            foreach ($fallbackBatch as $release) {
-                $releaseId = (int) $release->releases_id;
-                if ($releaseId <= 0 || isset($seenReleaseIds[$releaseId])) {
-                    continue;
-                }
-
-                $seenReleaseIds[$releaseId] = true;
-                $missingBatch[] = $release;
-            }
-
-            if ($missingBatch !== []) {
-                yield $missingBatch;
-            }
-
-            $fallbackAfterId = (int) $fallbackBatch[array_key_last($fallbackBatch)]->releases_id;
-        } while (count($fallbackBatch) === NameFixingQueryService::BATCH_SIZE
-            && count($seenReleaseIds) < $this->_totalReleases);
-    }
-
-    protected function startBatch(string $source, int $time, int $categories, string $message): bool
-    {
-        $total = $this->queries->countCandidates($source, $time, $categories);
-        $this->_totalReleases = $total;
-
-        if ($total === 0) {
-            return false;
-        }
-
-        cli()->info(number_format($total).$message);
-
-        return true;
-    }
-
-    /**
      * @param  list<object>  $releases
      * @return list<int>
      */
@@ -638,6 +513,37 @@ class NameFixingService
     }
 
     /**
+     * @param  list<object>  $rows
+     * @param  array<string, list<object>>  $donors
+     */
+    private function matchDonors(object $release, array $rows, array $donors, NameFixSource $source, bool $persist, bool $nameStatus, bool $show): void
+    {
+        $uid = $source === NameFixSource::Uid;
+        foreach ($rows as $row) {
+            $key = (string) ($uid ? $row->uid : $row->hash);
+            if ($key !== '' && $this->applyDonorMatch(
+                $release, $donors[$key] ?? [], $uid ? 10 : 5,
+                $uid ? 'uidCheck: Unique_ID' : 'hashCheck: PAR2 hash_16K',
+                $uid ? 'UID, ' : 'PAR2 hash, ', $persist, $nameStatus, $show
+            )) {
+                break;
+            }
+        }
+    }
+
+    /** @param list<object> $files */
+    private function matchSrr(object $release, array $files, bool $persist, bool $nameStatus, bool $show): void
+    {
+        foreach ($files as $file) {
+            $candidate = clone $release;
+            $candidate->textstring = (string) $file->textstring;
+            if ($this->srrNameCheck($candidate, $persist, 'SRR, ', $nameStatus, $show)) {
+                break;
+            }
+        }
+    }
+
+    /**
      * @param  list<object>  $donors
      */
     protected function applyDonorMatch(
@@ -646,7 +552,7 @@ class NameFixingService
         int $tolerancePercent,
         string $method,
         string $type,
-        bool $echo,
+        bool $persist,
         bool $nameStatus,
         bool $show
     ): bool {
@@ -656,6 +562,12 @@ class NameFixingService
         }
 
         if (strcasecmp((string) $donor->searchname, (string) $release->searchname) === 0) {
+            if (! $persist) {
+                $this->updateService->matched = (int) $donor->predb_id > 0;
+
+                return $this->updateService->matched;
+            }
+
             $this->updateService->attachPredbId(
                 (int) $release->releases_id,
                 (int) $donor->predb_id,
@@ -669,7 +581,7 @@ class NameFixingService
             $release,
             (string) $donor->searchname,
             $method,
-            $echo,
+            $persist,
             $type,
             $nameStatus,
             $show,
@@ -698,7 +610,7 @@ class NameFixingService
             $evidence = CrcEvidence::fromArray([
                 'crc32' => $file->crc32 ?? null,
                 'size' => $file->filesize ?? null,
-                'name' => $file->filename ?? '',
+                'name' => $file->textstring ?? '',
                 'checksum_scope' => 'whole_file',
             ]);
             if ($evidence === null) {
@@ -744,16 +656,10 @@ class NameFixingService
     protected function processFileCandidates(
         object $release,
         array $files,
-        bool $echo,
+        bool $persist,
         bool $nameStatus,
-        bool $show,
-        bool $incrementChecked = true,
-        bool $showProgress = true
+        bool $show
     ): void {
-        $this->updateService->reset();
-        if ($incrementChecked) {
-            $this->updateService->incrementChecked();
-        }
         $filenames = array_values(array_unique(array_map(
             static fn (object $file): string => (string) $file->textstring,
             $files
@@ -770,7 +676,7 @@ class NameFixingService
                     $candidate,
                     $fileResult->newName,
                     'fileCheck: '.$fileResult->method,
-                    $echo,
+                    $persist,
                     'Filenames, ',
                     $nameStatus,
                     $show
@@ -778,7 +684,7 @@ class NameFixingService
             }
 
             if (! $this->updateService->matched) {
-                $this->preDbFileCheck($candidate, $echo, 'Filenames, ', $nameStatus, $show);
+                $this->preDbFileCheck($candidate, $persist, 'Filenames, ', $nameStatus, $show);
             }
 
             if ($this->updateService->matched) {
@@ -786,19 +692,12 @@ class NameFixingService
             }
         }
 
-        if (! $this->updateService->matched) {
-            $this->markProcessed($echo, $nameStatus, 'proc_files', (int) $release->releases_id);
-        }
-
-        if ($showProgress) {
-            $this->echoRenamed($show);
-        }
     }
 
-    protected function markProcessed(bool $echo, bool $nameStatus, string $column, int $releaseId): void
+    protected function markProcessed(bool $persist, bool $nameStatus, NameFixSource $source, object $release): void
     {
-        if ($echo && $nameStatus) {
-            $this->updateService->updateSingleColumn($column, 1, $releaseId);
+        if ($persist && $nameStatus) {
+            $this->updateService->markSourcesProcessed(ReleaseIdentity::fromRelease($release), [$source]);
         }
     }
 
@@ -854,32 +753,15 @@ class NameFixingService
         }
 
         // Show progress at meaningful intervals to reduce tmux pane clutter
-        if ($show === true) {
-            $percent = $this->_totalReleases > 0
-                ? round(($stats['checked'] / $this->_totalReleases) * 100, 1)
-                : 0;
-
-            // Calculate progress interval - show update every 10% or at completion
-            $progressInterval = max(1, (int) ($this->_totalReleases / 10));
-            $isLastItem = $stats['checked'] === $this->_totalReleases;
-            $isIntervalPoint = $stats['checked'] % $progressInterval === 0;
-
-            // Only output at intervals or completion to keep tmux pane clean
-            if ($isIntervalPoint || $isLastItem) {
-                cli()->info(
-                    'Renamed: '.number_format($stats['fixed']).
-                    ' | Processed: '.number_format($stats['checked']).
-                    '/'.number_format($this->_totalReleases).
-                    ' ('.$percent.'%)'
-                );
-            }
+        if ($show && $stats['checked'] % 100 === 0) {
+            cli()->info('Renamed: '.number_format($stats['fixed']).' | Processed: '.number_format($stats['checked']));
         }
     }
 
     /**
      * Process one GUID-partitioned release batch using all standard name sources.
      *
-     * @param  null|callable(object): bool  $par2Processor
+     * @param  null|callable(object): ?bool  $par2Processor
      * @return array{checked: int, fixed: int}
      */
     public function processStandardBatch(
@@ -893,155 +775,91 @@ class NameFixingService
             return ['checked' => 0, 'fixed' => 0];
         }
 
-        $releaseIds = $this->releaseIds($releases);
-        $nfos = $this->queries->groupByReleaseId($this->queries->nfoRows($releaseIds));
-        $files = $this->queries->groupByReleaseId($this->queries->fileRows($releaseIds));
-        $media = $this->queries->groupByReleaseId($this->queries->mediaRows($releaseIds));
-        $hashes = $this->queries->groupByReleaseId($this->queries->hashRows($releaseIds));
+        $pending = [];
+        $sources = [
+            NameFixSource::Uid, NameFixSource::Crc, NameFixSource::Srr,
+            NameFixSource::Hash, NameFixSource::Nfo, NameFixSource::Files,
+        ];
+        foreach ($releases as $release) {
+            $id = (int) $release->releases_id;
+            foreach ($sources as $source) {
+                if ($source->pending($release)) {
+                    $pending[$source->value][$id] = $id;
+                }
+            }
+        }
+
+        $ids = static fn (NameFixSource $source): array => array_values($pending[$source->value] ?? []);
+        $fileIds = array_values(array_unique([...$ids(NameFixSource::Files), ...$ids(NameFixSource::Srr), ...$ids(NameFixSource::Crc)]));
+        $nfos = $this->queries->groupByReleaseId($this->queries->nfoRows($ids(NameFixSource::Nfo)));
+        $files = $this->queries->groupByReleaseId($this->queries->fileRows($fileIds));
+        $media = $this->queries->groupByReleaseId($this->queries->mediaRows($ids(NameFixSource::Uid)));
+        $hashes = $this->queries->groupByReleaseId($this->queries->hashRows($ids(NameFixSource::Hash)));
         $uidDonors = $this->queries->uidDonors($this->distinctValues($media, 'uid'));
-        $crcDonors = $this->queries->crcDonors($this->distinctValues($files, 'crc32'));
+        $crcFiles = array_intersect_key($files, $pending[NameFixSource::Crc->value] ?? []);
+        $crcDonors = $this->queries->crcDonors($this->distinctValues($crcFiles, 'crc32'));
         $hashDonors = $this->queries->hashDonors($this->distinctValues($hashes, 'hash'));
         $fixedBefore = $this->updateService->fixed;
 
         foreach ($releases as $release) {
             $this->updateService->incrementChecked();
             $this->updateService->reset();
-            $releaseId = (int) $release->releases_id;
-            $releaseMedia = $media[$releaseId] ?? [];
-            $releaseFiles = $files[$releaseId] ?? [];
+            $id = (int) $release->releases_id;
+            $identity = ReleaseIdentity::fromRelease($release);
+            $misses = [];
 
-            if ((int) $release->proc_uid === self::PROC_UID_NONE) {
-                $this->updateService->reset();
-                foreach ($releaseMedia as $row) {
-                    $uid = (string) ($row->uid ?? '');
-                    if ($uid !== '' && $this->applyDonorMatch($release, $uidDonors[$uid] ?? [], 10, 'uidCheck: Unique_ID', 'UID, ', true, true, $show)) {
-                        break;
-                    }
-                }
-
-                if (! $this->updateService->matched) {
-                    foreach ($releaseMedia as $row) {
-                        if (empty($row->movie_name)) {
-                            continue;
-                        }
-
-                        $candidate = clone $release;
-                        $candidate->movie_name = $row->movie_name;
-                        $candidate->file_name = $row->file_name;
-                        if ($this->mediaMovieNameCheck($candidate, true, 'Mediainfo, ', true, $show)) {
-                            break;
-                        }
-                    }
-                }
-
-                if (! $this->updateService->matched) {
-                    $this->updateService->updateSingleColumn('proc_uid', self::PROC_UID_DONE, $releaseId);
-                }
-            }
-
-            if ($this->updateService->matched) {
-                continue;
-            }
-
-            if ((int) $release->proc_crc32 === self::PROC_CRC_NONE) {
-                $this->updateService->reset();
-                if ($this->applyCrcFiles($release, $releaseFiles, $crcDonors, true, $show)) {
+            foreach ($sources as $source) {
+                if (! isset($pending[$source->value][$id])) {
                     continue;
                 }
-                $this->updateService->updateSingleColumn('proc_crc32', self::PROC_CRC_DONE, $releaseId);
-            }
 
-            if ($this->updateService->matched) {
-                continue;
-            }
-
-            if ((int) $release->proc_srr === self::PROC_SRR_NONE) {
-                $this->updateService->reset();
-                foreach ($releaseFiles as $file) {
-                    $candidate = clone $release;
-                    $candidate->textstring = (string) $file->textstring;
-                    if ($this->srrNameCheck($candidate, true, 'SRR, ', true, $show)) {
-                        break;
-                    }
-                }
-
-                if (! $this->updateService->matched) {
-                    $this->updateService->updateSingleColumn('proc_srr', self::PROC_SRR_DONE, $releaseId);
-                }
-            }
-
-            if ($this->updateService->matched) {
-                continue;
-            }
-
-            if ((int) $release->proc_hash16k === self::PROC_HASH16K_NONE) {
-                $this->updateService->reset();
-                foreach ($hashes[$releaseId] ?? [] as $row) {
-                    $hash = (string) ($row->hash ?? '');
-                    if ($hash !== '' && $this->applyDonorMatch($release, $hashDonors[$hash] ?? [], 5, 'hashCheck: PAR2 hash_16K', 'PAR2 hash, ', true, true, $show)) {
-                        break;
-                    }
-                }
-
-                if (! $this->updateService->matched) {
-                    $this->updateService->updateSingleColumn('proc_hash16k', self::PROC_HASH16K_DONE, $releaseId);
-                }
-            }
-
-            if ($this->updateService->matched) {
-                continue;
-            }
-
-            if ((int) $release->proc_nfo === self::PROC_NFO_NONE) {
-                $this->updateService->reset();
-                $nfo = $nfos[$releaseId][0] ?? null;
-                if ($nfo !== null) {
-                    $release->textstring = (string) ($nfo->textstring ?? '');
-                    if (! preg_match('/^=newz\[NZB\]=\w+/', $release->textstring)) {
-                        $nfoResult = $this->nfoExtractor->extractFromNfo($release->textstring);
-                        if ($nfoResult !== null) {
-                            $this->updateService->updateRelease(
-                                $release,
-                                $nfoResult->newName,
-                                'nfoCheck: '.$nfoResult->method,
-                                true,
-                                'NFO, ',
-                                true,
-                                $show
-                            );
-                        }
-
+                switch ($source) {
+                    case NameFixSource::Uid:
+                        $this->matchDonors($release, $media[$id] ?? [], $uidDonors, $source, true, true, $show);
                         if (! $this->updateService->matched) {
-                            $this->checkWithPatternMatchers($release, true, 'NFO, ', true, $show, false);
+                            $this->matchMovieNames($release, $media[$id] ?? [], true, true, $show);
                         }
-                    }
+                        break;
+                    case NameFixSource::Crc:
+                        $this->applyCrcFiles($release, $crcFiles[$id] ?? [], $crcDonors, true, $show);
+                        break;
+                    case NameFixSource::Srr:
+                        $this->matchSrr($release, $files[$id] ?? [], true, true, $show);
+                        break;
+                    case NameFixSource::Hash:
+                        $this->matchDonors($release, $hashes[$id] ?? [], $hashDonors, $source, true, true, $show);
+                        break;
+                    case NameFixSource::Nfo:
+                        if (! isset($nfos[$id][0])) {
+                            continue 2;
+                        }
+                        $this->matchNfo($release, $nfos[$id][0], true, true, $show, false);
+                        break;
+                    case NameFixSource::Files:
+                        $this->processFileCandidates($release, $files[$id] ?? [], true, true, $show);
+                        break;
                 }
-
-                if (! $this->updateService->matched) {
-                    $this->updateService->updateSingleColumn('proc_nfo', self::PROC_NFO_DONE, $releaseId);
+                if ($this->updateService->matched) {
+                    continue 2;
                 }
+                $misses[] = $source;
             }
 
-            if ($this->updateService->matched) {
-                continue;
-            }
-
-            if ((int) $release->proc_files === self::PROC_FILES_NONE) {
-                $this->processFileCandidates($release, $releaseFiles, true, true, $show, false, false);
-            }
-
-            if ($this->updateService->matched) {
-                continue;
-            }
-
-            if ((int) $release->proc_par2 === self::PROC_PAR2_NONE) {
-                $this->updateService->reset();
-                $matched = $par2Processor !== null && $par2Processor($release);
-                if ($matched) {
+            // PAR2 is last because it needs NNTP. Null leaves only this source pending.
+            if (NameFixSource::Par2->pending($release) && $par2Processor !== null) {
+                $result = $par2Processor($release);
+                if ($result === true) {
                     $this->updateService->fixed++;
-                } else {
-                    $this->updateService->updateSingleColumn('proc_par2', self::PROC_PAR2_DONE, $releaseId);
+
+                    continue;
                 }
+                if ($result === false) {
+                    $misses[] = NameFixSource::Par2;
+                }
+            }
+
+            if ($misses !== []) {
+                $this->updateService->markSourcesProcessed($identity, $misses);
             }
         }
 
@@ -1081,10 +899,10 @@ class NameFixingService
 
         $matching = 0;
         foreach ($matches as $release) {
+            $this->updateService->reset();
             if (strcasecmp($title, (string) $release->searchname) === 0) {
                 $this->updateService->attachPredbId((int) $release->releases_id, (int) $pre->predb_id, ReleaseIdentity::fromRelease($release), $title);
             } else {
-                $this->updateService->reset();
                 $this->updateService->updateRelease(
                     $release,
                     $title,
@@ -1098,7 +916,9 @@ class NameFixingService
                 );
             }
 
-            $matching++;
+            if ($this->updateService->matched) {
+                $matching++;
+            }
         }
 
         return $matching;
@@ -1127,25 +947,17 @@ class NameFixingService
     {
         $this->echoStartMessage($time, 'par2 files');
 
-        if (! $this->startBatch(NameFixingQueryService::SOURCE_PAR2, $time, $cats, ' releases to process.')) {
-            cli()->info('Nothing to fix.');
-
-            return;
-        }
-
         $nzbContentsService = app(NzbContentsService::class);
-        foreach ($this->candidateBatches(NameFixingQueryService::SOURCE_PAR2, $time, $cats) as $releases) {
+        $nzbContentsService->setNntp($nntp);
+        foreach ($this->queries->candidateBatches(NameFixingQueryService::SOURCE_PAR2, $time, $cats) as $releases) {
             foreach ($releases as $release) {
-                if ($nzbContentsService->checkPar2(
-                    $release->guid,
-                    $release->releases_id,
-                    $release->groups_id,
-                    (int) ($echo && $nameStatus),
-                    (int) $show
-                )) {
-                    $this->updateService->fixed++;
-                } else {
-                    $this->markProcessed($echo, $nameStatus, 'proc_par2', (int) $release->releases_id);
+                if ($echo && $nameStatus) {
+                    $matched = $nzbContentsService->lookupPar2($release->guid, $release->releases_id, $release->groups_id, (int) $show);
+                    if ($matched === true) {
+                        $this->updateService->fixed++;
+                    } elseif ($matched === false) {
+                        $this->markProcessed($echo, $nameStatus, NameFixSource::Par2, $release);
+                    }
                 }
 
                 $this->updateService->incrementChecked();
@@ -1164,13 +976,7 @@ class NameFixingService
         $this->echoStartMessage($time, 'file names');
         $type = 'Filenames, ';
 
-        if (! $this->startBatch(NameFixingQueryService::SOURCE_XXX, $time, $cats, ' xxx file names to process.')) {
-            cli()->info('Nothing to fix.');
-
-            return;
-        }
-
-        foreach ($this->candidateBatches(NameFixingQueryService::SOURCE_XXX, $time, $cats) as $releases) {
+        foreach ($this->queries->candidateBatches(NameFixingQueryService::SOURCE_XXX, $time, $cats) as $releases) {
             $files = $this->queries->groupByReleaseId(
                 $this->queries->fileRows($this->releaseIds($releases), NameFixingQueryService::SOURCE_XXX)
             );
@@ -1193,7 +999,7 @@ class NameFixingService
                 }
 
                 if (! $this->updateService->matched) {
-                    $this->markProcessed($echo, $nameStatus, 'proc_files', (int) $release->releases_id);
+                    $this->markProcessed($echo, $nameStatus, NameFixSource::Xxx, $release);
                 }
 
                 $this->echoRenamed($show);
@@ -1208,37 +1014,19 @@ class NameFixingService
      */
     public function fixNamesWithMediaMovieName(int $time, bool $echo, int $cats, bool $nameStatus, bool $show): void
     {
-        $type = 'Mediainfo, ';
         $this->echoStartMessage($time, 'Mediainfo movie_name');
 
-        if (! $this->startBatch(NameFixingQueryService::SOURCE_MEDIA_MOVIE, $time, $cats, ' mediainfo movie names to process.')) {
-            cli()->info('Nothing to fix.');
-
-            return;
-        }
-
-        foreach ($this->candidateBatches(NameFixingQueryService::SOURCE_MEDIA_MOVIE, $time, $cats) as $releases) {
+        foreach ($this->queries->candidateBatches(NameFixingQueryService::SOURCE_MEDIA_MOVIE, $time, $cats) as $releases) {
             $media = $this->queries->groupByReleaseId($this->queries->mediaRows($this->releaseIds($releases)));
 
             foreach ($releases as $release) {
                 $this->updateService->incrementChecked();
                 $this->updateService->reset();
 
-                foreach ($media[(int) $release->releases_id] ?? [] as $row) {
-                    if (empty($row->movie_name)) {
-                        continue;
-                    }
-
-                    $candidate = clone $release;
-                    $candidate->movie_name = $row->movie_name;
-                    $candidate->file_name = $row->file_name;
-                    if ($this->mediaMovieNameCheck($candidate, $echo, $type, $nameStatus, $show)) {
-                        break;
-                    }
-                }
+                $this->matchMovieNames($release, $media[(int) $release->releases_id] ?? [], $echo, $nameStatus, $show);
 
                 if (! $this->updateService->matched) {
-                    $this->markProcessed($echo, $nameStatus, 'proc_uid', (int) $release->releases_id);
+                    $this->markProcessed($echo, $nameStatus, NameFixSource::MediaMovie, $release);
                 }
 
                 $this->echoRenamed($show);
@@ -1248,10 +1036,29 @@ class NameFixingService
         $this->echoFoundCount($echo, ' MediaInfo\'s');
     }
 
+    /** @param list<object> $media */
+    private function matchMovieNames(object $release, array $media, bool $persist, bool $nameStatus, bool $show): void
+    {
+        $type = 'Mediainfo, ';
+        foreach ($media as $row) {
+            if (empty($row->movie_name)) {
+                continue;
+            }
+
+            $candidate = clone $release;
+            $candidate->movie_name = $row->movie_name;
+            $candidate->file_name = $row->file_name;
+            if ($this->mediaMovieNameCheck($candidate, $persist, $type, $nameStatus, $show)) {
+                break;
+            }
+        }
+
+    }
+
     /**
      * Check for XXX release name.
      */
-    protected function xxxNameCheck(object $release, bool $echo, string $type, bool $nameStatus, bool $show): bool
+    protected function xxxNameCheck(object $release, bool $persist, string $type, bool $nameStatus, bool $show): bool
     {
         $sdx264Result = $this->sdx264XxxNameResolver->resolve((string) $release->textstring);
         if ($sdx264Result !== null) {
@@ -1259,7 +1066,7 @@ class NameFixingService
                 $release,
                 $sdx264Result->newName,
                 $sdx264Result->getFormattedMethod(),
-                $echo,
+                $persist,
                 $type,
                 $nameStatus,
                 $show,
@@ -1270,7 +1077,7 @@ class NameFixingService
         }
 
         if (preg_match('/^.+?SDPORN/i', $release->textstring, $hit)) {
-            $this->updateService->updateRelease($release, $hit[0], 'fileCheck: XXX SDPORN', $echo, $type, $nameStatus, $show);
+            $this->updateService->updateRelease($release, $hit[0], 'fileCheck: XXX SDPORN', $persist, $type, $nameStatus, $show);
 
             return $this->updateService->matched;
         }
@@ -1281,7 +1088,7 @@ class NameFixingService
     /**
      * Check mediainfo movie_name for release name.
      */
-    protected function mediaMovieNameCheck(object $release, bool $echo, string $type, bool $nameStatus, bool $show): bool
+    protected function mediaMovieNameCheck(object $release, bool $persist, string $type, bool $nameStatus, bool $show): bool
     {
         $newName = '';
 
@@ -1296,7 +1103,7 @@ class NameFixingService
         }
 
         if ($newName !== '') {
-            $this->updateService->updateRelease($release, $newName, 'MediaInfo: Movie Name', $echo, $type, $nameStatus, $show, $release->predb_id ?? 0);
+            $this->updateService->updateRelease($release, $newName, 'MediaInfo: Movie Name', $persist, $type, $nameStatus, $show, $release->predb_id ?? 0);
 
             return $this->updateService->matched;
         }
@@ -1309,14 +1116,17 @@ class NameFixingService
      *
      * @throws \Exception
      */
-    public function checkName(object $release, bool $echo, string $type, bool $nameStatus, bool $show, bool $preId = false): bool
+    public function checkName(object $release, bool $echo, string $type, bool $nameStatus, bool $show, bool $preId = false, bool $markMiss = true): bool
     {
+        $this->updateService->reset();
         // Check PreDB first
         $preDbMatch = $this->updateService->checkPreDbMatch($release, $release->textstring);
         if ($preDbMatch !== null) {
             if (strcasecmp((string) $preDbMatch['title'], (string) $release->searchname) === 0) {
                 if ($echo) {
                     $this->updateService->attachPredbId((int) $release->releases_id, (int) $preDbMatch['id'], ReleaseIdentity::fromRelease($release), (string) $preDbMatch['title']);
+                } else {
+                    $this->updateService->matched = true;
                 }
             } else {
                 $this->updateService->updateRelease($release, $preDbMatch['title'], 'preDB: Match', $echo, $type, $nameStatus, $show, $preDbMatch['id'], canonicalTitle: (string) $preDbMatch['title']);
@@ -1367,43 +1177,12 @@ class NameFixingService
                 }
         }
 
-        // Update processing flags if not matched
-        if ($echo && $nameStatus && ! $this->updateService->matched) {
-            $this->updateProcessingFlags($type, $release->releases_id);
+        $source = NameFixSource::forType($type);
+        if ($markMiss && $source !== null && ! $this->updateService->matched) {
+            $this->markProcessed($echo, $nameStatus, $source, $release);
         }
 
         return $this->updateService->matched;
-    }
-
-    /**
-     * Update processing flags based on type.
-     */
-    protected function updateProcessingFlags(string $type, int $releaseId): void
-    {
-        switch ($type) {
-            case 'NFO, ':
-                $this->updateService->updateSingleColumn('proc_nfo', self::PROC_NFO_DONE, $releaseId);
-                break;
-            case 'Filenames, ':
-                $this->updateService->updateSingleColumn('proc_files', self::PROC_FILES_DONE, $releaseId);
-                break;
-            case 'PAR2, ':
-                $this->updateService->updateSingleColumn('proc_par2', self::PROC_PAR2_DONE, $releaseId);
-                break;
-            case 'PAR2 hash, ':
-                $this->updateService->updateSingleColumn('proc_hash16k', self::PROC_HASH16K_DONE, $releaseId);
-                break;
-            case 'SRR, ':
-                $this->updateService->updateSingleColumn('proc_srr', self::PROC_SRR_DONE, $releaseId);
-                break;
-            case 'UID, ':
-            case 'Mediainfo, ':
-                $this->updateService->updateSingleColumn('proc_uid', self::PROC_UID_DONE, $releaseId);
-                break;
-            case 'CRC32, ':
-                $this->updateService->updateSingleColumn('proc_crc32', self::PROC_CRC_DONE, $releaseId);
-                break;
-        }
     }
 
     /**
@@ -1413,9 +1192,13 @@ class NameFixingService
      */
     public function matchPreDbFiles(object $release, bool $echo, bool $nameStatus, bool $show): int
     {
-        $matching = 0;
+        return $this->matchPrioritizedFiles($release, explode('||', $release->filename ?? ''), $echo, $nameStatus, $show);
+    }
 
-        $files = explode('||', $release->filename ?? '');
+    /** @param list<string> $files */
+    private function matchPrioritizedFiles(object $release, array $files, bool $persist, bool $nameStatus, bool $show): int
+    {
+        $this->updateService->reset();
         $prioritizedFiles = $this->filePrioritizer->prioritizeForPreDb($files);
 
         foreach ($prioritizedFiles as $fileName) {
@@ -1429,17 +1212,16 @@ class NameFixingService
 
             if ($bestMatch !== null && (int) ($bestMatch['id'] ?? 0) > 0 && ! $this->exceedsPredbFanout($bestMatch)) {
                 if (strcasecmp((string) $bestMatch['title'], (string) $release->searchname) !== 0) {
-                    $this->updateService->updateRelease($release, $bestMatch['title'], 'file matched source: '.($bestMatch['source'] ?? ''), $echo, 'PreDB file match, ', $nameStatus, $show, (int) $bestMatch['id'], canonicalTitle: (string) $bestMatch['title']);
-                } elseif ($echo) {
+                    $this->updateService->updateRelease($release, $bestMatch['title'], 'file matched source: '.($bestMatch['source'] ?? ''), $persist, 'PreDB file match, ', $nameStatus, $show, (int) $bestMatch['id'], canonicalTitle: (string) $bestMatch['title']);
+                } elseif ($persist) {
                     $this->updateService->attachPredbId((int) $release->releases_id, (int) $bestMatch['id'], ReleaseIdentity::fromRelease($release), (string) $bestMatch['title']);
                 }
-                $matching++;
 
-                return $matching;
+                return (int) (! $persist || $this->updateService->matched);
             }
         }
 
-        return $matching;
+        return 0;
     }
 
     /**
@@ -1477,20 +1259,12 @@ class NameFixingService
 
         $counter = $counted = 0;
         $timeStart = now();
-        $available = $this->queries->countPrefileCandidates();
-        $total = min($available, $requestedLimit);
-        if ($total === 0) {
-            cli()->info('Nothing to do.');
-
-            return;
-        }
-
-        cli()->info(PHP_EOL.number_format($total).' releases to process.');
+        $lastId = $limited ? PHP_INT_MAX : $this->queries->highestReleaseId();
         $cursor = $limited ? PHP_INT_MAX : 0;
 
-        while ($counter < $total) {
-            $batchLimit = min(NameFixingQueryService::BATCH_SIZE, $total - $counter);
-            $batch = $this->queries->prefileCandidateBatch($cursor, $batchLimit, $limited);
+        while ($counter < $requestedLimit && ($limited || $cursor < $lastId)) {
+            $batchLimit = min(NameFixingQueryService::BATCH_SIZE, $requestedLimit - $counter);
+            $batch = $this->queries->prefileCandidateBatch($cursor, $batchLimit, $limited, $lastId);
             if ($batch === []) {
                 break;
             }
@@ -1499,24 +1273,26 @@ class NameFixingService
             foreach ($batch as $row) {
                 $releaseFiles = $files[(int) $row->releases_id] ?? [];
                 usort($releaseFiles, static fn (object $left, object $right): int => strlen((string) $right->textstring) <=> strlen((string) $left->textstring));
-                $row->filename = implode('||', array_map(
+                $filenames = array_map(
                     static fn (object $file): string => (string) $file->textstring,
                     $releaseFiles
-                ));
+                );
 
-                if ($this->matchPreDbFiles($row, true, true, $show) === 1) {
+                if ($this->matchPrioritizedFiles($row, $filenames, true, true, $show) === 1) {
                     $counted++;
                 }
                 $counter++;
-
-                if (! $show) {
-                    cli()->info('Renamed Releases: ['.number_format($counted).'] '.cli()->percentString($counter, $total));
-                }
             }
 
+            if (! $show) {
+                cli()->info('Processed '.number_format($counter).' releases, matched '.number_format($counted).'.');
+            }
+            if (count($batch) < $batchLimit) {
+                break;
+            }
             $cursor = (int) $batch[array_key_last($batch)]->releases_id;
         }
 
-        cli()->info(PHP_EOL.'Renamed '.number_format($counted).' releases in '.now()->diffInSeconds($timeStart, true).' seconds.');
+        cli()->info(PHP_EOL.'Matched '.number_format($counted).' releases in '.now()->diffInSeconds($timeStart, true).' seconds.');
     }
 }

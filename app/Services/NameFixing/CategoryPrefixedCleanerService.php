@@ -289,7 +289,7 @@ class CategoryPrefixedCleanerService
         // Find releases that match the category-prefixed pattern
         // Pattern: "(<category>) <title>.<extensions>"
         $query = Release::query()
-            ->select(['id', 'guid', 'name', 'searchname', 'groups_id', 'categories_id'])
+            ->select(['id', 'guid', 'predb_id', 'name', 'searchname', 'groups_id', 'categories_id'])
             ->where('name', 'REGEXP', '^"\\([^)]+\\)\\s+.+\\.(par2|rar|vol[0-9])')
             ->where('isrenamed', '=', 0);
 
@@ -297,10 +297,10 @@ class CategoryPrefixedCleanerService
             $query->limit($limit);
         }
 
-        $releases = $query->get();
+        $releases = $query->lazyById(500);
 
         if ($this->echoOutput) {
-            cli()->info('Found '.count($releases).' releases with category-prefixed patterns.');
+            cli()->info('Checking releases with category-prefixed patterns.');
         }
 
         foreach ($releases as $release) {

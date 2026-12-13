@@ -277,7 +277,7 @@ class ArtOfUsenetCleanerService
         ];
 
         $query = Release::query()
-            ->select(['id', 'guid', 'name', 'searchname', 'fromname', 'passwordstatus', 'isrenamed'])
+            ->select(['id', 'guid', 'predb_id', 'name', 'searchname', 'fromname', 'passwordstatus', 'isrenamed'])
             ->where(function ($q) {
                 $q->where('name', 'LIKE', '%Art-of-Usenet%')
                     ->orWhere('name', 'LIKE', '%[Password]%');
@@ -288,7 +288,7 @@ class ArtOfUsenetCleanerService
             $query->limit($limit);
         }
 
-        $releases = $query->get();
+        $releases = $query->lazyById(500);
 
         foreach ($releases as $release) {
             $stats['processed']++;

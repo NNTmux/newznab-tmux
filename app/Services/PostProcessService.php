@@ -260,7 +260,7 @@ final class PostProcessService
         int $groupID,
         NNTPService $nntp,
         int $show
-    ): bool {
+    ): ?bool {
         return $this->par2Processor->parseFromMessage($messageID, $relID, $groupID, $nntp, $show);
     }
 }

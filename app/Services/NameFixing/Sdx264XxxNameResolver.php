@@ -146,6 +146,10 @@ final class Sdx264XxxNameResolver
         $cacheKey = $parsed['source'].'|'.$parsed['year'].'-'.$parsed['month'].'-'.$parsed['day'];
 
         if (! array_key_exists($cacheKey, $this->preDbCandidateCache)) {
+            if (count($this->preDbCandidateCache) >= 500) {
+                $this->preDbCandidateCache = [];
+            }
+
             try {
                 $query = sprintf(
                     '%s %04d %02d %02d',

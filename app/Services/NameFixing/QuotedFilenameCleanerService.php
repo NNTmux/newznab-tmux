@@ -201,7 +201,7 @@ class QuotedFilenameCleanerService
         // Find releases that start with [##/##] or (##/##) pattern and contain quoted filename
         // Exclude releases already handled by HouseOfUsenetCleanerService
         $query = Release::query()
-            ->select(['id', 'guid', 'name', 'searchname', 'groups_id', 'categories_id'])
+            ->select(['id', 'guid', 'predb_id', 'name', 'searchname', 'groups_id', 'categories_id'])
             ->where(function ($q) {
                 $q->where('name', 'REGEXP', '^\\s*\\[\\d+/\\d+\\].*"')
                     ->orWhere('name', 'REGEXP', '^\\s*\\(\\d+/\\d+\\).*"')
@@ -217,10 +217,10 @@ class QuotedFilenameCleanerService
             $query->limit($limit);
         }
 
-        $releases = $query->get();
+        $releases = $query->lazyById(500);
 
         if ($this->echoOutput) {
-            cli()->info('Found '.count($releases).' releases with quoted filename patterns.');
+            cli()->info('Checking releases with quoted filename patterns.');
         }
 
         foreach ($releases as $release) {

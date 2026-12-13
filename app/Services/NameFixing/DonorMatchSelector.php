@@ -15,7 +15,8 @@ final class DonorMatchSelector
             return null;
         }
 
-        $eligible = [];
+        $best = null;
+        $bestRank = null;
 
         foreach ($donors as $donor) {
             $donorSize = (int) ($donor->relsize ?? $donor->size ?? 0);
@@ -26,23 +27,17 @@ final class DonorMatchSelector
             $difference = abs($donorSize - $targetSize);
             $differencePercent = ($difference / $donorSize) * 100;
 
-            if ($differencePercent <= $tolerancePercent) {
-                $eligible[] = [
-                    'donor' => $donor,
-                    'difference' => $difference,
-                    'id' => (int) ($donor->releases_id ?? $donor->id ?? PHP_INT_MAX),
-                ];
+            if ($differencePercent > $tolerancePercent) {
+                continue;
+            }
+
+            $rank = [$difference, (int) ($donor->releases_id ?? $donor->id ?? PHP_INT_MAX)];
+            if ($bestRank === null || $rank < $bestRank) {
+                $bestRank = $rank;
+                $best = $donor;
             }
         }
 
-        if ($eligible === []) {
-            return null;
-        }
-
-        usort($eligible, static function (array $left, array $right): int {
-            return [$left['difference'], $left['id']] <=> [$right['difference'], $right['id']];
-        });
-
-        return $eligible[0]['donor'];
+        return $best;
     }
 }

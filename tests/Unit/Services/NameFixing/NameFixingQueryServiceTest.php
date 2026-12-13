@@ -6,10 +6,9 @@ namespace Tests\Unit\Services\NameFixing;
 
 use App\Models\Category;
 use App\Services\NameFixing\NameFixingQueryService;
-use App\Services\Search\Contracts\SearchServiceInterface;
-use App\Services\Search\DTO\NameFixingSearchQuery;
-use App\Services\Search\DTO\NameFixingSearchResult;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\SQLiteConnection;
+use PDO;
 use PHPUnit\Framework\TestCase;
 
 class NameFixingQueryServiceTest extends TestCase
@@ -43,150 +42,76 @@ class NameFixingQueryServiceTest extends TestCase
         $this->assertSame([], $service->crcDonors(['invalid', '123456789']));
     }
 
-    public function test_indexed_candidates_are_confirmed_by_the_database(): void
+    public function test_sql_scans_are_ordered_and_exclude_releases_created_mid_run(): void
     {
-        $search = $this->createMock(SearchServiceInterface::class);
-        $search->expects($this->once())
-            ->method('searchNameFixingCandidates')
-            ->with($this->callback(static fn (NameFixingSearchQuery $query): bool => $query->source === NameFixingSearchQuery::SOURCE_FILES
-                && $query->afterId === 5
-                && $query->normalizedCategoryIds() !== []))
-            ->willReturn(new NameFixingSearchResult(
-                ids: [11, 22],
-                documents: [11 => ['id' => 11], 22 => ['id' => 22]],
-                total: 2,
-                available: true,
-                hasMore: false,
-                driver: 'manticore',
-            ));
+        $database = new SQLiteConnection(new PDO('sqlite::memory:'));
+        $database->statement('CREATE TABLE releases (id INTEGER PRIMARY KEY, guid, name, searchname, fromname, groups_id, categories_id INTEGER, size, predb_id INTEGER DEFAULT 0, isrenamed INTEGER DEFAULT 0, proc_files INTEGER DEFAULT 0)');
+        $database->statement('CREATE TABLE release_files (releases_id INTEGER PRIMARY KEY, name)');
+        $database->statement('WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n < 1004) INSERT INTO releases(id,categories_id) SELECT n,10 FROM ids');
+        $database->statement("INSERT INTO release_files SELECT id, 'first' FROM releases WHERE id != 11");
+        $service = new NameFixingQueryService($database);
 
-        $rows = [(object) ['releases_id' => 11], (object) ['releases_id' => 22]];
-        $database = $this->createMock(ConnectionInterface::class);
-        $database->expects($this->once())
-            ->method('select')
-            ->with(
-                $this->callback(static fn (string $sql): bool => str_contains($sql, 'r.id IN (?,?)')
-                    && str_contains($sql, 'EXISTS (SELECT 1 FROM release_files')),
-                $this->callback(static fn (array $bindings): bool => array_slice($bindings, -4) === [11, 22, 5, 2])
-            )
-            ->willReturn($rows);
+        $ids = [];
+        foreach ($service->candidateBatches('files', 2, 1) as $batch) {
+            $ids = [...$ids, ...array_column($batch, 'id')];
+            $database->statement('UPDATE releases SET proc_files=1 WHERE id <= 1001');
+            $database->statement('INSERT OR IGNORE INTO releases(id,categories_id) VALUES (1005,10)');
+            $database->statement("INSERT OR IGNORE INTO release_files VALUES (1005, 'next')");
+        }
 
-        $service = new NameFixingQueryService($database, $search);
-
-        $this->assertSame($rows, $service->candidateBatch(NameFixingQueryService::SOURCE_FILES, 2, 1, 5, 2));
+        self::assertSame(array_values(array_diff(range(1, 1004), [11])), $ids);
+        self::assertSame([1004, 1003], array_column($service->prefileCandidateBatch(PHP_INT_MAX, 2, true, 1004), 'releases_id'));
+        self::assertSame([10, 12], array_column($service->prefileCandidateBatch(9, 2, false), 'releases_id'));
     }
 
-    public function test_unavailable_index_falls_back_to_the_original_candidate_query(): void
+    public function test_empty_recent_scan_needs_only_an_existence_probe(): void
     {
-        $search = $this->createStub(SearchServiceInterface::class);
-        $search->method('searchNameFixingCandidates')->willReturn(NameFixingSearchResult::unavailable('elasticsearch'));
-
-        $row = (object) ['releases_id' => 42];
         $database = $this->createMock(ConnectionInterface::class);
-        $database->expects($this->once())
-            ->method('select')
-            ->with(
-                $this->callback(static fn (string $sql): bool => ! str_contains($sql, 'r.id IN (')
-                    && str_contains($sql, 'EXISTS (SELECT 1 FROM release_nfos')),
-                [10, 20, 0, 1]
-            )
-            ->willReturn([$row]);
+        $database->expects(self::once())->method('select')
+            ->with(self::callback(static fn (string $sql): bool => str_contains($sql, 'WHERE EXISTS') && ! str_contains($sql, 'ORDER BY')))
+            ->willReturn([]);
 
-        $service = new NameFixingQueryService($database, $search);
-
-        $this->assertSame([$row], $service->candidateBatch(NameFixingQueryService::SOURCE_NFO, 2, 2, 0, 1));
+        self::assertSame([], iterator_to_array((new NameFixingQueryService($database))->candidateBatches('files', 1, 1)));
     }
 
-    public function test_partial_index_results_are_filled_without_duplicate_rows(): void
+    public function test_media_reads_every_row_in_stable_order(): void
     {
-        $search = $this->createStub(SearchServiceInterface::class);
-        $search->method('searchNameFixingCandidates')->willReturn(new NameFixingSearchResult(
-            ids: [11],
-            documents: [11 => ['id' => 11]],
-            total: 1,
-            available: true,
-            hasMore: false,
-            driver: 'elasticsearch',
-        ));
-
-        $first = (object) ['releases_id' => 11];
-        $second = (object) ['releases_id' => 22];
-        $database = $this->createMock(ConnectionInterface::class);
-        $database->expects($this->exactly(2))
-            ->method('select')
-            ->willReturnOnConsecutiveCalls([$first], [$first, $second]);
-
-        $service = new NameFixingQueryService($database, $search);
-
-        $this->assertSame(
-            [$first, $second],
-            $service->candidateBatch(NameFixingQueryService::SOURCE_FILES, 2, 2, 0, 2)
-        );
+        $database = new SQLiteConnection(new PDO('sqlite::memory:'));
+        $database->statement('CREATE TABLE media_infos (id INTEGER PRIMARY KEY, releases_id INTEGER, unique_id, movie_name, file_name)');
+        $database->statement("INSERT INTO media_infos VALUES (2,11,'uid','movie','file'), (1,11,NULL,NULL,NULL)");
+        $service = new NameFixingQueryService($database);
+        self::assertSame([null, 'uid'], array_column($service->mediaRows([11]), 'uid'));
     }
 
-    public function test_media_rows_use_complete_indexed_documents_without_database_hydration(): void
+    public function test_uid_and_hash_lookups_chunk_and_deduplicate_keys(): void
     {
-        $search = $this->createMock(SearchServiceInterface::class);
-        $search->expects($this->once())
-            ->method('searchNameFixingCandidates')
-            ->with($this->callback(static fn (NameFixingSearchQuery $query): bool => $query->source === NameFixingSearchQuery::SOURCE_MEDIA
-                && $query->normalizedReleaseIds() === [11]))
-            ->willReturn(new NameFixingSearchResult(
-                ids: [11],
-                documents: [11 => [
-                    'id' => 11,
-                    'has_media_info' => 1,
-                    'media_unique_id' => 'uid-11',
-                    'media_movie_name' => 'Movie.Name.2026-GROUP',
-                    'media_file_name' => 'movie.mkv',
-                ]],
-                total: 1,
-                available: true,
-                hasMore: false,
-                driver: 'manticore',
-            ));
-
         $database = $this->createMock(ConnectionInterface::class);
-        $database->expects($this->never())->method('select');
-        $service = new NameFixingQueryService($database, $search);
+        $database->expects(self::exactly(4))->method('select')
+            ->willReturnCallback(static function (string $sql, array $bindings): array {
+                self::assertLessThanOrEqual(501, count($bindings));
+                self::assertSame(substr_count($sql, '?'), count($bindings));
 
-        $this->assertEquals([
-            (object) [
-                'releases_id' => 11,
-                'uid' => 'uid-11',
-                'movie_name' => 'Movie.Name.2026-GROUP',
-                'file_name' => 'movie.mkv',
-            ],
-        ], $service->mediaRows([11]));
+                return [(object) ['match_key' => $bindings[0]]];
+            });
+        $service = new NameFixingQueryService($database);
+        $keys = array_map(static fn (int $id): string => "key-{$id}", range(0, 500));
+        array_unshift($keys, 'key-0');
+        self::assertSame(['key-0', 'key-500'], array_keys($service->uidDonors($keys)));
+        self::assertSame(['key-0', 'key-500'], array_keys($service->hashDonors($keys)));
     }
 
-    public function test_uid_donors_use_indexed_match_keys_and_database_eligibility(): void
+    public function test_predb_worker_sizing_counts_only_until_all_partitions_are_needed(): void
     {
-        $search = $this->createStub(SearchServiceInterface::class);
-        $search->method('searchNameFixingCandidates')->willReturn(new NameFixingSearchResult(
-            ids: [11, 22],
-            documents: [
-                11 => ['id' => 11, 'media_unique_id' => 'uid-a'],
-                22 => ['id' => 22, 'media_unique_id' => 'uid-b'],
-            ],
-            total: 2,
-            available: true,
-            hasMore: false,
-            driver: 'elasticsearch',
-        ));
-
-        $first = (object) ['releases_id' => 11, 'relsize' => 100, 'searchname' => 'A', 'fromname' => 'poster', 'predb_id' => 1];
-        $second = (object) ['releases_id' => 22, 'relsize' => 200, 'searchname' => 'B', 'fromname' => 'poster', 'predb_id' => 2];
         $database = $this->createMock(ConnectionInterface::class);
-        $database->expects($this->once())->method('select')->willReturn([$first, $second]);
-
-        $service = new NameFixingQueryService($database, $search);
-        $donors = $service->uidDonors(['uid-a', 'uid-b']);
-
-        $this->assertSame([$first], $donors['uid-a']);
-        $this->assertSame([$second], $donors['uid-b']);
-        $this->assertSame('uid-a', $first->match_key);
-        $this->assertSame('uid-b', $second->match_key);
+        $database->expects(self::exactly(5))->method('select')
+            ->with(self::callback(static fn (string $sql): bool => str_contains($sql, 'LIMIT ?) pending') && str_contains($sql, 'p.searched = 0')),
+                self::callback(static fn (array $bindings): bool => $bindings[1] === 3001))
+            ->willReturn(...array_map(static fn (int $n): array => [(object) ['available' => $n]], [0, 200, 201, 3000, 3001]));
+        $service = new NameFixingQueryService($database);
+        self::assertSame(0, $service->predbWorkerCount(0));
+        foreach ([0, 1, 2, 15, 16] as $workers) {
+            self::assertSame($workers, $service->predbWorkerCount(200));
+        }
     }
 
     public function test_it_preserves_every_source_row_when_grouping_by_release(): void
@@ -240,7 +165,7 @@ class NameFixingQueryServiceTest extends TestCase
                 $this->callback(static fn (string $sql): bool => str_contains($sql, 'FROM media_infos source_media')
                     && str_contains($sql, 'source_media.unique_id IS NOT NULL')
                     && ! str_contains($sql, 'release_unique')),
-                [0, 100]
+                [0, PHP_INT_MAX, 100]
             )
             ->willReturn([]);
 
@@ -296,7 +221,7 @@ class NameFixingQueryServiceTest extends TestCase
                     && str_contains($sql, (string) Category::XXX_SD)
                     && str_contains($sql, '6042')
                     && str_contains($sql, '6080')),
-                $this->callback(static fn (array $bindings): bool => array_slice($bindings, -2) === [0, 100])
+                $this->callback(static fn (array $bindings): bool => array_slice($bindings, -3) === [0, PHP_INT_MAX, 100])
             )
             ->willReturn([]);
 

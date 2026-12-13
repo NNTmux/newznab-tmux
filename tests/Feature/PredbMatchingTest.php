@@ -175,6 +175,7 @@ final class PredbMatchingTest extends TestCase
     {
         config(['nntmux.echocli' => $output]);
         $updates = $this->createMock(ReleaseUpdateService::class);
+        $updates->matched = true;
         if ($rename) {
             $updates->expects(self::once())->method('updateRelease')->with(self::anything(), 'Canonical.Scene-GROUP', 'file matched source: srrdb', true, 'PreDB file match, ', true, false, 7);
             $updates->expects(self::never())->method('attachPredbId');
@@ -215,6 +216,29 @@ final class PredbMatchingTest extends TestCase
         self::assertSame(1, (new NameFixingService)->matchPreDbFiles($release, true, true, false));
         self::assertSame(7, DB::table('releases')->value('predb_id'));
         self::assertSame('Canonical.Scene-GROUP', DB::table('releases')->value('searchname'));
+    }
+
+    public function test_dry_run_never_attaches_an_equal_title_from_files_or_donors(): void
+    {
+        $updates = $this->createMock(ReleaseUpdateService::class);
+        $updates->expects(self::never())->method('attachPredbId');
+        $updates->expects(self::never())->method('updateRelease');
+        $updates->expects(self::never())->method('markSourcesProcessed');
+        Search::shouldReceive('searchPredb')->once()->andReturn([$this->hit()]);
+        $service = new NameFixingService(updateService: $updates);
+        $release = (object) ['releases_id' => 42, 'searchname' => 'Canonical.Scene-GROUP', 'textstring' => 'File.Name-GROUP.mkv', 'relsize' => 100];
+        $donor = (object) ['releases_id' => 7, 'predb_id' => 7, 'searchname' => $release->searchname, 'relsize' => 100];
+
+        self::assertTrue((new ReflectionMethod($service, 'preDbFileCheck'))->invoke($service, $release, false, 'Filenames, ', true, false));
+        $updates->matched = false;
+        self::assertTrue((new ReflectionMethod($service, 'applyDonorMatch'))->invoke($service, $release, [$donor], 10, 'UID', 'UID, ', false, true, false));
+    }
+
+    public function test_rejected_filename_association_does_not_count_as_a_success(): void
+    {
+        Search::shouldReceive('searchPredb')->once()->andReturn([$this->hit()]);
+        $release = (object) ['releases_id' => 42, 'searchname' => 'Canonical.Scene-GROUP', 'filename' => 'File.Name-GROUP.mkv'];
+        self::assertSame(0, (new NameFixingService)->matchPreDbFiles($release, true, true, false));
     }
 
     public function test_filename_matching_rejects_hits_without_ids(): void

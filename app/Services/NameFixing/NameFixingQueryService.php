@@ -6,69 +6,34 @@ namespace App\Services\NameFixing;
 
 use App\Models\Category;
 use App\Services\Crc\CrcEvidence;
-use App\Services\Search\Contracts\SearchServiceInterface;
-use App\Services\Search\DTO\NameFixingSearchQuery;
-use App\Services\Search\DTO\NameFixingSearchResult;
 use Carbon\CarbonImmutable;
-use Illuminate\Container\Container;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
-use Throwable;
 
 final class NameFixingQueryService
 {
-    public const SOURCE_NFO = 'nfo';
+    public const SOURCE_NFO = NameFixSource::Nfo->value;
 
-    public const SOURCE_FILES = 'files';
+    public const SOURCE_FILES = NameFixSource::Files->value;
 
-    public const SOURCE_SRR = 'srr';
+    public const SOURCE_SRR = NameFixSource::Srr->value;
 
-    public const SOURCE_CRC = 'crc';
+    public const SOURCE_CRC = NameFixSource::Crc->value;
 
-    public const SOURCE_UID = 'uid';
+    public const SOURCE_UID = NameFixSource::Uid->value;
 
-    public const SOURCE_HASH = 'hash';
+    public const SOURCE_HASH = NameFixSource::Hash->value;
 
-    public const SOURCE_PAR2 = 'par2';
+    public const SOURCE_PAR2 = NameFixSource::Par2->value;
 
-    public const SOURCE_XXX = 'xxx';
+    public const SOURCE_XXX = NameFixSource::Xxx->value;
 
-    public const SOURCE_MEDIA_MOVIE = 'media_movie';
+    public const SOURCE_MEDIA_MOVIE = NameFixSource::MediaMovie->value;
 
     public const BATCH_SIZE = 1000;
 
     private ConnectionInterface $database;
-
-    private ?SearchServiceInterface $searchService;
-
-    /** @var array<int, array<string, mixed>> */
-    private array $indexedDocuments = [];
-
-    /** @var list<string> */
-    private const INDEXED_CANDIDATE_SOURCES = [
-        self::SOURCE_NFO,
-        self::SOURCE_FILES,
-        self::SOURCE_SRR,
-        self::SOURCE_UID,
-        self::SOURCE_XXX,
-        self::SOURCE_MEDIA_MOVIE,
-    ];
-
-    /**
-     * @var array<string, string>
-     */
-    private const STATUS_COLUMNS = [
-        self::SOURCE_NFO => 'proc_nfo',
-        self::SOURCE_FILES => 'proc_files',
-        self::SOURCE_SRR => 'proc_srr',
-        self::SOURCE_CRC => 'proc_crc32',
-        self::SOURCE_UID => 'proc_uid',
-        self::SOURCE_HASH => 'proc_hash16k',
-        self::SOURCE_PAR2 => 'proc_par2',
-        self::SOURCE_XXX => 'proc_files',
-        self::SOURCE_MEDIA_MOVIE => 'proc_uid',
-    ];
 
     /**
      * @var array<string, string>
@@ -85,170 +50,78 @@ final class NameFixingQueryService
         self::SOURCE_MEDIA_MOVIE => "EXISTS (SELECT 1 FROM media_infos source_movie WHERE source_movie.releases_id = r.id AND source_movie.movie_name IS NOT NULL AND source_movie.movie_name != '')",
     ];
 
-    public function __construct(
-        ?ConnectionInterface $database = null,
-        ?SearchServiceInterface $searchService = null
-    ) {
+    public function __construct(?ConnectionInterface $database = null)
+    {
         $this->database = $database ?? DB::connection();
-        $this->searchService = $searchService;
+    }
+
+    public function highestReleaseId(): int
+    {
+        return (int) ($this->database->select('SELECT MAX(id) AS last_id FROM releases')[0]->last_id ?? 0);
     }
 
     /**
-     * @return list<object>
+     * Keep a fixed window even if releases are inserted or the six-hour cutoff moves.
+     * Recent runs often have no work. Check that without sorting or hydrating rows.
+     *
+     * @return \Generator<int, list<object>>
      */
+    public function candidateBatches(string $source, int $time, int $categories): \Generator
+    {
+        $cutoff = $time === 1 ? CarbonImmutable::now()->subHours(6)->toDateTimeString() : null;
+        if ($cutoff !== null) {
+            [$where, $bindings] = $this->candidateWhere($source, $categories, $cutoff);
+            $rows = $this->database->select(
+                "SELECT (SELECT MAX(id) FROM releases) AS last_id WHERE EXISTS (SELECT 1 FROM releases r WHERE {$where})",
+                $bindings
+            );
+            $lastId = (int) ($rows[0]->last_id ?? 0);
+        } else {
+            $lastId = $this->highestReleaseId();
+        }
+
+        $afterId = 0;
+        while ($afterId < $lastId) {
+            $batch = $this->candidateBatch($source, $time, $categories, $afterId, self::BATCH_SIZE, $lastId, $cutoff);
+            if ($batch === []) {
+                break;
+            }
+            $afterId = (int) $batch[array_key_last($batch)]->releases_id;
+            yield $batch;
+            if (count($batch) < self::BATCH_SIZE) {
+                break;
+            }
+        }
+    }
+
+    /** @return list<object> */
     public function candidateBatch(
         string $source,
         int $time,
         int $categories,
         int $afterId = 0,
-        int $limit = self::BATCH_SIZE
+        int $limit = self::BATCH_SIZE,
+        int $lastId = PHP_INT_MAX,
+        ?string $cutoff = null,
     ): array {
-        if (in_array($source, self::INDEXED_CANDIDATE_SOURCES, true)) {
-            $indexed = $this->indexedCandidateBatch($source, $time, $categories, $afterId, $limit);
-            if ($indexed !== null) {
-                return $indexed;
-            }
+        if ($time === 1) {
+            $cutoff ??= CarbonImmutable::now()->subHours(6)->toDateTimeString();
         }
-
-        return $this->databaseCandidateBatch($source, $time, $categories, $afterId, $limit);
-    }
-
-    /**
-     * Bypass the search index when a run detects that indexed candidates were incomplete.
-     *
-     * @return list<object>
-     */
-    public function fallbackCandidateBatch(
-        string $source,
-        int $time,
-        int $categories,
-        int $afterId = 0,
-        int $limit = self::BATCH_SIZE
-    ): array {
-        return $this->databaseCandidateBatch($source, $time, $categories, $afterId, $limit);
-    }
-
-    /**
-     * @return list<object>
-     */
-    private function databaseCandidateBatch(
-        string $source,
-        int $time,
-        int $categories,
-        int $afterId,
-        int $limit
-    ): array {
-        [$where, $bindings] = $this->candidateWhere($source, $time, $categories);
+        [$where, $bindings] = $this->candidateWhere($source, $categories, $cutoff);
         $bindings[] = $afterId;
+        $bindings[] = $lastId;
         $bindings[] = max(1, $limit);
 
         return $this->database->select(
             "SELECT r.id AS releases_id, r.id, r.name, r.searchname, r.fromname, r.groups_id,
-                    r.categories_id, r.size AS relsize, r.guid, r.predb_id, r.nfostatus,
-                    r.proc_nfo, r.proc_files, r.proc_par2, r.proc_uid, r.proc_srr,
-                    r.proc_hash16k, r.proc_crc32
+                    r.categories_id, r.size AS relsize, r.guid, r.predb_id
              FROM releases r
              WHERE {$where}
-             AND r.id > ?
+             AND r.id > ? AND r.id <= ?
              ORDER BY r.id ASC
              LIMIT ?",
             $bindings
         );
-    }
-
-    /**
-     * @return list<object>|null
-     */
-    private function indexedCandidateBatch(
-        string $source,
-        int $time,
-        int $categories,
-        int $afterId,
-        int $limit
-    ): ?array {
-        $searchService = $this->searchService();
-        if ($searchService === null) {
-            return null;
-        }
-
-        try {
-            $result = $searchService->searchNameFixingCandidates(new NameFixingSearchQuery(
-                source: $source,
-                afterId: $afterId,
-                limit: min(10000, max($limit, $limit * 4)),
-                categoryIds: $this->candidateCategoryIds($source, $categories),
-                addedAfter: $time === 1 ? CarbonImmutable::now()->subHours(6)->getTimestamp() : 0,
-            ));
-        } catch (Throwable) {
-            return null;
-        }
-
-        if (! $result->available || $result->ids === []) {
-            return null;
-        }
-
-        $this->rememberIndexedDocuments($result);
-        $confirmed = $this->candidateRowsForIds(
-            $source,
-            $time,
-            $categories,
-            $afterId,
-            $limit,
-            $result->ids
-        );
-
-        if (count($confirmed) >= max(1, $limit)) {
-            return $confirmed;
-        }
-
-        $fallback = $this->databaseCandidateBatch($source, $time, $categories, $afterId, max(1, $limit));
-
-        return $this->mergeReleaseRows($confirmed, $fallback, max(1, $limit));
-    }
-
-    /**
-     * @param  list<int>  $releaseIds
-     * @return list<object>
-     */
-    private function candidateRowsForIds(
-        string $source,
-        int $time,
-        int $categories,
-        int $afterId,
-        int $limit,
-        array $releaseIds
-    ): array {
-        if ($releaseIds === []) {
-            return [];
-        }
-
-        [$where, $bindings] = $this->candidateWhere($source, $time, $categories);
-        $bindings = array_merge($bindings, $releaseIds, [$afterId, max(1, $limit)]);
-
-        return $this->database->select(
-            "SELECT r.id AS releases_id, r.id, r.name, r.searchname, r.fromname, r.groups_id,
-                    r.categories_id, r.size AS relsize, r.guid, r.predb_id, r.nfostatus,
-                    r.proc_nfo, r.proc_files, r.proc_par2, r.proc_uid, r.proc_srr,
-                    r.proc_hash16k, r.proc_crc32
-             FROM releases r
-             WHERE {$where}
-             AND r.id IN (".$this->placeholders(count($releaseIds)).')
-             AND r.id > ?
-             ORDER BY r.id ASC
-             LIMIT ?',
-            $bindings
-        );
-    }
-
-    public function countCandidates(string $source, int $time, int $categories): int
-    {
-        [$where, $bindings] = $this->candidateWhere($source, $time, $categories);
-        $rows = $this->database->select(
-            "SELECT COUNT(*) AS aggregate FROM releases r WHERE {$where}",
-            $bindings
-        );
-
-        return (int) ($rows[0]->aggregate ?? 0);
     }
 
     /**
@@ -268,13 +141,13 @@ final class NameFixingQueryService
              AND r.passwordstatus >= 0
              AND r.nfostatus > -1
              AND (
-                (r.nfostatus = 1 AND r.proc_nfo = 0)
-                OR r.proc_files = 0
+                r.proc_files = 0
                 OR r.proc_uid = 0
                 OR r.proc_par2 = 0
                 OR r.proc_srr = 0
                 OR r.proc_hash16k = 0
                 OR r.proc_crc32 = 0
+                OR (r.nfostatus = 1 AND r.proc_nfo = 0 AND EXISTS (SELECT 1 FROM release_nfos rn WHERE rn.releases_id = r.id))
              )
              AND r.categories_id IN ('.implode(',', Category::OTHERS_GROUP).')
              ORDER BY r.id DESC
@@ -313,7 +186,7 @@ final class NameFixingQueryService
         };
 
         return $this->selectForReleaseIds(
-            'SELECT rf.releases_id, rf.name AS textstring, rf.name AS filename, rf.crc32, rf.size AS filesize
+            'SELECT rf.releases_id, rf.name AS textstring, rf.crc32, rf.size AS filesize
              FROM release_files rf
              WHERE rf.releases_id IN (%s)'.$filter.'
              ORDER BY rf.releases_id, rf.name',
@@ -327,29 +200,13 @@ final class NameFixingQueryService
      */
     public function mediaRows(array $releaseIds): array
     {
-        if ($releaseIds === []) {
-            return [];
-        }
-
-        $indexedRows = $this->indexedMediaRows($releaseIds);
-        $indexedReleaseIds = array_map(
-            static fn (object $row): int => (int) $row->releases_id,
-            $indexedRows
-        );
-        $missingReleaseIds = array_values(array_diff($releaseIds, $indexedReleaseIds));
-        if ($missingReleaseIds === []) {
-            return $indexedRows;
-        }
-
-        $databaseRows = $this->selectForReleaseIds(
+        return $this->selectForReleaseIds(
             'SELECT mi.releases_id, mi.unique_id AS uid, mi.movie_name, mi.file_name
              FROM media_infos mi
              WHERE mi.releases_id IN (%s)
-             ORDER BY mi.releases_id',
-            $missingReleaseIds
+             ORDER BY mi.releases_id, mi.id',
+            $releaseIds
         );
-
-        return [...$indexedRows, ...$databaseRows];
     }
 
     /**
@@ -373,41 +230,16 @@ final class NameFixingQueryService
      */
     public function uidDonors(array $uniqueIds): array
     {
-        if ($uniqueIds === []) {
-            return [];
-        }
-
-        $indexed = $this->indexedUidDonors($uniqueIds);
-        if ($indexed !== null) {
-            return $indexed;
-        }
-
-        return $this->databaseUidDonors($uniqueIds);
-    }
-
-    /**
-     * @param  list<string>  $uniqueIds
-     * @return array<string, list<object>>
-     */
-    private function databaseUidDonors(array $uniqueIds): array
-    {
-        if ($uniqueIds === []) {
-            return [];
-        }
-
-        $placeholders = $this->placeholders(count($uniqueIds));
-        $bindings = array_merge($uniqueIds, ['nonscene@Ef.net (EF)']);
-        $rows = $this->database->select(
-            "SELECT mi.unique_id AS match_key, r.id AS releases_id, r.size AS relsize,
+        return $this->donors(
+            'SELECT mi.unique_id AS match_key, r.id AS releases_id, r.size AS relsize,
                     r.searchname, r.fromname, r.predb_id
              FROM media_infos mi
              INNER JOIN releases r ON r.id = mi.releases_id
-             WHERE mi.unique_id IN ({$placeholders})
-             AND (r.predb_id > 0 OR r.anidbid > 0 OR r.fromname = ?)",
-            $bindings
+             WHERE mi.unique_id IN (%s)
+             AND (r.predb_id > 0 OR r.anidbid > 0 OR r.fromname = ?)',
+            $uniqueIds,
+            ['nonscene@Ef.net (EF)']
         );
-
-        return $this->groupByKey($rows, 'match_key');
     }
 
     /**
@@ -483,6 +315,26 @@ final class NameFixingQueryService
         return $grouped;
     }
 
+    private const PREDB_WHERE = 'WHERE LENGTH(p.title) >= 15
+             AND p.title NOT REGEXP \'["<> ]\'
+             AND p.searched = 0
+             AND p.predate < ?';
+
+    public function predbWorkerCount(int $limit): int
+    {
+        if ($limit <= 0) {
+            return 0;
+        }
+
+        // The 16th partition is needed as soon as 15 batches are full and one row remains.
+        $rows = $this->database->select(
+            'SELECT COUNT(*) AS available FROM (SELECT 1 FROM predb p '.self::PREDB_WHERE.' LIMIT ?) pending',
+            [CarbonImmutable::now()->subDay()->toDateTimeString(), 15 * $limit + 1]
+        );
+
+        return min(16, (int) ceil((int) $rows[0]->available / $limit));
+    }
+
     /**
      * @return list<object>
      */
@@ -494,10 +346,7 @@ final class NameFixingQueryService
         return $this->database->select(
             'SELECT p.id AS predb_id, p.title, p.source, p.searched
              FROM predb p
-             WHERE LENGTH(p.title) >= 15
-             AND p.title NOT REGEXP \'["<> ]\'
-             AND p.searched = 0
-             AND p.predate < ?
+             '.self::PREDB_WHERE.'
              AND MOD(p.id, ?) = ?
              ORDER BY p.predate ASC, p.id ASC
              LIMIT ?',
@@ -535,41 +384,8 @@ final class NameFixingQueryService
         );
     }
 
-    public function countPrefileCandidates(): int
-    {
-        $rows = $this->database->select(
-            'SELECT COUNT(*) AS aggregate
-             FROM releases r
-             WHERE r.predb_id = 0
-             AND r.isrenamed = 0
-             AND r.categories_id IN ('.implode(',', Category::OTHERS_GROUP).')
-             AND EXISTS (
-                SELECT 1 FROM release_files rf
-                WHERE rf.releases_id = r.id
-                AND rf.name IS NOT NULL
-             )'
-        );
-
-        return (int) ($rows[0]->aggregate ?? 0);
-    }
-
-    /**
-     * @return list<object>
-     */
-    public function prefileCandidateBatch(int $cursor, int $limit, bool $descending): array
-    {
-        $indexed = $this->indexedPrefileCandidateBatch($cursor, $limit, $descending);
-        if ($indexed !== null) {
-            return $indexed;
-        }
-
-        return $this->databasePrefileCandidateBatch($cursor, $limit, $descending);
-    }
-
-    /**
-     * @return list<object>
-     */
-    private function databasePrefileCandidateBatch(int $cursor, int $limit, bool $descending): array
+    /** @return list<object> */
+    public function prefileCandidateBatch(int $cursor, int $limit, bool $descending, int $lastId = PHP_INT_MAX): array
     {
         $operator = $descending ? '<' : '>';
         $direction = $descending ? 'DESC' : 'ASC';
@@ -581,7 +397,7 @@ final class NameFixingQueryService
              WHERE r.predb_id = 0
              AND r.isrenamed = 0
              AND r.categories_id IN ('.implode(',', Category::OTHERS_GROUP).")
-             AND r.id {$operator} ?
+             AND r.id {$operator} ? AND r.id <= ?
              AND EXISTS (
                 SELECT 1 FROM release_files rf
                 WHERE rf.releases_id = r.id
@@ -589,229 +405,8 @@ final class NameFixingQueryService
              )
              ORDER BY r.id {$direction}
              LIMIT ?",
-            [$cursor, max(1, $limit)]
+            [$cursor, $lastId, max(1, $limit)]
         );
-    }
-
-    /**
-     * @param  list<int>  $releaseIds
-     * @return list<object>
-     */
-    private function indexedMediaRows(array $releaseIds): array
-    {
-        $searchService = $this->searchService();
-        if ($searchService === null) {
-            return [];
-        }
-
-        $missingDocumentIds = array_values(array_filter(
-            $releaseIds,
-            fn (int $releaseId): bool => ! isset($this->indexedDocuments[$releaseId])
-        ));
-
-        if ($missingDocumentIds !== []) {
-            try {
-                $result = $searchService->searchNameFixingCandidates(new NameFixingSearchQuery(
-                    source: NameFixingSearchQuery::SOURCE_MEDIA,
-                    limit: count($missingDocumentIds),
-                    releaseIds: $missingDocumentIds,
-                ));
-                if ($result->available) {
-                    $this->rememberIndexedDocuments($result);
-                }
-            } catch (Throwable) {
-                return [];
-            }
-        }
-
-        $rows = [];
-        foreach ($releaseIds as $releaseId) {
-            $document = $this->indexedDocuments[$releaseId] ?? null;
-            if (! is_array($document)
-                || (int) ($document['has_media_info'] ?? 0) !== 1
-                || ! array_key_exists('media_unique_id', $document)
-                || ! array_key_exists('media_movie_name', $document)
-                || ! array_key_exists('media_file_name', $document)) {
-                continue;
-            }
-
-            $rows[] = (object) [
-                'releases_id' => $releaseId,
-                'uid' => (string) $document['media_unique_id'],
-                'movie_name' => (string) $document['media_movie_name'],
-                'file_name' => (string) $document['media_file_name'],
-            ];
-        }
-
-        return $rows;
-    }
-
-    /**
-     * @param  list<string>  $uniqueIds
-     * @return array<string, list<object>>|null
-     */
-    private function indexedUidDonors(array $uniqueIds): ?array
-    {
-        $searchService = $this->searchService();
-        if ($searchService === null) {
-            return null;
-        }
-
-        try {
-            $result = $searchService->searchNameFixingCandidates(new NameFixingSearchQuery(
-                source: NameFixingSearchQuery::SOURCE_UID,
-                limit: 10000,
-                matchValues: $uniqueIds,
-            ));
-        } catch (Throwable) {
-            return null;
-        }
-
-        if (! $result->available || $result->hasMore) {
-            return null;
-        }
-        if ($result->ids === []) {
-            return $this->databaseUidDonors($uniqueIds);
-        }
-
-        $this->rememberIndexedDocuments($result);
-        $rows = $this->database->select(
-            'SELECT r.id AS releases_id, r.size AS relsize, r.searchname, r.fromname, r.predb_id
-             FROM releases r
-             WHERE r.id IN ('.$this->placeholders(count($result->ids)).')
-             AND (r.predb_id > 0 OR r.anidbid > 0 OR r.fromname = ?)',
-            [...$result->ids, 'nonscene@Ef.net (EF)']
-        );
-
-        $grouped = [];
-        foreach ($rows as $row) {
-            $document = $this->indexedDocuments[(int) $row->releases_id] ?? null;
-            $matchKey = is_array($document) ? trim((string) ($document['media_unique_id'] ?? '')) : '';
-            if ($matchKey === '') {
-                continue;
-            }
-
-            $row->match_key = $matchKey;
-            $grouped[$matchKey][] = $row;
-        }
-
-        $missingValues = array_values(array_diff($uniqueIds, array_keys($grouped)));
-        if ($missingValues !== []) {
-            foreach ($this->databaseUidDonors($missingValues) as $matchKey => $donors) {
-                $grouped[$matchKey] = $donors;
-            }
-        }
-
-        return $grouped;
-    }
-
-    /** @return list<object>|null */
-    private function indexedPrefileCandidateBatch(int $cursor, int $limit, bool $descending): ?array
-    {
-        $searchService = $this->searchService();
-        if ($searchService === null) {
-            return null;
-        }
-
-        try {
-            $result = $searchService->searchNameFixingCandidates(new NameFixingSearchQuery(
-                source: NameFixingSearchQuery::SOURCE_FILES,
-                afterId: $descending ? 0 : $cursor,
-                beforeId: $descending ? $cursor : 0,
-                limit: min(10000, max($limit, $limit * 4)),
-                categoryIds: Category::OTHERS_GROUP,
-                descending: $descending,
-            ));
-        } catch (Throwable) {
-            return null;
-        }
-
-        if (! $result->available || $result->ids === []) {
-            return null;
-        }
-
-        $this->rememberIndexedDocuments($result);
-        $confirmed = $this->prefileRowsForIds($result->ids, $cursor, $limit, $descending);
-        if (count($confirmed) >= max(1, $limit)) {
-            return $confirmed;
-        }
-
-        $fallback = $this->databasePrefileCandidateBatch($cursor, $limit, $descending);
-
-        return $this->mergeReleaseRows($confirmed, $fallback, max(1, $limit), $descending);
-    }
-
-    /**
-     * @param  list<int>  $releaseIds
-     * @return list<object>
-     */
-    private function prefileRowsForIds(array $releaseIds, int $cursor, int $limit, bool $descending): array
-    {
-        $operator = $descending ? '<' : '>';
-        $direction = $descending ? 'DESC' : 'ASC';
-
-        return $this->database->select(
-            'SELECT r.id AS releases_id, r.name, r.searchname, r.fromname,
-                    r.groups_id, r.categories_id, r.guid, r.predb_id
-             FROM releases r
-             WHERE r.predb_id = 0
-             AND r.isrenamed = 0
-             AND r.categories_id IN ('.implode(',', Category::OTHERS_GROUP).')
-             AND r.id IN ('.$this->placeholders(count($releaseIds)).")
-             AND r.id {$operator} ?
-             AND EXISTS (
-                SELECT 1 FROM release_files rf
-                WHERE rf.releases_id = r.id
-                AND rf.name IS NOT NULL
-             )
-             ORDER BY r.id {$direction}
-             LIMIT ?",
-            [...$releaseIds, $cursor, max(1, $limit)]
-        );
-    }
-
-    /**
-     * @param  list<object>  $primary
-     * @param  list<object>  $fallback
-     * @return list<object>
-     */
-    private function mergeReleaseRows(array $primary, array $fallback, int $limit, bool $descending = false): array
-    {
-        $rows = [];
-        foreach ([...$primary, ...$fallback] as $row) {
-            $rows[(int) $row->releases_id] = $row;
-        }
-
-        $rows = array_values($rows);
-        usort($rows, static fn (object $left, object $right): int => $descending
-            ? (int) $right->releases_id <=> (int) $left->releases_id
-            : (int) $left->releases_id <=> (int) $right->releases_id);
-
-        return array_slice($rows, 0, $limit);
-    }
-
-    private function rememberIndexedDocuments(NameFixingSearchResult $result): void
-    {
-        foreach ($result->documents as $releaseId => $document) {
-            if ($releaseId > 0) {
-                $this->indexedDocuments[$releaseId] = $document;
-            }
-        }
-    }
-
-    /** @return list<int> */
-    private function candidateCategoryIds(string $source, int $categories): array
-    {
-        if ($categories !== 1) {
-            return [];
-        }
-
-        $categoryIds = Category::OTHERS_GROUP;
-        if ($source === self::SOURCE_XXX) {
-            array_push($categoryIds, ...$this->xxxSdCategoryIds());
-        }
-
-        return array_values(array_unique($categoryIds));
     }
 
     /**
@@ -822,26 +417,6 @@ final class NameFixingQueryService
     private function xxxSdCategoryIds(): array
     {
         return [Category::XXX_SD, ...array_keys(Category::XXX_RETIRED_FALLBACKS, Category::XXX_SD, true)];
-    }
-
-    private function searchService(): ?SearchServiceInterface
-    {
-        if ($this->searchService instanceof SearchServiceInterface) {
-            return $this->searchService;
-        }
-
-        $container = Container::getInstance();
-        if (! $container->bound(SearchServiceInterface::class)) {
-            return null;
-        }
-
-        try {
-            $service = $container->make(SearchServiceInterface::class);
-        } catch (Throwable) {
-            return null;
-        }
-
-        return $this->searchService = $service;
     }
 
     /**
@@ -856,9 +431,9 @@ final class NameFixingQueryService
     /**
      * @return array{0: string, 1: list<mixed>}
      */
-    private function candidateWhere(string $source, int $time, int $categories): array
+    private function candidateWhere(string $source, int $categories, ?string $cutoff): array
     {
-        if (! isset(self::SOURCE_EXISTS[$source], self::STATUS_COLUMNS[$source])) {
+        if (! isset(self::SOURCE_EXISTS[$source])) {
             throw new InvalidArgumentException("Unsupported name-fixing source [{$source}].");
         }
 
@@ -866,16 +441,16 @@ final class NameFixingQueryService
         $bindings = [];
 
         if ($categories !== 3) {
-            $statusColumn = self::STATUS_COLUMNS[$source];
+            $statusColumn = NameFixSource::from($source)->column();
             $where[] = '(r.isrenamed = 0 OR r.categories_id IN (?, ?))';
             $bindings[] = Category::OTHER_MISC;
             $bindings[] = Category::OTHER_HASHED;
             $where[] = "r.{$statusColumn} = 0";
         }
 
-        if ($time === 1) {
+        if ($cutoff !== null) {
             $where[] = 'r.adddate > ?';
-            $bindings[] = CarbonImmutable::now()->subHours(6)->toDateTimeString();
+            $bindings[] = $cutoff;
         }
 
         if ($categories === 1) {
@@ -896,14 +471,13 @@ final class NameFixingQueryService
      */
     private function selectForReleaseIds(
         string $sql,
-        array $releaseIds,
-        int $placeholderGroups = 1
+        array $releaseIds
     ): array {
         if ($releaseIds === []) {
             return [];
         }
 
-        $placeholder = $this->placeholders((int) (count($releaseIds) / $placeholderGroups));
+        $placeholder = $this->placeholders(count($releaseIds));
         $sql = str_replace('%s', $placeholder, $sql);
 
         return $this->database->select($sql, $releaseIds);
@@ -911,20 +485,23 @@ final class NameFixingQueryService
 
     /**
      * @param  list<string>  $values
+     * @param  list<string>  $extraBindings
      * @return array<string, list<object>>
      */
-    private function donors(string $sql, array $values): array
+    private function donors(string $sql, array $values, array $extraBindings = []): array
     {
-        if ($values === []) {
-            return [];
+        $grouped = [];
+        foreach (array_chunk(array_unique($values), 500) as $chunk) {
+            $rows = $this->database->select(
+                sprintf($sql, $this->placeholders(count($chunk))),
+                [...$chunk, ...$extraBindings]
+            );
+            foreach ($rows as $row) {
+                $grouped[$row->match_key][] = $row;
+            }
         }
 
-        $rows = $this->database->select(
-            sprintf($sql, $this->placeholders(count($values))),
-            $values
-        );
-
-        return $this->groupByKey($rows, 'match_key');
+        return $grouped;
     }
 
     /**

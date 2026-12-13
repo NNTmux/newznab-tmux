@@ -43,7 +43,7 @@ class Par2Processor
      * @param  NNTPService  $nntp  Class NNTPService
      * @param  int  $show  Only show result or apply it.
      */
-    public function parseFromMessage(string $messageID, int $relID, int $groupID, NNTPService $nntp, int $show): bool
+    public function parseFromMessage(string $messageID, int $relID, int $groupID, NNTPService $nntp, int $show): ?bool
     {
         if ($messageID === '') {
             return false;
@@ -51,7 +51,7 @@ class Par2Processor
 
         $query = Release::query()
             ->where(['isrenamed' => 0, 'id' => $relID])
-            ->select(['id', 'groups_id', 'categories_id', 'name', 'searchname', 'postdate', 'id as releases_id'])
+            ->select(['id', 'guid', 'predb_id', 'groups_id', 'categories_id', 'name', 'searchname', 'postdate', 'id as releases_id'])
             ->first();
 
         if ($query === null) {
@@ -67,7 +67,7 @@ class Par2Processor
         // Get the PAR2 file.
         $par2 = $nntp->getMessages(UsenetGroup::getNameByID($groupID), $messageID, $this->alternateNNTP);
         if ($nntp->isError($par2)) {
-            return false;
+            return null;
         }
 
         // Put the PAR2 into Par2Info, check if there's an error.
@@ -114,7 +114,7 @@ class Par2Processor
                 // Try to get a new name.
                 if ($foundName === false) {
                     $query['textstring'] = $file['name'];
-                    if ($this->nameFixingService->checkName($query, true, 'PAR2, ', true, (bool) $show)) {
+                    if ($this->nameFixingService->checkName($query, true, 'PAR2, ', true, (bool) $show, markMiss: false)) {
                         $foundName = true;
                     }
                 }

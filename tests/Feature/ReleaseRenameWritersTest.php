@@ -13,6 +13,8 @@ use App\Services\AdditionalProcessing\State\PersistenceMetricsCollector;
 use App\Services\Categorization\CategorizationService;
 use App\Services\NameFixing\ArtOfUsenetCleanerService;
 use App\Services\NameFixing\Data\ReleaseIdentity;
+use App\Services\NameFixing\NameFixingService;
+use App\Services\NameFixing\NameFixSource;
 use App\Services\NameFixing\ReleaseUpdateService;
 use App\Services\NameFixing\ReversedNameDetectorService;
 use App\Services\Nzb\NzbContentsService;
@@ -187,6 +189,95 @@ class ReleaseRenameWritersTest extends TestCase
         $this->assertTrue($contents->checkPar2(str_repeat('a', 40), 1, 1, 1, 0));
         $this->assertSame(['par2-1@test'], $contents->downloaded);
         $this->assertSame(1, (int) DB::table('releases')->value('proc_par2'));
+    }
+
+    #[Test]
+    public function a_grouped_miss_writes_once_and_leaves_unavailable_sources_pending(): void
+    {
+        Schema::table('releases', static function (Blueprint $table): void {
+            foreach (['nfostatus', 'proc_nfo', 'proc_srr', 'proc_uid', 'proc_crc32', 'proc_hash16k', 'proc_files'] as $column) {
+                $table->tinyInteger($column)->default(0);
+            }
+        });
+        DB::statement('CREATE TABLE release_nfos (releases_id INTEGER, nfo BLOB)');
+        DB::statement('CREATE TABLE release_files (releases_id INTEGER, name TEXT, crc32 TEXT, size INTEGER)');
+        DB::statement('CREATE TABLE media_infos (id INTEGER, releases_id INTEGER, unique_id TEXT, movie_name TEXT, file_name TEXT)');
+        DB::statement('CREATE TABLE par_hashes (releases_id INTEGER, hash TEXT)');
+        $this->insertClaimedRelease();
+        $service = new NameFixingService(updateService: $this->updates());
+        DB::enableQueryLog();
+        $stats = $service->processStandardBatch('a', 200, false, static fn (): ?bool => null);
+        $queries = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+
+        self::assertSame(['checked' => 1, 'fixed' => 0], $stats);
+        self::assertCount(1, preg_grep('/^update /i', $queries));
+        self::assertStringNotContainsString('UNCOMPRESS', implode(' ', $queries));
+        $this->assertDatabaseHas('releases', [
+            'id' => 1, 'proc_nfo' => 0, 'proc_par2' => 0, 'proc_srr' => 1,
+            'proc_uid' => 1, 'proc_crc32' => 1, 'proc_hash16k' => 1, 'proc_files' => 1,
+        ]);
+
+        $service->processStandardBatch('a', 200, false, static fn (): bool => false);
+        $this->assertDatabaseHas('releases', ['id' => 1, 'proc_par2' => 1, 'proc_nfo' => 0]);
+        self::assertSame(['checked' => 0, 'fixed' => 0], $service->processStandardBatch('a', 200, false));
+    }
+
+    #[Test]
+    public function stale_misses_do_not_mark_a_changed_or_relinked_release(): void
+    {
+        $release = $this->insertClaimedRelease(['searchname' => 'Case.Sensitive']);
+        $identity = ReleaseIdentity::fromRelease($release);
+        $updates = $this->updates();
+        DB::table('releases')->update(['searchname' => 'case.sensitive']);
+        $updates->markSourcesProcessed($identity, [NameFixSource::Par2]);
+        self::assertSame(0, (int) DB::table('releases')->value('proc_par2'));
+        DB::table('releases')->update(['searchname' => 'Case.Sensitive', 'predb_id' => 7]);
+        $updates->markSourcesProcessed($identity, [NameFixSource::Par2]);
+        self::assertSame(0, (int) DB::table('releases')->value('proc_par2'));
+    }
+
+    #[Test]
+    public function cleaner_honours_a_limit_across_the_chunk_boundary(): void
+    {
+        $rows = [];
+        for ($id = 1; $id <= 502; $id++) {
+            $rows[] = ['id' => $id, 'guid' => sha1((string) $id), 'name' => 'Unmatched [Art-of-Usenet]'];
+        }
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('releases')->insert($chunk);
+        }
+        DB::enableQueryLog();
+        $stats = (new ArtOfUsenetCleanerService)->processReleases(501, true);
+        $queries = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+        self::assertSame(501, $stats['processed']);
+        self::assertCount(2, preg_grep('/^select .* from "releases"/i', $queries));
+        self::assertSame([], preg_grep('/^update /i', $queries));
+    }
+
+    #[Test]
+    public function a_failed_par2_download_is_retryable(): void
+    {
+        $this->insertClaimedRelease();
+        $contents = new class extends NzbContentsService
+        {
+            public function __construct() {}
+
+            public function loadNzb(string $guid): SimpleXMLElement|false
+            {
+                return new SimpleXMLElement('<nzb><file subject="&quot;x.par2&quot; yEnc (1/1)"><segments><segment number="1">id@test</segment></segments></file></nzb>');
+            }
+
+            protected function parsePar2Article(string $messageId, int $relID, int $groupID, int $show): ?bool
+            {
+                return null;
+            }
+        };
+
+        self::assertNull($contents->lookupPar2(str_repeat('a', 40), 1, 1, 0));
+        self::assertFalse($contents->checkPar2(str_repeat('a', 40), 1, 1, 1, 0));
+        self::assertSame(0, (int) DB::table('releases')->value('proc_par2'));
     }
 
     private function updates(): ReleaseUpdateService

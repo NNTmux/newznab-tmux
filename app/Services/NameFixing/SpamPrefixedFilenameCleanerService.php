@@ -280,7 +280,7 @@ class SpamPrefixedFilenameCleanerService
         // Find releases that have parenthetical text before part indicators
         // and contain quoted filenames
         $query = Release::query()
-            ->select(['id', 'guid', 'name', 'searchname', 'groups_id', 'categories_id'])
+            ->select(['id', 'guid', 'predb_id', 'name', 'searchname', 'groups_id', 'categories_id'])
             ->where(function ($q) {
                 // (spam text) [##/##] pattern
                 $q->where('name', 'REGEXP', '^\\(.+\\)\\s*\\[\\d+/\\d+\\].*"')
@@ -295,10 +295,10 @@ class SpamPrefixedFilenameCleanerService
             $query->limit($limit);
         }
 
-        $releases = $query->get();
+        $releases = $query->lazyById(500);
 
         if ($this->echoOutput) {
-            cli()->info('Found '.count($releases).' releases with spam-prefixed patterns.');
+            cli()->info('Checking releases with spam-prefixed patterns.');
         }
 
         foreach ($releases as $release) {

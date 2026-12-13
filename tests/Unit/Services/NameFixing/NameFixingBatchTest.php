@@ -6,49 +6,53 @@ namespace Tests\Unit\Services\NameFixing;
 
 use App\Services\NameFixing\NameFixingQueryService;
 use App\Services\NameFixing\NameFixingService;
+use App\Services\NameFixing\NameFixSource;
 use App\Services\NameFixing\ReleaseUpdateService;
 use App\Services\NameFixing\Sdx264XxxNameResolver;
 use App\Services\Search\Contracts\SearchServiceInterface;
 use Illuminate\Database\ConnectionInterface;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use ReflectionClass;
 
 class NameFixingBatchTest extends TestCase
 {
     #[Test]
-    public function grouped_processing_fetches_sources_once_for_the_whole_batch(): void
+    public function grouped_processing_loads_pending_sources_once_and_defers_unavailable_par2(): void
     {
+        $first = $this->processedRelease(10);
+        $second = $this->processedRelease(20);
+        $first->proc_nfo = $first->proc_uid = $first->proc_srr = $first->proc_par2 = 0;
+        $second->proc_nfo = $second->proc_crc32 = $second->proc_hash16k = $second->proc_par2 = 0;
+        $second->nfostatus = 1;
+        $reads = [];
         $database = $this->createMock(ConnectionInterface::class);
-        $database->expects($this->exactly(5))
-            ->method('select')
-            ->willReturnCallback(function (string $sql): array {
-                $this->assertStringNotContainsString('GROUP_CONCAT', $sql);
-                $this->assertStringNotContainsString('GROUP BY r.id', $sql);
+        $database->expects(self::exactly(5))->method('select')
+            ->willReturnCallback(static function (string $sql, array $bindings) use (&$reads, $first, $second): array {
+                self::assertStringNotContainsString('GROUP_CONCAT', $sql);
+                if (str_contains($sql, 'FROM releases r')) {
+                    self::assertStringContainsString('r.nfostatus > -1', $sql);
 
-                if (str_contains($sql, 'r.proc_nfo')) {
-                    $this->assertStringContainsString('r.nfostatus > -1', $sql);
-
-                    return [$this->processedRelease(10), $this->processedRelease(20)];
+                    return [$first, $second];
                 }
+                preg_match('/FROM (\w+)/', $sql, $matches);
+                $reads[$matches[1]] = $bindings;
 
                 return [];
             });
+        $updates = $this->createMock(ReleaseUpdateService::class);
+        $writes = [];
+        $updates->expects(self::exactly(2))->method('markSourcesProcessed')
+            ->willReturnCallback(static function ($identity, array $sources) use (&$writes): void {
+                $writes[$identity->id] = $sources;
+            });
+        $service = new QuietNameFixingService(new NameFixingQueryService($database), $updates,
+            new Sdx264XxxNameResolver($this->createStub(SearchServiceInterface::class)));
 
-        $serviceReflection = new ReflectionClass(NameFixingService::class);
-        $service = $serviceReflection->newInstanceWithoutConstructor();
-        $serviceReflection->getProperty('queries')
-            ->setValue($service, new NameFixingQueryService($database));
-        $serviceReflection->getProperty('updateService')
-            ->setValue(
-                $service,
-                (new ReflectionClass(ReleaseUpdateService::class))->newInstanceWithoutConstructor()
-            );
-
-        $this->assertSame(
-            ['checked' => 2, 'fixed' => 0],
-            $service->processStandardBatch('a', 100, false)
-        );
+        self::assertSame(['checked' => 2, 'fixed' => 0],
+            $service->processStandardBatch('a', 100, false, static fn (object $release): ?bool => $release->releases_id === 10 ? null : false));
+        self::assertSame(['release_nfos' => [20], 'release_files' => [10, 20], 'media_infos' => [10], 'par_hashes' => [20]], $reads);
+        self::assertSame([10 => [NameFixSource::Uid, NameFixSource::Srr],
+            20 => [NameFixSource::Crc, NameFixSource::Hash, NameFixSource::Par2]], $writes);
     }
 
     #[Test]
@@ -56,9 +60,12 @@ class NameFixingBatchTest extends TestCase
     {
         $compactName = 'SDX264XXX-W4B210316SAPPHIRAINTERVIEW';
         $database = $this->createMock(ConnectionInterface::class);
-        $database->expects($this->exactly(2))
+        $database->expects($this->exactly(3))
             ->method('select')
             ->willReturnCallback(static function (string $sql) use ($compactName): array {
+                if (str_contains($sql, 'MAX(id)')) {
+                    return [(object) ['last_id' => 20]];
+                }
                 if (str_contains($sql, 'FROM release_files rf')) {
                     return [
                         (object) ['releases_id' => 10, 'textstring' => $compactName],
@@ -139,11 +146,6 @@ class QuietNameFixingService extends NameFixingService
         $this->queries = $queries;
         $this->updateService = $updateService;
         $this->sdx264XxxNameResolver = $resolver;
-    }
-
-    protected function startBatch(string $source, int $time, int $categories, string $message): bool
-    {
-        return true;
     }
 
     protected function echoStartMessage(int $time, string $type): void {}

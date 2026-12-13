@@ -246,33 +246,47 @@ class NzbContentsService
      */
     public function checkPar2(string $guid, int $relID, int $groupID, int $nameStatus, int $show): bool
     {
+        if ($nameStatus !== 1) {
+            return false;
+        }
+
+        $matched = $this->lookupPar2($guid, $relID, $groupID, $show);
+        if ($matched !== null) {
+            Release::query()->where('id', $relID)->where('proc_par2', 0)->update(['proc_par2' => 1]);
+        }
+
+        return $matched === true;
+    }
+
+    /** Null means the evidence could not be read and must be retried. The batch owns miss flags. */
+    public function lookupPar2(string $guid, int $relID, int $groupID, int $show): ?bool
+    {
         $nzbFile = $this->loadNzb($guid);
-        if ($nzbFile !== false) {
-            foreach ($nzbFile->file as $nzbContents) {
-                // Check the subject first: only single-article PAR2 files are downloaded, never every file.
-                if ($nameStatus === 1
-                    && preg_match('/\.(par[2" ]|\d{2,3}").+\(1\/1\)/i', (string) $nzbContents->attributes()->subject)
-                    && ($messageId = $this->firstSegmentMessageId($nzbContents)) !== null
-                    && $this->parsePar2Article($messageId, $relID, $groupID, $show)
-                ) {
-                    Release::query()->where('id', $relID)->update(['proc_par2' => 1]);
+        if ($nzbFile === false) {
+            return null;
+        }
 
-                    return true;
-                }
+        $retry = false;
+        foreach ($nzbFile->file as $nzbContents) {
+            if (! preg_match('/\.(par[2" ]|\d{2,3}").+\(1\/1\)/i', (string) $nzbContents->attributes()->subject)
+                || ($messageId = $this->firstSegmentMessageId($nzbContents)) === null) {
+                continue;
             }
+
+            $result = $this->parsePar2Article($messageId, $relID, $groupID, $show);
+            if ($result === true) {
+                return true;
+            }
+            $retry = $retry || $result === null;
         }
 
-        if ($nameStatus === 1) {
-            Release::query()->where('id', $relID)->update(['proc_par2' => 1]);
-        }
-
-        return false;
+        return $retry ? null : false;
     }
 
     /**
      * Download one PAR2 article and try to rename the release from it.
      */
-    protected function parsePar2Article(string $messageId, int $relID, int $groupID, int $show): bool
+    protected function parsePar2Article(string $messageId, int $relID, int $groupID, int $show): ?bool
     {
         return $this->postProcessService->parsePAR2($messageId, $relID, $groupID, $this->nntp, $show);
     }

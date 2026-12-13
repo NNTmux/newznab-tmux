@@ -84,7 +84,7 @@ class ReleasesFixNamesGroup extends Command
         $nntp = null;
         $nzbcontents = null;
         $connectionAttempted = false;
-        $par2Processor = function (object $release) use (&$connectionAttempted, &$nntp, &$nzbcontents): bool {
+        $par2Processor = function (object $release) use (&$connectionAttempted, &$nntp, &$nzbcontents): ?bool {
             if (! $connectionAttempted) {
                 $connectionAttempted = true;
                 $nntp = app(NNTPService::class);
@@ -107,11 +107,10 @@ class ReleasesFixNamesGroup extends Command
                 }
             }
 
-            return $nzbcontents !== null && $nzbcontents->checkPar2(
+            return $nzbcontents?->lookupPar2(
                 $release->guid,
                 $release->releases_id,
                 $release->groups_id,
-                1,
                 1
             );
         };
