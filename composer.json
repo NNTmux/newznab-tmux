@@ -76,7 +76,6 @@
     },
     "require-dev": {
         "barryvdh/laravel-ide-helper": "^3.7",
-        "driftingly/rector-laravel": "^2.0",
         "ergebnis/composer-normalize": "^2.30",
         "fakerphp/faker": "^1.23",
         "larastan/larastan": "^3.9",
