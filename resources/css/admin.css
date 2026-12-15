@@ -1,0 +1,261 @@
+/* The sidebar changes how much room the page has independently of the viewport. */
+.admin-workspace {
+    container: workspace / inline-size;
+    color: var(--ui-fg);
+    scroll-padding-block: 1rem 6rem;
+}
+
+.admin-workspace > .space-y-6 > :not(:last-child) {
+    margin-block-end: 1rem;
+}
+
+.admin-workspace .admin-page-header {
+    margin-block-end: 1.25rem;
+}
+.admin-workspace .admin-page-header__actions :is(a, button) {
+    @apply inline-flex min-h-11 items-center justify-center rounded-control text-sm font-semibold;
+}
+
+.admin-workspace :is(a, button, summary, input, select, textarea):focus-visible {
+    outline: 2px solid var(--color-primary-500);
+    outline-offset: 2px;
+}
+
+.admin-workspace .admin-card {
+    @apply min-w-0 rounded-2xl border-line bg-surface text-sm shadow-sm;
+    overflow-wrap: break-word;
+}
+.admin-card > :is(div, form, section, nav):first-child {
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+}
+.admin-card > :is(div, form, section, nav):last-child {
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
+}
+.admin-workspace .admin-card :is(h2, h3):not(dialog *) {
+    @apply text-base font-semibold tracking-tight;
+}
+
+.admin-workspace .grid:has(> .admin-stat-card):not(.dashboard-overview) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: 0.75rem;
+}
+.admin-workspace .admin-stat-card > p {
+    @apply mt-2 text-xs leading-5;
+}
+
+/* Keep spacing for controls with leading icons, file pickers and custom toggles. */
+.admin-workspace :is(.admin-card, .admin-settings-tools, .admin-filters) :is(
+    input:not([type=checkbox], [type=radio], [type=hidden], [type=file], [type=range], [type=color]),
+    select, textarea
+):not(.tox *) {
+    @apply min-h-11 min-w-0 max-w-full rounded-control border-line bg-surface text-sm text-fg shadow-none;
+}
+.admin-workspace :is(.admin-card, .admin-settings-tools, .admin-filters) select {
+    padding-inline-end: 2rem;
+}
+.admin-workspace .admin-card :is(input, textarea, select)[aria-invalid=true] {
+    border-color: var(--color-danger-500);
+}
+.admin-workspace .admin-card :is(input, textarea, select):disabled {
+    @apply cursor-not-allowed bg-surface-sunken text-fg-muted;
+}
+.admin-workspace .admin-card :is(input[type=radio], input[type=checkbox]):not(.sr-only) {
+    @apply size-4 shrink-0 cursor-pointer;
+}
+.admin-workspace .admin-card label {
+    @apply text-sm font-medium;
+}
+.admin-workspace .admin-card :is(.grid, .flex) > :is(div, section, fieldset, form) {
+    min-width: 0;
+}
+.admin-workspace .admin-card :is(button, a):is(.bg-accent, .bg-gray-200, .bg-gray-600, .bg-success-600):not(.hidden, table *) {
+    @apply inline-flex min-h-11 items-center justify-center gap-1 rounded-control text-sm font-semibold;
+}
+
+.admin-workspace :is(.admin-filters, .admin-toolbar, .admin-pagination) {
+    @apply min-w-0 border-line bg-surface;
+}
+.admin-workspace .admin-filters form[role=search] > div {
+    @apply shrink-0;
+}
+.admin-workspace .admin-filters form > .grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 0.875rem;
+}
+.admin-toolbar > div > .grid:only-child {
+    width: 100%;
+}
+
+.admin-settings-tools {
+    @apply flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface p-4 shadow-sm;
+}
+.admin-settings-tools input { flex: 1 1 16rem; }
+.admin-settings-tools select { flex: 0 1 18rem; }
+.admin-workspace .settings-page__domain-nav a {
+    @apply min-h-9 px-3 py-1.5;
+}
+.admin-workspace .settings-page__form section > h2 {
+    @apply mb-4 border-b border-line pb-3;
+    scroll-margin-top: 1rem;
+}
+.admin-workspace .admin-form-actions {
+    @apply sticky bottom-0 z-10 mt-5 flex flex-wrap items-center justify-end gap-2 rounded-xl border border-line bg-surface p-3 shadow-lg;
+}
+.admin-card > .admin-form-actions:last-child {
+    @apply mt-0 rounded-t-none border-x-0 border-b-0;
+}
+
+/* Tables remain scrollable when scripts are disabled. Wide action columns stay within reach. */
+.admin-workspace .admin-data-table-wrap {
+    container: records / inline-size;
+    @apply min-w-0 max-w-full border-line bg-surface shadow-none;
+}
+.admin-card > .admin-data-table-wrap {
+    @apply rounded-none border-x-0 border-b-0;
+}
+.admin-card > .admin-data-table-wrap:first-child {
+    @apply rounded-t-2xl border-t-0;
+}
+.admin-card > .admin-data-table-wrap:last-child {
+    @apply rounded-b-2xl;
+}
+.admin-data-table-wrap:has(th:nth-child(11)) {
+    --many-columns: true;
+}
+.admin-workspace .admin-records .rounded-full {
+    overflow-wrap: normal;
+}
+.admin-workspace .admin-data-table__head a:hover {
+    @apply text-white underline;
+}
+.admin-workspace .admin-data-table-wrap > table > tbody > tr > td {
+    @apply px-3 py-4 align-middle text-sm;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.admin-workspace .admin-data-table-wrap > table > .admin-rows-dense > tr > td {
+    padding-block: 0.75rem;
+}
+.admin-workspace .admin-data-table-wrap > table > tbody > tr > td[colspan] {
+    padding-block: 2rem;
+}
+.admin-workspace .admin-data-table-wrap tr:has(td input[type=checkbox]:checked) {
+    background-color: color-mix(in srgb, var(--color-primary-500) 9%, var(--ui-surface)) !important;
+}
+.admin-workspace .admin-rows-striped tr:nth-child(even):not(:hover) {
+    background-color: var(--ui-surface-sunken) !important;
+}
+.admin-workspace .admin-row-actions {
+    position: sticky;
+    inset-inline-end: 0;
+    background-color: inherit;
+}
+.admin-workspace td.admin-row-actions {
+    width: 1%;
+    white-space: nowrap;
+}
+.admin-workspace .admin-row-actions :is(a, button):is([aria-label], [title]):has(> i:only-child):not([class*="bg-"]) {
+    @apply inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-line bg-surface px-2 text-xs font-semibold hover:bg-surface-hover;
+}
+.admin-workspace .admin-row-actions .flex {
+    @apply items-center gap-1.5;
+}
+
+/* Only simple one-header tables are converted. The real headers and controls remain in the DOM. */
+@container records (width < 48rem) or ((width < 76rem) and style(--many-columns: true)) {
+    .admin-workspace .admin-records,
+    .admin-workspace .admin-records > :is(thead, tbody) {
+        display: block;
+        width: 100%;
+    }
+    .admin-workspace .admin-records > thead > tr {
+        @apply flex flex-wrap items-center;
+        background-color: var(--ui-popover);
+    }
+    .admin-workspace .admin-records > thead th:not(:has(a, button, input, select)) {
+        @apply sr-only p-0;
+        position: absolute;
+        inset-inline-start: 0;
+        margin: 0;
+    }
+    .admin-workspace .admin-records > thead th:has(a, button, input, select) {
+        @apply flex min-h-11 w-auto items-center gap-2 px-3 py-1;
+    }
+    .admin-workspace .admin-records > thead th:has(input[type=checkbox])::after {
+        content: "Select page";
+    }
+    .admin-workspace .admin-records > tbody > tr:not([hidden], .hidden) {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
+        @apply gap-x-4 gap-y-3 p-4;
+    }
+    .admin-workspace .admin-data-table-wrap > .admin-records > tbody > tr > td {
+        @apply static block w-auto min-w-0 max-w-full p-0 text-left;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .admin-records > tbody > tr > td[data-column-label]:not([data-column-label=""])::before {
+        content: attr(data-column-label);
+        @apply mb-0.5 block text-xs font-medium text-fg-muted;
+    }
+    .admin-records :is(td[colspan], td.admin-row-actions, td:has(.truncate, .line-clamp-2)) {
+        grid-column: 1 / -1;
+    }
+    .admin-workspace .admin-records > tbody > tr:has(> td:first-child > input[type=checkbox]) {
+        position: relative;
+        padding-inline-start: 3rem;
+    }
+    .admin-workspace .admin-records > tbody > tr > td:first-child:has(> input[type=checkbox]) {
+        position: absolute;
+        inset-block-start: 1rem;
+        inset-inline-start: 1rem;
+    }
+    .admin-workspace .admin-records > tbody > tr > td:first-child:has(> input[type=checkbox])::before {
+        display: none;
+    }
+    .admin-workspace .admin-records .admin-row-actions .flex {
+        @apply flex-wrap justify-start;
+    }
+    .admin-workspace .admin-records .admin-row-actions :is(a, button):has(> i:only-child) {
+        @apply min-h-11 min-w-11;
+    }
+    .admin-workspace .admin-records td :is(.truncate, .whitespace-nowrap) {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+}
+
+@container workspace (width < 48rem) {
+    .admin-workspace .admin-page-header__actions { width: 100%; }
+    .admin-workspace .admin-page-header__actions :is(a, button) { @apply px-3 text-sm; }
+    .admin-workspace .admin-card > :is(.p-6, .px-6), .admin-workspace .admin-card.p-5 {
+        padding-inline: 1rem;
+    }
+    .admin-workspace .admin-card .grid.grid-cols-1:not(.grid-cols-2) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .admin-workspace .admin-card .grid.grid-cols-1 > :is(div, section, fieldset) {
+        grid-column: auto;
+    }
+    .admin-workspace .admin-filters > form.flex { @apply flex-wrap; }
+    .admin-workspace .admin-filters > form.flex > .flex-1 { flex-basis: 100%; }
+    .admin-workspace .admin-card .flex:has(> button, > a):not(table *, .tox *) {
+        flex-wrap: wrap;
+    }
+    .admin-settings-tools select { flex-grow: 1; }
+    .admin-workspace .settings-page__domain-nav { gap: 0.25rem; }
+    .admin-workspace .settings-page__domain-nav a { @apply px-2 text-xs; }
+    .admin-workspace .settings-page__action-bar p { @apply text-xs; }
+}
+
+.admin-tabs {
+    @apply flex flex-wrap items-center gap-1 rounded-2xl border border-line bg-surface p-2 shadow-sm;
+}
+.admin-tabs a {
+    @apply inline-flex min-h-9 items-center rounded-lg px-3 text-sm font-medium hover:bg-surface-hover;
+}
+.admin-tabs a[aria-current=page] {
+    @apply bg-accent text-on-accent;
+}

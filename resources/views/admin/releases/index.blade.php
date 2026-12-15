@@ -4,22 +4,19 @@
 <div x-data="adminReleaseList" class="space-y-6">
     <x-admin.page-header :title="$title" icon="fas fa-list" />
     <x-admin.card>
-
-
-
         <x-admin.filter-panel>
             <form method="GET" action="{{ route('admin.release-list') }}" class="flex flex-col sm:flex-row gap-2">
                 <div class="relative flex-1">
                     <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                         <i class="fas fa-search text-gray-400" aria-hidden="true"></i>
                     </div>
-                    <input type="text"
+                    <input type="search" aria-label="Search releases"
                            name="search"
                            value="{{ request('search') }}"
                            placeholder="Search by release name..."
                            class="pl-10 w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 dark:bg-gray-700 dark:text-white">
                 </div>
-                <select name="category_id"
+                <select name="category_id" aria-label="Filter by category"
                         class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 dark:bg-gray-700 dark:text-white sm:min-w-[220px]">
                     @foreach($catlist as $catId => $catTitle)
                         <option value="{{ $catId }}" {{ (int) request('category_id', -1) === (int) $catId ? 'selected' : '' }}>
@@ -63,7 +60,7 @@
                         </span>
                     </div>
                     <div class="flex flex-wrap items-center gap-3">
-                        <select name="categories_id"
+                        <select name="categories_id" aria-label="New category for selected releases"
                                 class="text-sm border-gray-300 dark:border-gray-600 rounded-lg focus:ring-primary-500 focus:border-primary-500 dark:bg-gray-700 dark:text-gray-200 min-w-[200px]">
                             @foreach($catlist as $catId => $catTitle)
                                 @if((int) $catId > 0)
@@ -95,7 +92,7 @@
                 @foreach($releaselist as $release)
                     <tr class="hover:bg-gray-50 dark:hover:bg-gray-700">
                         <td class="px-6 py-4 whitespace-nowrap">
-                            <input aria-label="Select item" type="checkbox"
+                            <input aria-label="Select release {{ $release->id }}" type="checkbox"
                                    form="bulk-category-form"
                                    name="guids[]"
                                    value="{{ $release->guid }}"

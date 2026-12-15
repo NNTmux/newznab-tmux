@@ -3,32 +3,14 @@
 @section('content')
 <div x-data="adminReleaseReports">
     <div class="space-y-6">
-    <x-admin.page-header :title="$title" icon="fas fa-flag" subtitle="Manage release reports submitted by users.">
-        <x-slot:actions>
-            <div class="flex flex-wrap gap-2">
-                <a href="{{ route('admin.release-reports', ['status' => 'pending']) }}"
-                   class="px-3 py-1.5 rounded-full text-sm font-medium transition {{ $status === 'pending' ? 'bg-warning-500 text-white' : 'bg-warning-100 dark:bg-warning-900 text-warning-800 dark:text-warning-200 hover:bg-warning-200 dark:hover:bg-warning-800' }}">
-                    <i aria-hidden="true" class="fas fa-clock mr-1"></i> Pending ({{ $statusCounts['pending'] }})
-                </a>
-                <a href="{{ route('admin.release-reports', ['status' => 'reviewed']) }}"
-                   class="px-3 py-1.5 rounded-full text-sm font-medium transition {{ $status === 'reviewed' ? 'bg-primary-500 text-white' : 'bg-primary-100 dark:bg-primary-900 text-primary-800 dark:text-primary-200 hover:bg-primary-200 dark:hover:bg-primary-800' }}">
-                    <i aria-hidden="true" class="fas fa-eye mr-1"></i> Reviewed ({{ $statusCounts['reviewed'] }})
-                </a>
-                <a href="{{ route('admin.release-reports', ['status' => 'resolved']) }}"
-                   class="px-3 py-1.5 rounded-full text-sm font-medium transition {{ $status === 'resolved' ? 'bg-success-500 text-white' : 'bg-success-100 dark:bg-success-900 text-success-800 dark:text-success-200 hover:bg-success-200 dark:hover:bg-success-800' }}">
-                    <i aria-hidden="true" class="fas fa-check mr-1"></i> Resolved ({{ $statusCounts['resolved'] }})
-                </a>
-                <a href="{{ route('admin.release-reports', ['status' => 'dismissed']) }}"
-                   class="px-3 py-1.5 rounded-full text-sm font-medium transition {{ $status === 'dismissed' ? 'bg-gray-500 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600' }}">
-                    <i aria-hidden="true" class="fas fa-ban mr-1"></i> Dismissed ({{ $statusCounts['dismissed'] }})
-                </a>
-                <a href="{{ route('admin.release-reports', ['status' => 'all']) }}"
-                   class="px-3 py-1.5 rounded-full text-sm font-medium transition {{ $status === 'all' ? 'bg-purple-500 text-white' : 'bg-purple-100 dark:bg-purple-900 text-purple-800 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800' }}">
-                    <i aria-hidden="true" class="fas fa-list mr-1"></i> All ({{ $statusCounts['total'] }})
-                </a>
-            </div>
-        </x-slot:actions>
-    </x-admin.page-header>
+    <x-admin.page-header :title="$title" icon="fas fa-flag" subtitle="Manage release reports submitted by users." />
+    <nav class="admin-tabs" aria-label="Report status">
+        @foreach (['pending', 'reviewed', 'resolved', 'dismissed', 'all'] as $state)
+            <a href="{{ route('admin.release-reports', ['status' => $state]) }}" @if($status === $state) aria-current="page" @endif>
+                {{ ucfirst($state) }} ({{ $statusCounts[$state === 'all' ? 'total' : $state] }})
+            </a>
+        @endforeach
+    </nav>
     <x-admin.card>
 
         <!-- Reports Table -->

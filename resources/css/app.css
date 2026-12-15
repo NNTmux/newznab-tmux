@@ -588,6 +588,7 @@
 
 /* Import custom CSP-safe styles */
 @import './csp-safe.css';
+@import './admin.css';
 
 /* Alpine.js x-cloak - hide elements until Alpine initializes */
 [x-cloak] {
@@ -1181,26 +1182,9 @@ dialog.app-modal::backdrop {
     border-color: var(--ui-border);
 }
 
-.admin-stat-card {
-    background-image: linear-gradient(145deg, color-mix(in srgb, var(--color-primary-50) 42%, transparent), transparent 58%);
-}
-
-.dark .admin-stat-card {
-    background-image: linear-gradient(145deg, color-mix(in srgb, var(--color-primary-950) 24%, transparent), transparent 58%);
-}
-
-.admin-data-table-wrap {
-    border-radius: 0.875rem;
-    background-color: var(--ui-surface);
-    box-shadow: 0 10px 32px -26px rgb(15 23 42 / 0.55);
-}
-
-.dark .admin-data-table-wrap {
-    box-shadow: 0 12px 34px -24px rgb(0 0 0 / 0.8);
-}
-
 .admin-data-table__head th {
-    background-image: linear-gradient(180deg, color-mix(in srgb, var(--ui-popover) 94%, white), var(--ui-popover));
+    @apply px-3 py-3 text-slate-100;
+    overflow-wrap: normal;
 }
 
 /* Dashboard grids follow the available space when the navigation rail changes width. */
@@ -1467,20 +1451,17 @@ dialog.app-modal::backdrop {
 
 .catalog-results-toolbar,
 .catalog-release-row,
-.admin-card,
 .admin-stat-card {
     transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
 
 .catalog-release-row:hover,
-.admin-card:hover,
 .admin-stat-card:hover {
     border-color: color-mix(in srgb, var(--color-primary-500) 30%, var(--ui-border));
     box-shadow: 0 14px 34px -28px rgb(15 23 42 / 0.55);
 }
 
 .dark .catalog-release-row:hover,
-.dark .admin-card:hover,
 .dark .admin-stat-card:hover {
     border-color: color-mix(in srgb, var(--color-primary-400) 34%, var(--ui-border));
     box-shadow: 0 16px 36px -26px rgb(0 0 0 / 0.78);

@@ -15,7 +15,8 @@ Alpine.data('periodFilter', (initialShowCustom) => ({
             this.showCustom = true;
         } else {
             this.showCustom = false;
-            this.$refs.periodForm.submit();
+            // Exclude custom dates before submitting a preset. Explicit dates take precedence.
+            this.$nextTick(() => this.$refs.periodForm.submit());
         }
     }
 }));

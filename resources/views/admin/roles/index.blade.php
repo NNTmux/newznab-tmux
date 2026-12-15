@@ -4,9 +4,7 @@
 <div class="space-y-6">
     <x-admin.page-header :title="$title" icon="fas fa-user-shield">
         <x-slot:actions>
-            <a href="{{ url('admin/role-add') }}" class="px-4 py-2 bg-accent dark:bg-accent-hover text-white rounded-lg hover:bg-accent-hover dark:hover:bg-primary-800">
-                <i aria-hidden="true" class="fas fa-plus mr-2"></i>Add New Role
-            </a>
+            <x-admin.button :href="url('admin/role-add')" icon="fas fa-plus">Add New Role</x-admin.button>
         </x-slot:actions>
     </x-admin.page-header>
     <x-admin.card>

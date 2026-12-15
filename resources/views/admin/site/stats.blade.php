@@ -151,29 +151,25 @@
         @if($report['downloads'] !== [])
             <section class="{{ $panel }}" aria-labelledby="stats-downloads">
                 <h2 id="stats-downloads" class="{{ $panelTitle }}"><i aria-hidden="true" class="fas fa-download text-link dark:text-primary-400"></i> Most downloaded releases</h2>
-                <div class="mt-3 overflow-x-auto">
-                    <table class="w-full text-sm">
-                        <thead>
-                            <tr class="border-b border-line">
-                                <x-admin.th width="10">#</x-admin.th>
-                                <x-admin.th>Release</x-admin.th>
-                                <x-admin.th>Added</x-admin.th>
-                                <x-admin.th align="right">Grabs</x-admin.th>
+                <div class="mt-3">
+                    <x-admin.data-table>
+                        <x-slot:head>
+                            <x-admin.th width="10">#</x-admin.th>
+                            <x-admin.th>Release</x-admin.th>
+                            <x-admin.th>Added</x-admin.th>
+                            <x-admin.th align="right">Grabs</x-admin.th>
+                        </x-slot:head>
+                        @foreach($report['downloads'] as $download)
+                            <tr>
+                                <td class="px-4 py-2 tabular-nums text-fg-muted">{{ $loop->iteration }}</td>
+                                <td class="max-w-0 px-4 py-2">
+                                    <a href="{{ url('/details/'.$download['guid']) }}" class="block truncate text-link hover:underline dark:text-primary-400" title="{{ $download['searchname'] }}">{{ $download['searchname'] }}</a>
+                                </td>
+                                <td class="whitespace-nowrap px-4 py-2 text-fg-muted">{{ $download['adddate'] ? userDateDiffForHumans($download['adddate']) : '—' }}</td>
+                                <td class="px-4 py-2 text-right font-semibold tabular-nums text-fg">{{ number_format($download['grabs']) }}</td>
                             </tr>
-                        </thead>
-                        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-                            @foreach($report['downloads'] as $download)
-                                <tr>
-                                    <td class="px-4 py-2 tabular-nums text-fg-muted">{{ $loop->iteration }}</td>
-                                    <td class="max-w-0 px-4 py-2">
-                                        <a href="{{ url('/details/'.$download['guid']) }}" class="block truncate text-link hover:underline dark:text-primary-400" title="{{ $download['searchname'] }}">{{ $download['searchname'] }}</a>
-                                    </td>
-                                    <td class="whitespace-nowrap px-4 py-2 text-fg-muted">{{ $download['adddate'] ? userDateDiffForHumans($download['adddate']) : '—' }}</td>
-                                    <td class="px-4 py-2 text-right font-semibold tabular-nums text-fg">{{ number_format($download['grabs']) }}</td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
+                        @endforeach
+                    </x-admin.data-table>
                 </div>
             </section>
         @endif

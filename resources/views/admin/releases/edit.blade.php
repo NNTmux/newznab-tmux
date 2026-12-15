@@ -10,9 +10,7 @@
         </x-slot:actions>
     </x-admin.page-header>
 
-
-
-    <div class="bg-white dark:bg-gray-800 rounded-lg shadow-md p-6">
+    <x-admin.card class="p-4 sm:p-5">
         <form action="{{ route('admin.release-edit') }}" method="POST">
             @csrf
             <x-form-errors class="mb-6" />
@@ -187,22 +185,14 @@
             </div>
 
             <!-- Action Buttons -->
-            <div class="mt-6 flex gap-3">
-                <button type="submit" class="px-6 py-2 bg-accent dark:bg-accent-hover text-white rounded-lg hover:bg-accent-hover dark:hover:bg-primary-800 transition inline-flex items-center">
-                    <i aria-hidden="true" class="fas fa-save mr-2"></i> Save Changes
-                </button>
-                <a href="{{ route('admin.release-list') }}" class="px-6 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-300 transition inline-flex items-center">
-                    <i aria-hidden="true" class="fas fa-times mr-2"></i> Cancel
-                </a>
-                <a href="{{ url('/details/' . ($release->guid ?? $release['guid'] ?? '')) }}" class="px-6 py-2 bg-success-600 dark:bg-success-700 text-white rounded-lg hover:bg-success-700 dark:hover:bg-success-800 transition inline-flex items-center">
-                    <i aria-hidden="true" class="fas fa-eye mr-2"></i> View Release
-                </a>
-            </div>
+            <x-admin.form-actions :cancel="route('admin.release-list')">
+                <x-admin.button :href="url('/details/' . ($release->guid ?? $release['guid'] ?? ''))" tone="gray" icon="fas fa-eye">View Release</x-admin.button>
+            </x-admin.form-actions>
         </form>
-    </div>
+    </x-admin.card>
 
     <!-- Additional Info -->
-    <div class="bg-gray-50 dark:bg-gray-900 rounded-lg p-4 mt-6">
+    <x-admin.card class="p-4 sm:p-5">
         <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-200 mb-3">Release Information</h3>
         <dl class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
             <div>
@@ -236,6 +226,6 @@
                 </dd>
             </div>
         </dl>
-    </div>
+    </x-admin.card>
 </div>
 @endsection

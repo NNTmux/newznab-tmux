@@ -118,7 +118,7 @@
             </header>
 
             <!-- Page Content - Scrollable Area -->
-            <main id="main-content" class="app-view-stack app-view-stack--admin layout-main flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6" data-scroll-container tabindex="-1">
+            <main id="main-content" x-data="adminTables" class="app-view-stack app-view-stack--admin admin-workspace layout-main flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6" data-scroll-container tabindex="-1">
                 {{-- Flash messages are shown as toasts (partials.toast-notifications). --}}
 
                 @yield('content')

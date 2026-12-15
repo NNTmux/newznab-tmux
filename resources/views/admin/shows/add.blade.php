@@ -124,14 +124,7 @@
                  class="mt-4 p-3 bg-danger-50 dark:bg-danger-900 border border-danger-200 dark:border-danger-700 rounded-lg text-sm text-danger-700 dark:text-danger-200"
                  x-text="previewError"></div>
 
-            <div class="mt-6 flex gap-3">
-                <button type="submit" class="px-6 py-2 bg-accent dark:bg-accent-hover text-white rounded-lg hover:bg-accent-hover">
-                    <i aria-hidden="true" class="fas fa-plus mr-2"></i>Add TV Show
-                </button>
-                <a href="{{ url('admin/show-list') }}" class="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700">
-                    <i aria-hidden="true" class="fas fa-times mr-2"></i>Cancel
-                </a>
-            </div>
+            <x-admin.form-actions :cancel="url('admin/show-list')" submit="Add TV Show" />
         </form>
     </x-admin.card>
 </div>

@@ -110,15 +110,7 @@
                 </div>
 
                 <!-- Form Actions -->
-                <div class="flex justify-between items-center pt-6 border-t border-gray-200 dark:border-gray-700">
-                    <a href="{{ url('/admin/category-list') }}"
-                       class="px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 transition">
-                        <i aria-hidden="true" class="fas fa-times mr-2"></i>Cancel
-                    </a>
-                    <button type="submit" class="px-4 py-2 bg-success-600 dark:bg-success-700 text-white rounded-lg hover:bg-success-700 dark:hover:bg-success-800 transition">
-                        <i aria-hidden="true" class="fas fa-save mr-2"></i>{{ $isCreate ?? false ? 'Create Category' : 'Save Changes' }}
-                    </button>
-                </div>
+                <x-admin.form-actions :cancel="url('/admin/category-list')" :submit="($isCreate ?? false) ? 'Create Category' : 'Save Changes'" />
             </form>
         </div>
     </x-admin.card>

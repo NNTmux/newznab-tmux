@@ -8,10 +8,10 @@
             <x-admin.button :href="url('admin/user-role-history')" tone="gray" icon="fas fa-arrow-left">Back to All</x-admin.button>
         </x-slot:actions>
     </x-admin.page-header>
-    <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
+    <x-admin.card>
 
         <!-- User Info -->
-        <div class="px-6 py-4 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
+        <x-admin.filter-panel>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                     <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Username</label>
@@ -51,7 +51,7 @@
                     </div>
                 </div>
             @endif
-        </div>
+        </x-admin.filter-panel>
 
         <!-- History Table -->
         <x-admin.data-table>
@@ -148,6 +148,6 @@
 
         <!-- Pagination -->
         <x-admin.pagination :paginator="$history" />
-    </div>
+    </x-admin.card>
 </div>
 @endsection

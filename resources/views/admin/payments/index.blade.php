@@ -132,40 +132,36 @@
             @foreach(['plans' => ['By plan', 'fas fa-tags', 'Plan', 'bg-primary-500'], 'coins' => ['By coin', 'fas fa-bitcoin-sign', 'Coin', 'bg-violet-500']] as $key => [$heading, $icon, $column, $barColor])
                 <section class="{{ $panel }}" aria-labelledby="payments-{{ $key }}">
                     <h2 id="payments-{{ $key }}" class="{{ $panelTitle }}"><i aria-hidden="true" class="{{ $icon }} text-link dark:text-primary-400"></i> {{ $heading }}</h2>
-                    <div class="mt-4 overflow-x-auto">
-                        <table class="min-w-full text-sm">
-                            <thead>
-                                <tr>
-                                    <x-admin.th>{{ $column }}</x-admin.th>
-                                    <x-admin.th align="right">Payments</x-admin.th>
+                    <div class="mt-4">
+                        <x-admin.data-table>
+                            <x-slot:head>
+                                <x-admin.th>{{ $column }}</x-admin.th>
+                                <x-admin.th align="right">Payments</x-admin.th>
+                                @if($key === 'coins')
+                                    <x-admin.th align="right">Received</x-admin.th>
+                                @endif
+                                <x-admin.th align="right">Revenue</x-admin.th>
+                                <x-admin.th width="40">Share</x-admin.th>
+                            </x-slot:head>
+                            @foreach($report[$key] as $row)
+                                <tr class="border-t border-gray-100 dark:border-gray-700">
+                                    <td class="px-4 py-2 font-medium text-fg">
+                                        <a href="{{ request()->fullUrlWithQuery([$key === 'plans' ? 'plan' : 'coin' => $row['label'], 'page' => null]) }}" class="hover:underline">{{ $row['label'] }}</a>
+                                    </td>
+                                    <td class="px-4 py-2 text-right tabular-nums text-fg">{{ number_format($row['payments']) }}</td>
                                     @if($key === 'coins')
-                                        <x-admin.th align="right">Received</x-admin.th>
+                                        <td class="px-4 py-2 text-right tabular-nums text-fg-muted">{{ $coinAmount($row['received']) }}</td>
                                     @endif
-                                    <x-admin.th align="right">Revenue</x-admin.th>
-                                    <x-admin.th width="40">Share</x-admin.th>
+                                    <td class="px-4 py-2 text-right font-semibold tabular-nums text-fg">{{ $amount($row['revenue']) }}</td>
+                                    <td class="px-4 py-2">
+                                        <span class="flex items-center gap-2">
+                                            <span aria-hidden="true" class="{{ $barTrack }}"><span class="block h-full rounded-full {{ $barColor }}" style="width: {{ $row['share'] }}%"></span></span>
+                                            <span class="w-12 text-right text-xs tabular-nums text-fg-muted">{{ $row['share'] }}%</span>
+                                        </span>
+                                    </td>
                                 </tr>
-                            </thead>
-                            <tbody>
-                                @foreach($report[$key] as $row)
-                                    <tr class="border-t border-gray-100 dark:border-gray-700">
-                                        <td class="px-4 py-2 font-medium text-fg">
-                                            <a href="{{ request()->fullUrlWithQuery([$key === 'plans' ? 'plan' : 'coin' => $row['label'], 'page' => null]) }}" class="hover:underline">{{ $row['label'] }}</a>
-                                        </td>
-                                        <td class="px-4 py-2 text-right tabular-nums text-fg">{{ number_format($row['payments']) }}</td>
-                                        @if($key === 'coins')
-                                            <td class="px-4 py-2 text-right tabular-nums text-fg-muted">{{ $coinAmount($row['received']) }}</td>
-                                        @endif
-                                        <td class="px-4 py-2 text-right font-semibold tabular-nums text-fg">{{ $amount($row['revenue']) }}</td>
-                                        <td class="px-4 py-2">
-                                            <span class="flex items-center gap-2">
-                                                <span aria-hidden="true" class="{{ $barTrack }}"><span class="block h-full rounded-full {{ $barColor }}" style="width: {{ $row['share'] }}%"></span></span>
-                                                <span class="w-12 text-right text-xs tabular-nums text-fg-muted">{{ $row['share'] }}%</span>
-                                            </span>
-                                        </td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
+                            @endforeach
+                        </x-admin.data-table>
                     </div>
                 </section>
             @endforeach
@@ -189,68 +185,6 @@
                         <input type="text" name="email" id="filter-email" value="{{ $filters['email'] }}" placeholder="Contains…" class="{{ $field }}">
                     </div>
                     <div>
-                        <label for="filter-plan" class="{{ $fieldLabel }}">Plan</label>
-                        <select name="plan" id="filter-plan" class="{{ $field }}">
-                            <option value="">All plans</option>
-                            @foreach($options['plans'] as $plan)
-                                <option value="{{ $plan }}" @selected($filters['plan'] === $plan)>{{ $plan }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div>
-                        <label for="filter-coin" class="{{ $fieldLabel }}">Coin</label>
-                        <select name="coin" id="filter-coin" class="{{ $field }}">
-                            <option value="">All coins</option>
-                            @foreach($options['coins'] as $coin)
-                                <option value="{{ $coin }}" @selected(strcasecmp($filters['coin'], $coin) === 0)>{{ $coin }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div>
-                        <label for="filter-invoice-status" class="{{ $fieldLabel }}">State</label>
-                        <select name="invoice_status" id="filter-invoice-status" class="{{ $field }}">
-                            <option value="">All states</option>
-                            @foreach($stateBadges as $state => $badge)
-                                <option value="{{ $state }}" @selected($filters['invoice_status'] === $state)>{{ $badge['label'] }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    @if(count($options['payment_statuses']) > 1)
-                        <div>
-                            <label for="filter-payment-status" class="{{ $fieldLabel }}">Payment status</label>
-                            <select name="payment_status" id="filter-payment-status" class="{{ $field }}">
-                                <option value="">All</option>
-                                @foreach($options['payment_statuses'] as $paymentStatus)
-                                    <option value="{{ $paymentStatus }}" @selected($filters['payment_status'] === $paymentStatus)>{{ $paymentStatus }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-                    @endif
-                    <div>
-                        <label for="filter-payer" class="{{ $fieldLabel }}">Payer type</label>
-                        <select name="payer" id="filter-payer" class="{{ $field }}">
-                            <option value="">All payers</option>
-                            <option value="returning" @selected($filters['payer'] === 'returning')>Returning</option>
-                            <option value="first_time" @selected($filters['payer'] === 'first_time')>First payment</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label for="filter-account" class="{{ $fieldLabel }}">Account</label>
-                        <select name="account" id="filter-account" class="{{ $field }}">
-                            <option value="">Any</option>
-                            <option value="linked" @selected($filters['account'] === 'linked')>Has a user account</option>
-                            <option value="missing" @selected($filters['account'] === 'missing')>No user account</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label for="filter-amount-min" class="{{ $fieldLabel }}">Min amount</label>
-                        <input type="number" min="0" step="any" name="amount_min" id="filter-amount-min" value="{{ $filters['amount_min'] }}" class="{{ $field }}">
-                    </div>
-                    <div>
-                        <label for="filter-amount-max" class="{{ $fieldLabel }}">Max amount</label>
-                        <input type="number" min="0" step="any" name="amount_max" id="filter-amount-max" value="{{ $filters['amount_max'] }}" class="{{ $field }}">
-                    </div>
-                    <div>
                         <label for="filter-period" class="{{ $fieldLabel }}">Period</label>
                         <select name="period" id="filter-period" class="{{ $field }}" @change="onPeriodChange()">
                             @foreach($periods as $value => $label)
@@ -260,13 +194,80 @@
                     </div>
                     <div x-show="showCustom" x-cloak>
                         <label for="filter-start-date" class="{{ $fieldLabel }}">From date</label>
-                        <input type="date" name="start_date" id="filter-start-date" value="{{ $period === 'custom' ? $filters['start_date'] : '' }}" class="{{ $field }}">
+                        <input type="date" :disabled="!showCustom" name="start_date" id="filter-start-date" value="{{ $period === 'custom' ? $filters['start_date'] : '' }}" class="{{ $field }}">
                     </div>
                     <div x-show="showCustom" x-cloak>
                         <label for="filter-end-date" class="{{ $fieldLabel }}">To date</label>
-                        <input type="date" name="end_date" id="filter-end-date" value="{{ $period === 'custom' ? $filters['end_date'] : '' }}" class="{{ $field }}">
+                        <input type="date" :disabled="!showCustom" name="end_date" id="filter-end-date" value="{{ $period === 'custom' ? $filters['end_date'] : '' }}" class="{{ $field }}">
                     </div>
                 </div>
+                <details class="mt-3" @if(request()->anyFilled(['plan', 'coin', 'invoice_status', 'payment_status', 'payer', 'account', 'amount_min', 'amount_max'])) open @endif>
+                    <summary class="w-fit cursor-pointer font-semibold text-link">More filters</summary>
+                    <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+                        <div>
+                            <label for="filter-plan" class="{{ $fieldLabel }}">Plan</label>
+                            <select name="plan" id="filter-plan" class="{{ $field }}">
+                                <option value="">All plans</option>
+                                @foreach($options['plans'] as $plan)
+                                    <option value="{{ $plan }}" @selected($filters['plan'] === $plan)>{{ $plan }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label for="filter-coin" class="{{ $fieldLabel }}">Coin</label>
+                            <select name="coin" id="filter-coin" class="{{ $field }}">
+                                <option value="">All coins</option>
+                                @foreach($options['coins'] as $coin)
+                                    <option value="{{ $coin }}" @selected(strcasecmp($filters['coin'], $coin) === 0)>{{ $coin }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label for="filter-invoice-status" class="{{ $fieldLabel }}">State</label>
+                            <select name="invoice_status" id="filter-invoice-status" class="{{ $field }}">
+                                <option value="">All states</option>
+                                @foreach($stateBadges as $state => $badge)
+                                    <option value="{{ $state }}" @selected($filters['invoice_status'] === $state)>{{ $badge['label'] }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        @if(count($options['payment_statuses']) > 1)
+                            <div>
+                                <label for="filter-payment-status" class="{{ $fieldLabel }}">Payment status</label>
+                                <select name="payment_status" id="filter-payment-status" class="{{ $field }}">
+                                    <option value="">All</option>
+                                    @foreach($options['payment_statuses'] as $paymentStatus)
+                                        <option value="{{ $paymentStatus }}" @selected($filters['payment_status'] === $paymentStatus)>{{ $paymentStatus }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        @endif
+                        <div>
+                            <label for="filter-payer" class="{{ $fieldLabel }}">Payer type</label>
+                            <select name="payer" id="filter-payer" class="{{ $field }}">
+                                <option value="">All payers</option>
+                                <option value="returning" @selected($filters['payer'] === 'returning')>Returning</option>
+                                <option value="first_time" @selected($filters['payer'] === 'first_time')>First payment</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="filter-account" class="{{ $fieldLabel }}">Account</label>
+                            <select name="account" id="filter-account" class="{{ $field }}">
+                                <option value="">Any</option>
+                                <option value="linked" @selected($filters['account'] === 'linked')>Has a user account</option>
+                                <option value="missing" @selected($filters['account'] === 'missing')>No user account</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="filter-amount-min" class="{{ $fieldLabel }}">Min amount</label>
+                            <input type="number" min="0" step="any" name="amount_min" id="filter-amount-min" value="{{ $filters['amount_min'] }}" class="{{ $field }}">
+                        </div>
+                        <div>
+                            <label for="filter-amount-max" class="{{ $fieldLabel }}">Max amount</label>
+                            <input type="number" min="0" step="any" name="amount_max" id="filter-amount-max" value="{{ $filters['amount_max'] }}" class="{{ $field }}">
+                        </div>
+                    </div>
+                </details>
                 <div class="mt-4 flex flex-wrap gap-2">
                     <input type="hidden" name="sort" value="{{ $sort }}">
                     <input type="hidden" name="order" value="{{ $order }}">

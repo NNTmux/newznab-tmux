@@ -212,25 +212,15 @@
                                   rows="6"
                                   class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:ring-primary-500 focus:border-primary-500 dark:bg-gray-700 dark:text-white">{{ old('plot', $movie['plot'] ?? $movie->plot ?? '') }}</textarea>
                     </div>
-
-                    <!-- Action Buttons -->
-                    <div class="flex gap-3 pt-4 border-t border-gray-200">
-                        <button type="submit" class="px-6 py-2 bg-accent dark:bg-accent-hover text-white rounded-lg hover:bg-accent-hover">
-                            <i aria-hidden="true" class="fas fa-save mr-2"></i>Save Changes
-                        </button>
-                        <a href="{{ url('admin/movie-list') }}" class="px-6 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700">
-                            <i aria-hidden="true" class="fas fa-times mr-2"></i>Cancel
-                        </a>
-                        <button type="submit"
-                           name="update"
-                           value="1"
-                           class="ml-auto px-6 py-2 bg-success-600 text-white rounded-lg hover:bg-success-700"
-                           data-confirm="This will fetch and update movie data from TMDB. Continue?" data-confirm-type="info" data-confirm-text="Update">
-                            <i aria-hidden="true" class="fas fa-refresh mr-2"></i>Update from TMDB
-                        </button>
-                    </div>
                 </div>
             </div>
+            <x-admin.form-actions :cancel="url('admin/movie-list')">
+                <x-slot:extra>
+                    <x-admin.button type="submit" tone="gray" icon="fas fa-refresh" name="update" value="1"
+                                    data-confirm="This will fetch and update movie data from TMDB. Continue?"
+                                    data-confirm-type="info" data-confirm-text="Update">Update from TMDB</x-admin.button>
+                </x-slot:extra>
+            </x-admin.form-actions>
         </form>
     </x-admin.card>
 </div>

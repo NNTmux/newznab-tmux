@@ -23,7 +23,7 @@
             <x-admin.button :href="$regexEditUrl" icon="fas fa-plus">Add New Regex</x-admin.button>
         </x-slot:actions>
     </x-admin.page-header>
-    <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
+    <x-admin.card>
 
         <!-- Info Alert -->
         <div class="px-6 py-4 bg-info-50 dark:bg-info-900/20 border-b border-info-100 dark:border-info-800">
@@ -46,29 +46,8 @@
 
         <!-- Messages -->
         <div id="message" class="px-6"></div>
-
-        <!-- Search Form -->
-        <div class="px-6 py-4 bg-gray-50 dark:bg-gray-900 border-b border-gray-200">
-            <form name="groupsearch" action="" method="get" class="max-w-md">
-                <label for="group" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Search by Group:</label>
-                <div class="flex gap-2">
-                    <div class="relative flex-1">
-                        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                            <i aria-hidden="true" class="fas fa-search text-gray-400"></i>
-                        </div>
-                        <input id="group"
-                               type="text"
-                               name="group"
-                               value="{{ $group }}"
-                               class="pl-10 w-full px-4 py-2 border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-                               placeholder="Search a group...">
-                    </div>
-                    <button class="px-4 py-2 bg-accent dark:bg-accent-hover text-white rounded-lg hover:bg-accent-hover dark:hover:bg-primary-800" type="submit">
-                        Search
-                    </button>
-                </div>
-            </form>
-        </div>
+        <x-admin.list-search :action="url()->current()" name="group" :value="$group ?? ''"
+                             placeholder="Search by group" label="Search by group" />
 
         <!-- Table -->
         @if($regex && count($regex) > 0)
@@ -182,5 +161,5 @@
                 </div>
             </div>
         </div>
-    </div>
+    </x-admin.card>
 </div>

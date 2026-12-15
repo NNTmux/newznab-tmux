@@ -5,9 +5,6 @@
     <x-admin.page-header :title="$title" icon="fas fa-gamepad" />
     <x-admin.card>
 
-
-
-
         <!-- Edit Game Form -->
         <form method="POST" action="{{ url('admin/game-edit') }}" enctype="multipart/form-data" class="p-6">
             @csrf
@@ -170,14 +167,7 @@
             </div>
 
             <!-- Action Buttons -->
-            <div class="mt-8 flex gap-3 border-t border-gray-200 pt-6">
-                <button type="submit" class="px-6 py-2 bg-accent dark:bg-accent-hover text-white rounded-lg hover:bg-accent-hover">
-                    <i aria-hidden="true" class="fas fa-save mr-2"></i>Save Changes
-                </button>
-                <a href="{{ route('admin.game-list') }}" class="px-6 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700">
-                    <i aria-hidden="true" class="fas fa-arrow-left mr-2"></i>Back to Game List
-                </a>
-            </div>
+            <x-admin.form-actions :cancel="route('admin.game-list')" />
         </form>
     </x-admin.card>
 </div>

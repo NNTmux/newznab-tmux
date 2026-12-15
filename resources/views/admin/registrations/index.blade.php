@@ -35,54 +35,51 @@
         icon="fas fa-user-plus"
         subtitle="Manage the manual registration mode, schedule temporary open periods, and review recent registration activity."
     />
-    <x-admin.card>
-
-        <div class="grid grid-cols-1 gap-4 px-6 py-6 lg:grid-cols-3">
-            <div class="rounded-xl border border-gray-200 bg-gray-50 p-5 dark:border-gray-700 dark:bg-gray-900">
-                <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Effective Status</p>
-                <div class="mt-3 flex items-center gap-3">
-                    <span class="inline-flex items-center justify-center rounded-full px-3 py-1.5 text-sm font-semibold {{ $statusBadgeClasses($registrationStatus['effective_status']) }}">
-                        {{ $registrationStatus['effective_status_label'] }}
+    <div class="grid gap-4 @[48rem]/workspace:grid-cols-3">
+        <x-admin.card class="p-4 sm:p-5">
+            <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Effective Status</p>
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center justify-center rounded-full px-3 py-1.5 text-sm font-semibold {{ $statusBadgeClasses($registrationStatus['effective_status']) }}">
+                    {{ $registrationStatus['effective_status_label'] }}
+                </span>
+                @if($registrationStatus['scheduled_override_active'])
+                    <span class="inline-flex items-center justify-center rounded-full border border-primary-500/30 bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm dark:border-primary-300/20 dark:bg-primary-500 dark:text-white">
+                        Scheduled Override
                     </span>
-                    @if($registrationStatus['scheduled_override_active'])
-                        <span class="inline-flex items-center justify-center rounded-full border border-primary-500/30 bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm dark:border-primary-300/20 dark:bg-primary-500 dark:text-white">
-                            Scheduled Override
-                        </span>
-                    @endif
-                </div>
-                <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">{{ $registrationStatus['message'] }}</p>
-            </div>
-
-            <div class="rounded-xl border border-gray-200 bg-gray-50 p-5 dark:border-gray-700 dark:bg-gray-900">
-                <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Manual Baseline</p>
-                <div class="mt-3">
-                    <span class="inline-flex items-center justify-center rounded-full px-3 py-1.5 text-sm font-semibold {{ $statusBadgeClasses($registrationStatus['manual_status']) }}">
-                        {{ $registrationStatus['manual_status_label'] }}
-                    </span>
-                </div>
-                <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">
-                    This is the fallback mode used whenever no scheduled open period is active.
-                </p>
-            </div>
-
-            <div class="rounded-xl border border-gray-200 bg-gray-50 p-5 dark:border-gray-700 dark:bg-gray-900">
-                <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Active Open Period</p>
-                @if($registrationStatus['active_period'])
-                    <div class="mt-3">
-                        <p class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ $registrationStatus['active_period']->name }}</p>
-                        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                            {{ formatDateTime($registrationStatus['active_period']->starts_at) }} to
-                            {{ formatDateTime($registrationStatus['active_period']->ends_at) }}
-                        </p>
-                    </div>
-                @else
-                    <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">No scheduled open-registration period is active right now.</p>
                 @endif
             </div>
-        </div>
-    </x-admin.card>
+            <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">{{ $registrationStatus['message'] }}</p>
+        </x-admin.card>
 
-    <div class="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        <x-admin.card class="p-4 sm:p-5">
+            <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Manual Baseline</p>
+            <div class="mt-3">
+                <span class="inline-flex items-center justify-center rounded-full px-3 py-1.5 text-sm font-semibold {{ $statusBadgeClasses($registrationStatus['manual_status']) }}">
+                    {{ $registrationStatus['manual_status_label'] }}
+                </span>
+            </div>
+            <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">
+                This is the fallback mode used whenever no scheduled open period is active.
+            </p>
+        </x-admin.card>
+
+        <x-admin.card class="p-4 sm:p-5">
+            <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Active Open Period</p>
+            @if($registrationStatus['active_period'])
+                <div class="mt-3">
+                    <p class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ $registrationStatus['active_period']->name }}</p>
+                    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                        {{ formatDateTime($registrationStatus['active_period']->starts_at) }} to
+                        {{ formatDateTime($registrationStatus['active_period']->ends_at) }}
+                    </p>
+                </div>
+            @else
+                <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">No scheduled open-registration period is active right now.</p>
+            @endif
+        </x-admin.card>
+    </div>
+
+    <div class="grid grid-cols-1 gap-4 @[60rem]/workspace:grid-cols-2">
         <x-admin.card>
             <div class="border-b border-gray-200 px-6 py-4 dark:border-gray-700">
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Manual Status</h2>
@@ -188,7 +185,7 @@
         </x-admin.card>
     </div>
 
-    <div class="grid grid-cols-1 gap-6 xl:grid-cols-2">
+    <div class="grid grid-cols-1 gap-4 @[60rem]/workspace:grid-cols-2">
         <x-admin.card>
             <div class="border-b border-gray-200 px-6 py-4 dark:border-gray-700">
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Current &amp; Upcoming Open Periods</h2>
@@ -356,7 +353,7 @@
         </x-admin.card>
     </div>
 
-    <div class="grid grid-cols-1 gap-6 xl:grid-cols-2">
+    <div class="grid grid-cols-1 gap-4 @[60rem]/workspace:grid-cols-2">
         <x-admin.card>
             <div class="border-b border-gray-200 px-6 py-4 dark:border-gray-700">
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Registration History</h2>

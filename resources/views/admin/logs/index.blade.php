@@ -34,10 +34,10 @@
         @if($files === [])
             <x-admin.empty-state icon="fas fa-file-circle-xmark" title="No log files found" message="The storage/logs directory does not currently contain any readable files." />
         @else
-            <div class="flex flex-col lg:flex-row">
+            <div class="flex flex-col @[60rem]/workspace:flex-row">
                 {{-- File sidebar --}}
-                <aside class="lg:w-80 lg:shrink-0 border-b lg:border-b-0 lg:border-r border-gray-200 dark:border-gray-700">
-                    <div class="p-4 space-y-3 lg:sticky lg:top-0">
+                <aside class="@[60rem]/workspace:w-80 @[60rem]/workspace:shrink-0 border-b @[60rem]/workspace:border-b-0 @[60rem]/workspace:border-r border-gray-200 dark:border-gray-700">
+                    <div class="p-4 space-y-3 @[60rem]/workspace:sticky @[60rem]/workspace:top-0">
                         <div class="relative">
                             <i class="fas fa-filter absolute left-3 top-1/2 -translate-y-1/2 text-xs text-gray-400" aria-hidden="true"></i>
                             <input type="search"
@@ -55,7 +55,7 @@
                             </span>
                         </div>
 
-                        <ul class="max-h-72 lg:max-h-[calc(100vh-16rem)] overflow-y-auto space-y-0.5 -mx-1 px-1" role="listbox" aria-label="Log files">
+                        <ul class="max-h-72 @[60rem]/workspace:max-h-[calc(100vh-16rem)] overflow-y-auto space-y-0.5 -mx-1 px-1" role="listbox" aria-label="Log files">
                             <template x-for="file in filteredFiles()" :key="file.path">
                                 <li class="flex items-stretch gap-1">
                                     <label x-show="isAllScope()" class="flex items-center px-1" :title="includeTitle(file)">

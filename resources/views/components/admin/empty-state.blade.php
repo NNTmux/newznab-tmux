@@ -4,11 +4,11 @@
     'message' => null,
 ])
 
-<div {{ $attributes->merge(['class' => 'empty-state px-6 py-14 text-center']) }}>
-    <span class="empty-state__icon mb-5 inline-flex h-16 w-16 items-center justify-center rounded-2xl" aria-hidden="true"><i class="{{ $icon }} text-2xl"></i></span>
-    <h3 class="text-lg font-semibold tracking-tight text-gray-900 dark:text-gray-100">{{ $title }}</h3>
+<div {{ $attributes->merge(['class' => 'empty-state px-4 py-10 text-center']) }}>
+    <span class="empty-state__icon mb-3 inline-flex size-12 items-center justify-center rounded-2xl" aria-hidden="true"><i class="{{ $icon }} text-xl"></i></span>
+    <h3 class="text-base font-semibold tracking-tight text-fg">{{ $title }}</h3>
     @if($message)
-        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ $message }}</p>
+        <p class="mx-auto mt-1.5 max-w-lg text-sm text-fg-muted">{{ $message }}</p>
     @endif
     @if(trim($slot) !== '')
         <div class="mt-4">

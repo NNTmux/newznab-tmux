@@ -52,31 +52,36 @@
                         <input type="text" id="user" name="user" value="{{ $filters['user'] }}" placeholder="Username, email or submitted login" class="{{ $field }}">
                     </div>
                     <div>
-                        <label for="user_id" class="{{ $fieldLabel }}">User ID</label>
-                        <input type="number" id="user_id" name="user_id" min="1" value="{{ $filters['user_id'] }}" placeholder="Exact account ID" class="{{ $field }}">
-                    </div>
-                    <div>
                         <label for="ip" class="{{ $fieldLabel }}">IP address</label>
                         <input type="text" id="ip" name="ip" value="{{ $filters['ip'] }}" placeholder="Full address or prefix, e.g. 203.0.113." class="{{ $field }}">
                     </div>
-                    <div>
-                        <label for="risk" class="{{ $fieldLabel }}">Risk</label>
-                        <select id="risk" name="risk" class="{{ $field }}">
-                            <option value="">Any risk</option>
-                            @foreach($riskOptions as $risk)
-                                <option value="{{ $risk }}" @selected($filters['risk'] === $risk)>{{ $riskLabels[$risk] ?? ucfirst($risk) }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div>
-                        <label for="date_from" class="{{ $fieldLabel }}">From</label>
-                        <input type="date" id="date_from" name="date_from" value="{{ $filters['date_from'] }}" class="{{ $field }}">
-                    </div>
-                    <div>
-                        <label for="date_to" class="{{ $fieldLabel }}">To</label>
-                        <input type="date" id="date_to" name="date_to" value="{{ $filters['date_to'] }}" class="{{ $field }}">
-                    </div>
                 </div>
+                <details class="mt-3" @if(request()->anyFilled(['risk','date_from','date_to','user_id'])) open @endif>
+                    <summary class="w-fit cursor-pointer font-semibold text-link">More filters</summary>
+                    <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+                        <div>
+                            <label for="user_id" class="{{ $fieldLabel }}">User ID</label>
+                            <input type="number" id="user_id" name="user_id" min="1" value="{{ $filters['user_id'] }}" placeholder="Exact account ID" class="{{ $field }}">
+                        </div>
+                        <div>
+                            <label for="risk" class="{{ $fieldLabel }}">Risk</label>
+                            <select id="risk" name="risk" class="{{ $field }}">
+                                <option value="">Any risk</option>
+                                @foreach($riskOptions as $risk)
+                                    <option value="{{ $risk }}" @selected($filters['risk'] === $risk)>{{ $riskLabels[$risk] ?? ucfirst($risk) }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label for="date_from" class="{{ $fieldLabel }}">From</label>
+                            <input type="date" id="date_from" name="date_from" value="{{ $filters['date_from'] }}" class="{{ $field }}">
+                        </div>
+                        <div>
+                            <label for="date_to" class="{{ $fieldLabel }}">To</label>
+                            <input type="date" id="date_to" name="date_to" value="{{ $filters['date_to'] }}" class="{{ $field }}">
+                        </div>
+                    </div>
+                </details>
                 <div class="mt-4 flex gap-2">
                     <x-admin.button type="submit" icon="fas fa-search">Filter</x-admin.button>
                     <x-admin.button :href="$listUrl" tone="gray" icon="fas fa-times">Clear</x-admin.button>

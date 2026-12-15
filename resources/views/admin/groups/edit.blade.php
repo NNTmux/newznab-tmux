@@ -1,7 +1,7 @@
 @extends('layouts.admin')
 
 @section('content')
-<div class="space-y-6">
+<div class="space-y-6" x-data="adminGroups">
     <x-admin.page-header :title="$title ?? 'Group Edit'" icon="fas fa-edit">
         <x-slot:actions>
             <x-admin.button :href="url('/admin/group-list')" tone="gray" icon="fas fa-arrow-left">Back to Groups</x-admin.button>
@@ -232,28 +232,11 @@
             </div>
         </form>
 
-        <!-- Footer -->
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900" data-ajax-url="{{ url('/admin/ajax') }}" data-csrf-token="{{ csrf_token() }}">
-            <div class="flex justify-between">
-                <div class="flex gap-2">
-                    <a href="{{ url('/admin/group-list') }}"
-                            class="px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600">
-                        <i aria-hidden="true" class="fas fa-times mr-2"></i>Cancel
-                    </a>
-                    <button type="button"
-                            data-action="reset-group"
-                            data-group-id="{{ $group['id'] ?? '' }}"
-                            class="px-4 py-2 bg-warning-600 text-white rounded-lg hover:bg-warning-700">
-                        <i aria-hidden="true" class="fas fa-refresh mr-2"></i>Reset Group
-                    </button>
-                </div>
-                <button type="submit"
-                        form="groupForm"
-                        class="px-4 py-2 bg-success-600 dark:bg-success-700 text-white rounded-lg hover:bg-success-700 dark:hover:bg-success-600">
-                    <i aria-hidden="true" class="fas fa-save mr-2"></i>Save Changes
-                </button>
+        <x-admin.form-actions :cancel="url('/admin/group-list')" form="groupForm">
+            <div data-ajax-url="{{ url('/admin/ajax') }}" data-csrf-token="{{ csrf_token() }}">
+                <x-admin.button type="button" tone="warning" icon="fas fa-refresh" @click="handleAction('reset-group', '{{ $group['id'] ?? '' }}')">Reset Group</x-admin.button>
             </div>
-        </div>
+        </x-admin.form-actions>
     </x-admin.card>
 </div>
 

@@ -52,19 +52,19 @@
 
                 @foreach($movielist as $movie)
                     <tr class="hover:bg-gray-50 dark:hover:bg-gray-700">
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100">
-                            <a href="{{ $site->dereferrerLink }}https://www.imdb.com/title/tt{{ $movie->imdbid }}" target="_blank" rel="noopener noreferrer" class="text-link dark:text-primary-400 hover:underline">
+                        <td class="px-6 py-4 text-sm text-gray-900 dark:text-gray-100">
+                            <a href="{{ $site->dereferrerLink }}https://www.imdb.com/title/tt{{ $movie->imdbid }}" target="_blank" rel="noopener noreferrer" class="whitespace-nowrap text-link dark:text-primary-400 hover:underline">
                                 {{ $movie->imdbid }}
                             </a>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap">
                             <div class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ $movie->title ?? 'N/A' }}</div>
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                            {{ $movie->year ?? 'N/A' }}
+                        <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
+                            <span class="whitespace-nowrap">{{ $movie->year ?? 'N/A' }}</span>
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                            {{ $movie->rating ?? 'N/A' }}
+                        <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
+                            <span class="whitespace-nowrap">{{ $movie->rating ?? 'N/A' }}</span>
                         </td>
                         <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
                             {{ \Illuminate\Support\Str::limit($movie->genre ?? 'N/A', 30) }}
@@ -84,17 +84,19 @@
                             @endif
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                            <a href="{{ url('admin/movie-edit?id=' . $movie->imdbid) }}" class="text-link dark:text-primary-400 hover:text-primary-900 dark:hover:text-primary-300 mr-3">
-                                <i aria-hidden="true" class="fas fa-edit"></i> Edit
-                            </a>
-                            <form method="POST" action="{{ route('admin.movie-edit') }}" class="inline">
-                                @csrf
-                                <input type="hidden" name="id" value="{{ $movie->imdbid }}">
-                                <input type="hidden" name="update" value="1">
-                                <button type="submit" class="text-success-600 dark:text-success-400 hover:text-success-900 dark:hover:text-success-300" title="Update from TMDB">
-                                    <i aria-hidden="true" class="fas fa-sync-alt"></i> Update
-                                </button>
-                            </form>
+                            <div class="flex w-max items-center gap-2">
+                                <a href="{{ url('admin/movie-edit?id=' . $movie->imdbid) }}" class="inline-flex items-center gap-1 text-link dark:text-primary-400 hover:text-primary-900 dark:hover:text-primary-300">
+                                    <i aria-hidden="true" class="fas fa-edit"></i> Edit
+                                </a>
+                                <form method="POST" action="{{ route('admin.movie-edit') }}">
+                                    @csrf
+                                    <input type="hidden" name="id" value="{{ $movie->imdbid }}">
+                                    <input type="hidden" name="update" value="1">
+                                    <button type="submit" class="gap-1 whitespace-nowrap text-success-600 dark:text-success-400 hover:text-success-900 dark:hover:text-success-300" title="Update from TMDB">
+                                        <i aria-hidden="true" class="fas fa-sync-alt"></i> Update
+                                    </button>
+                                </form>
+                            </div>
                         </td>
                     </tr>
                 @endforeach

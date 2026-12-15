@@ -12,47 +12,19 @@
             </form>
         </x-slot:actions>
     </x-admin.page-header>
+    <div class="grid gap-3">
+        <x-admin.stat-card label="Total Invitations" :value="$stats['total']" icon="fas fa-envelope" />
+        <x-admin.stat-card label="Pending" :value="$stats['pending']" color="warning" icon="fas fa-clock" />
+        <x-admin.stat-card label="Used" :value="$stats['used']" color="success" icon="fas fa-check" />
+        <x-admin.stat-card label="Expired" :value="$stats['expired']" color="danger" icon="fas fa-calendar-xmark" />
+    </div>
     <x-admin.card>
-
-        <!-- Statistics Cards -->
-        <div class="px-6 py-4 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
-            <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-4 gap-4">
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow border border-gray-200 dark:border-gray-700">
-                    <div class="text-sm text-gray-500 dark:text-gray-400">Total Invitations</div>
-                    <div class="text-2xl font-bold text-gray-800 dark:text-gray-200">{{ $stats['total'] }}</div>
-                </div>
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow border border-gray-200 dark:border-gray-700">
-                    <div class="text-sm text-gray-500 dark:text-gray-400">Pending</div>
-                    <div class="text-2xl font-bold text-link dark:text-primary-400">{{ $stats['pending'] }}</div>
-                </div>
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow border border-gray-200 dark:border-gray-700">
-                    <div class="text-sm text-gray-500 dark:text-gray-400">Used</div>
-                    <div class="text-2xl font-bold text-success-600 dark:text-success-400">{{ $stats['used'] }}</div>
-                </div>
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow border border-gray-200 dark:border-gray-700">
-                    <div class="text-sm text-gray-500 dark:text-gray-400">Expired</div>
-                    <div class="text-2xl font-bold text-danger-600 dark:text-danger-400">{{ $stats['expired'] }}</div>
-                </div>
-            </div>
-
-            <div class="grid grid-cols-3 gap-4 mt-4">
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow border border-gray-200 dark:border-gray-700">
-                    <div class="text-sm text-gray-500 dark:text-gray-400">Today</div>
-                    <div class="text-xl font-semibold text-gray-800 dark:text-gray-200">{{ $stats['today'] }}</div>
-                </div>
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow border border-gray-200 dark:border-gray-700">
-                    <div class="text-sm text-gray-500 dark:text-gray-400">This Week</div>
-                    <div class="text-xl font-semibold text-gray-800 dark:text-gray-200">{{ $stats['this_week'] }}</div>
-                </div>
-                <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow border border-gray-200 dark:border-gray-700">
-                    <div class="text-sm text-gray-500 dark:text-gray-400">This Month</div>
-                    <div class="text-xl font-semibold text-gray-800 dark:text-gray-200">{{ $stats['this_month'] }}</div>
-                </div>
-            </div>
+        <div class="flex flex-wrap gap-x-6 gap-y-2 border-b border-line px-4 py-3 text-fg-muted">
+            @foreach (['today' => 'Today', 'this_week' => 'This Week', 'this_month' => 'This Month'] as $key => $label)
+                <span>{{ $label }} <strong class="ms-1 tabular-nums text-fg">{{ $stats[$key] }}</strong></span>
+            @endforeach
         </div>
-
-        <!-- Search Filters -->
-        <div class="px-6 py-4 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
+        <x-admin.filter-panel>
             <form method="GET" action="{{ url('admin/invitations') }}">
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
@@ -102,7 +74,7 @@
                     </a>
                 </div>
             </form>
-        </div>
+        </x-admin.filter-panel>
 
         <!-- Invitations Table -->
         <div class="overflow-x-auto">

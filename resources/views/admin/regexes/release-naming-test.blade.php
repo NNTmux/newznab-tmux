@@ -104,48 +104,42 @@
                 </h2>
 
                 @if(count($data) > 0)
-                    <div class="overflow-x-auto">
-                        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                            <thead class="bg-gray-50">
-                                <tr>
-                                    <x-admin.th width="24">Release ID</x-admin.th>
-                                    <x-admin.th>Original Name</x-admin.th>
-                                    <x-admin.th>New Name</x-admin.th>
-                                    <x-admin.th align="center" width="28">Match</x-admin.th>
-                                </tr>
-                            </thead>
-                            <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                                @foreach($data as $row)
-                                    <tr class="hover:bg-gray-50">
-                                        <td class="px-6 py-4 whitespace-nowrap text-sm font-semibold text-gray-900 dark:text-gray-100">
-                                            {{ $row['releaseID'] ?? $row['id'] ?? 'N/A' }}
-                                        </td>
-                                        <td class="px-6 py-4 text-sm text-gray-500">
-                                            <div class="max-w-xl wrap-break-word">
-                                                {{ $row['oldName'] ?? $row['name'] ?? '' }}
-                                            </div>
-                                        </td>
-                                        <td class="px-6 py-4 text-sm">
-                                            @if(isset($row['newName']) && $row['newName'])
-                                                <div class="max-w-xl wrap-break-word font-semibold text-success-600">
-                                                    {{ $row['newName'] }}
-                                                </div>
-                                            @else
-                                                <span class="text-gray-500 dark:text-gray-400">—</span>
-                                            @endif
-                                        </td>
-                                        <td class="px-6 py-4 whitespace-nowrap text-center">
-                                            @if(isset($row['match']) && $row['match'])
-                                                <x-admin.badge tone="success" icon="fas fa-check">Match</x-admin.badge>
-                                            @else
-                                                <x-admin.badge tone="danger" icon="fas fa-times">No Match</x-admin.badge>
-                                            @endif
-                                        </td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
+                    <x-admin.data-table>
+                        <x-slot:head>
+                            <x-admin.th width="24">Release ID</x-admin.th>
+                            <x-admin.th>Original Name</x-admin.th>
+                            <x-admin.th>New Name</x-admin.th>
+                            <x-admin.th align="center" width="28">Match</x-admin.th>
+                        </x-slot:head>
+                        @foreach($data as $row)
+                            <tr class="hover:bg-gray-50">
+                                <td class="px-6 py-4 whitespace-nowrap text-sm font-semibold text-gray-900 dark:text-gray-100">
+                                    {{ $row['releaseID'] ?? $row['id'] ?? 'N/A' }}
+                                </td>
+                                <td class="px-6 py-4 text-sm text-gray-500">
+                                    <div class="max-w-xl wrap-break-word">
+                                        {{ $row['oldName'] ?? $row['name'] ?? '' }}
+                                    </div>
+                                </td>
+                                <td class="px-6 py-4 text-sm">
+                                    @if(isset($row['newName']) && $row['newName'])
+                                        <div class="max-w-xl wrap-break-word font-semibold text-success-600">
+                                            {{ $row['newName'] }}
+                                        </div>
+                                    @else
+                                        <span class="text-gray-500 dark:text-gray-400">—</span>
+                                    @endif
+                                </td>
+                                <td class="px-6 py-4 whitespace-nowrap text-center">
+                                    @if(isset($row['match']) && $row['match'])
+                                        <x-admin.badge tone="success" icon="fas fa-check">Match</x-admin.badge>
+                                    @else
+                                        <x-admin.badge tone="danger" icon="fas fa-times">No Match</x-admin.badge>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </x-admin.data-table>
 
                     <!-- Success Summary -->
                     <div class="mt-6 p-4 bg-success-50 dark:bg-success-950/40 border border-success-200 rounded-lg">

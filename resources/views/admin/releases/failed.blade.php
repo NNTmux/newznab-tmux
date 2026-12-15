@@ -8,35 +8,9 @@
         </x-slot:actions>
     </x-admin.page-header>
     <x-admin.card>
-
-
-
-
-        <!-- Search Form -->
-        <div class="px-6 py-4 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
-            <form method="GET" action="{{ url('/admin/failrel-list') }}">
-                <div class="flex gap-2">
-                    <div class="relative flex-1">
-                        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                            <i aria-hidden="true" class="fas fa-search text-gray-400"></i>
-                        </div>
-                        <input type="text"
-                               name="failrelsearch"
-                               value="{{ request('failrelsearch') }}"
-                               placeholder="Search by name or category..."
-                               class="pl-10 w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 dark:bg-gray-700 dark:text-white">
-                    </div>
-                    <button type="submit" class="px-4 py-2 bg-accent dark:bg-accent-hover text-white rounded-lg hover:bg-accent-hover">
-                        Search
-                    </button>
-                    @if(request('failrelsearch'))
-                        <a href="{{ url('/admin/failrel-list') }}" class="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700">
-                            Clear
-                        </a>
-                    @endif
-                </div>
-            </form>
-        </div>
+        <x-admin.list-search :action="url('/admin/failrel-list')" name="failrelsearch"
+                             :value="request('failrelsearch')" label="Search failed releases"
+                             placeholder="Search by name or category" />
 
         <!-- Failed Releases List Table -->
         @if($releaselist && $releaselist->count() > 0)

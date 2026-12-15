@@ -10,7 +10,7 @@
             ? 'border-b border-gray-200 dark:border-gray-700'
             : 'border-t border-gray-200 dark:border-gray-700';
     @endphp
-    <nav class="surface-panel-alt px-6 py-4 {{ $borderClass }}" aria-label="Pagination">
-        {{ $paginator->onEachSide(5)->links() }}
+    <nav class="admin-pagination px-3 py-3 sm:px-4 {{ $borderClass }}" aria-label="Pagination">
+        {{ $paginator->onEachSide(2)->links() }}
     </nav>
 @endif

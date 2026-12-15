@@ -11,7 +11,7 @@
                  data-default-tab="{{ array_key_first($dashboards) }}"
                  data-default-range="{{ $defaultRange }}"
                  data-default-refresh="{{ $defaultRefresh }}"
-                 class="space-y-4 px-6 pb-6">
+                 class="space-y-4 p-4 sm:p-5">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div class="flex flex-wrap gap-2" role="tablist" aria-label="Dashboards" @keydown="onTabKeydown">
                         @foreach($dashboards as $key => $dashboard)

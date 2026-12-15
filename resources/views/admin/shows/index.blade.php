@@ -11,33 +11,8 @@
         </x-slot:actions>
     </x-admin.page-header>
     <x-admin.card>
-
-        <!-- Search Form -->
-        <div class="px-6 py-4 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
-            <form method="GET" action="{{ url('admin/show-list') }}" class="flex items-center space-x-4">
-                <div class="flex-1">
-                    <label for="showname" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        Search TV Shows
-                    </label>
-                    <input type="text"
-                           id="showname"
-                           name="showname"
-                           value="{{ $showname }}"
-                           placeholder="Enter show name..."
-                           class="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 rounded-md focus:ring-primary-500 focus:border-primary-500">
-                </div>
-                <div class="flex items-end space-x-2">
-                    <button type="submit" class="px-6 py-2 bg-accent text-white rounded-lg hover:bg-accent-hover">
-                        <i aria-hidden="true" class="fas fa-search mr-2"></i>Search
-                    </button>
-                    @if($showname)
-                        <a href="{{ url('admin/show-list') }}" class="px-6 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700">
-                            <i aria-hidden="true" class="fas fa-times mr-2"></i>Clear
-                        </a>
-                    @endif
-                </div>
-            </form>
-        </div>
+        <x-admin.list-search :action="url('admin/show-list')" name="showname" :value="$showname ?? ''"
+                             placeholder="Search TV shows" label="Search TV shows" />
 
         <!-- TV Shows Table -->
         <x-admin.data-table>

@@ -115,14 +115,5 @@
     </div>
 
     <!-- Buttons -->
-    <div class="flex justify-end gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
-        <a href="{{ route('admin.promotions.index') }}"
-           class="px-4 py-2 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700">
-            Cancel
-        </a>
-        <button type="submit"
-                class="px-4 py-2 bg-accent dark:bg-accent-hover text-white rounded-lg hover:bg-accent-hover">
-            <i aria-hidden="true" class="fas fa-save mr-2"></i>{{ $promotion ? 'Update Promotion' : 'Create Promotion' }}
-        </button>
-    </div>
+    <x-admin.form-actions :cancel="route('admin.promotions.index')" :submit="$promotion ? 'Update Promotion' : 'Create Promotion'" />
 </form>

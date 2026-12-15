@@ -24,21 +24,21 @@
     $colors = $colorMap[$legacy[$color] ?? $color] ?? $colorMap['primary'];
 @endphp
 
-<div {{ $attributes->merge(['class' => 'admin-stat-card surface-panel rounded-2xl border p-5 shadow-sm sm:p-6']) }}>
-    <div class="flex items-center justify-between">
-        <div>
+<div {{ $attributes->merge(['class' => 'admin-stat-card surface-panel min-w-0 rounded-2xl border p-3 shadow-sm sm:p-4']) }}>
+    <div class="flex items-center justify-between gap-2">
+        <div class="min-w-0 wrap-anywhere">
             <p class="mb-1 text-sm text-fg-muted">{{ $label }}</p>
-            <p class="text-3xl font-bold tracking-tight text-fg tabular-nums" @if($statKey) data-stat="{{ $statKey }}" @endif>{{ $value }}</p>
+            <p class="text-xl font-semibold sm:text-2xl tracking-tight text-fg tabular-nums" @if($statKey) data-stat="{{ $statKey }}" @endif>{{ $value }}</p>
         </div>
-        <div class="flex h-12 w-12 items-center justify-center rounded-xl {{ $colors['bg'] }}">
-            <i class="{{ $icon }} text-xl {{ $colors['text'] }}" aria-hidden="true"></i>
+        <div class="flex size-9 shrink-0 items-center justify-center rounded-xl {{ $colors['bg'] }}">
+            <i class="{{ $icon }} text-base {{ $colors['text'] }}" aria-hidden="true"></i>
         </div>
     </div>
     @if(isset($footerSlot))
         {{ $footerSlot }}
     @elseif($footer)
-        <div class="mt-4">
-            <span class="text-sm text-fg-muted">{{ $footer }}</span>
+        <div class="mt-2">
+            <span class="text-xs leading-5 text-fg-muted">{{ $footer }}</span>
         </div>
     @endif
 </div>

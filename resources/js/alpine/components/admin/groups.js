@@ -13,10 +13,11 @@ Alpine.data('adminGroups', () => ({
     purgeAllOpen: false,
     resetSelectedOpen: false,
     selectedGroupNames: [],
-    allChecked: false,
+    rootEl: null,
 
     init() {
-        const container = this.$el.querySelector('[data-ajax-url]') || this.$el;
+        this.rootEl = this.$root;
+        const container = this.rootEl.querySelector('[data-ajax-url]') || this.rootEl;
         this._ajaxUrl = container.dataset.ajaxUrl || '/admin/ajax';
         this._csrf = container.dataset.csrfToken || document.querySelector('meta[name="csrf-token"]')?.content;
 
@@ -61,9 +62,9 @@ Alpine.data('adminGroups', () => ({
         }
     },
 
-    toggleAllCheckboxes() {
-        const boxes = this.$el.querySelectorAll('.group-checkbox');
-        boxes.forEach(cb => { cb.checked = this.allChecked; });
+    toggleAllCheckboxes(checked) {
+        const boxes = this.rootEl.querySelectorAll('.group-checkbox');
+        boxes.forEach(cb => { cb.checked = checked; });
         this._updateSelectionUI();
     },
 
@@ -134,7 +135,7 @@ Alpine.data('adminGroups', () => ({
     _purgeAll() { this.purgeAllOpen = false; this._post({ action: 'purge_all_groups' }).then(d => showToast(d.message || 'Done', d.success ? 'success' : 'error')).catch(() => showToast('Error', 'error')); },
 
     _getSelected() {
-        return Array.from(this.$el.querySelectorAll('.group-checkbox:checked')).map(cb => ({ id: cb.dataset.groupId, name: cb.dataset.groupName }));
+        return Array.from(this.rootEl.querySelectorAll('.group-checkbox:checked')).map(cb => ({ id: cb.dataset.groupId, name: cb.dataset.groupName }));
     },
 
     _showResetSelected() {
@@ -149,12 +150,12 @@ Alpine.data('adminGroups', () => ({
         const selected = this._getSelected();
         if (selected.length === 0) { showToast('No groups selected', 'warning'); return; }
         this._post({ action: 'reset_selected_groups', group_ids: JSON.stringify(selected.map(g => g.id)) }).then(d => {
-            if (d.success) { this.$el.querySelectorAll('.group-checkbox:checked').forEach(cb => { cb.checked = false; }); this.allChecked = false; this._updateSelectionUI(); }
+            if (d.success) { this.rootEl.querySelectorAll('.group-checkbox:checked').forEach(cb => { cb.checked = false; }); this._updateSelectionUI(); }
             showToast(d.message || 'Done', d.success ? 'success' : 'error');
         }).catch(() => showToast('Error', 'error'));
     },
 
-    _toggleSelectAll(cb) { this.allChecked = cb.checked; this.toggleAllCheckboxes(); },
+    _toggleSelectAll(cb) { this.toggleAllCheckboxes(cb.checked); },
 
     _updateSelectionUI() {
         const selected = this._getSelected();
@@ -163,10 +164,9 @@ Alpine.data('adminGroups', () => ({
         const resetBtn = document.getElementById('reset-selected-btn');
         if (counter && countSpan) { if (selected.length > 0) { counter.classList.remove('hidden'); countSpan.textContent = selected.length; } else counter.classList.add('hidden'); }
         if (resetBtn) { if (selected.length > 0) resetBtn.classList.remove('hidden'); else resetBtn.classList.add('hidden'); }
-        const all = this.$el.querySelectorAll('.group-checkbox');
+        const all = this.rootEl.querySelectorAll('.group-checkbox');
         const allC = Array.from(all).every(cb => cb.checked);
         const someC = Array.from(all).some(cb => cb.checked);
-        this.allChecked = allC;
         const selAll = document.getElementById('select-all-groups');
         if (selAll) { selAll.checked = allC; selAll.indeterminate = someC && !allC; }
     }

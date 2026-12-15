@@ -4,24 +4,16 @@
 <div x-data="adminGroups" class="space-y-6" data-ajax-url="{{ url('/admin/ajax') }}" data-csrf-token="{{ csrf_token() }}">
     <x-admin.page-header :title="$title ?? 'Group List'" icon="fas fa-users" subtitle="Activate, backfill, reset, and purge indexed Usenet groups.">
         <x-slot:actions>
-            <x-admin.button :href="url('/admin/group-list-active')" icon="fas fa-check-circle">Active</x-admin.button>
-            <x-admin.button :href="url('/admin/group-list-inactive')" tone="gray" icon="fas fa-times-circle">Inactive</x-admin.button>
-            <x-admin.button :href="url('/admin/group-list')" tone="gray" icon="fas fa-list">All</x-admin.button>
-            <x-admin.button :href="url('/admin/group-bulk')" tone="success" icon="fas fa-plus-circle">Bulk Add</x-admin.button>
+            <x-admin.button :href="url('/admin/group-bulk')" icon="fas fa-plus">Bulk Add</x-admin.button>
         </x-slot:actions>
     </x-admin.page-header>
+    <nav class="admin-tabs" aria-label="Group status">
+        @foreach (['admin.group-list' => 'All', 'admin.group-list-active' => 'Active', 'admin.group-list-inactive' => 'Inactive'] as $routeName => $label)
+            <a href="{{ route($routeName) }}" @if(request()->routeIs($routeName)) aria-current="page" @endif>{{ $label }}</a>
+        @endforeach
+    </nav>
     <x-admin.card>
-
-        <!-- Info Alert -->
-        <div class="px-6 py-4 bg-info-50 dark:bg-info-900/20 border-b border-info-100 dark:border-info-900">
-            <div class="flex">
-                <i aria-hidden="true" class="fas fa-info-circle text-info-500 dark:text-info-400 text-xl mr-3"></i>
-                <p class="text-sm text-info-700 dark:text-info-300">
-                    Below is a list of all usenet groups available to be indexed. Click 'Activate' to start indexing a group.
-                    Backfill works independently of active.
-                </p>
-            </div>
-        </div>
+        <x-admin.info-alert>Activate a group to start indexing. Backfill works independently of activation.</x-admin.info-alert>
 
         @if(isset($msg) && $msg != '')
             <div class="mx-6 mt-4 p-4 bg-success-50 dark:bg-success-900/20 border border-success-200 dark:border-success-900 rounded-lg" id="message">
@@ -29,65 +21,31 @@
             </div>
         @endif
 
+        <x-admin.list-search :action="url()->current()" name="groupname" :value="$groupname ?? ''"
+                             placeholder="Search by group name" label="Search groups" />
         @if($grouplist && $grouplist->count() > 0)
             <x-admin.action-bar>
-                <div class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(20rem,1fr)_minmax(0,auto)_auto]">
-                    <!-- Search Form -->
-                    <div class="min-w-0">
-                        <form name="groupsearch" method="GET">
-                            <div class="flex gap-2">
-                                <div class="relative flex-1">
-                                    <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                        <i aria-hidden="true" class="fas fa-search text-gray-400"></i>
-                                    </div>
-                                    <input id="groupname"
-                                           type="text"
-                                           name="groupname"
-                                           value="{{ $groupname ?? '' }}"
-                                           class="pl-10 w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-400"
-                                           placeholder="Search for group...">
-                                </div>
-                                <x-admin.button type="submit" icon="fas fa-search">Go</x-admin.button>
-                            </div>
-                        </form>
+                <span class="text-sm text-fg-muted">Showing {{ $grouplist->count() }} of {{ $grouplist->total() }} groups</span>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span id="selection-counter" class="hidden text-sm text-gray-600 dark:text-gray-400 mr-2">
+                        <span id="selected-count">0</span> selected
+                    </span>
+                    <div id="reset-selected-btn" class="hidden">
+                        <x-admin.button type="button" @click="handleAction('show-reset-selected-modal')"
+                                        tone="warning" icon="fas fa-refresh">Reset Selected</x-admin.button>
                     </div>
-
-                    <!-- Pagination -->
-                    <div class="min-w-0 overflow-x-auto">
-                        <div class="flex justify-center">
-                            {{ $grouplist->onEachSide(2)->links() }}
-                        </div>
-                    </div>
-
-                    <!-- Bulk Actions -->
-                    <div class="flex min-w-0 justify-start xl:justify-end">
-                        <div class="flex flex-wrap gap-2 items-center justify-start xl:justify-end">
-                            <!-- Selection Counter -->
-                            <span id="selection-counter" class="hidden text-sm text-gray-600 dark:text-gray-400 mr-2">
-                                <span id="selected-count">0</span> selected
-                            </span>
-                            <x-admin.button type="button"
-                                    id="reset-selected-btn"
-                                    @click="handleAction('show-reset-selected-modal')"
-                                    tone="warning"
-                                    icon="fas fa-refresh"
-                                    class="hidden">
-                                Reset Selected
-                            </x-admin.button>
-                            <x-admin.button type="button"
-                                    @click="handleAction('show-reset-modal')"
-                                    tone="warning"
-                                    icon="fas fa-refresh">
-                                Reset All
-                            </x-admin.button>
-                            <x-admin.button type="button"
-                                    @click="handleAction('show-purge-modal')"
-                                    tone="danger"
-                                    icon="fas fa-trash">
-                                Purge All
-                            </x-admin.button>
-                        </div>
-                    </div>
+                    <x-admin.button type="button"
+                            @click="handleAction('show-reset-modal')"
+                            tone="warning"
+                            icon="fas fa-refresh">
+                        Reset All
+                    </x-admin.button>
+                    <x-admin.button type="button"
+                            @click="handleAction('show-purge-modal')"
+                            tone="danger"
+                            icon="fas fa-trash">
+                        Purge All
+                    </x-admin.button>
                 </div>
             </x-admin.action-bar>
 
@@ -97,8 +55,7 @@
                             <x-admin.th align="center" class="w-12">
                                 <input aria-label="Select all groups on this page" type="checkbox"
                                        id="select-all-groups"
-                                       x-model="allChecked"
-                                       @change="toggleAllCheckboxes()"
+                                       @change="toggleAllCheckboxes($event.target.checked)"
                                        class="form-checkbox h-4 w-4 text-link border-gray-300 dark:border-gray-600 rounded focus:ring-primary-500 dark:bg-gray-700"
                                        title="Select all groups on this page">
                             </x-admin.th>
@@ -106,18 +63,18 @@
                             <x-admin.th>First Post</x-admin.th>
                             <x-admin.th>Last Post</x-admin.th>
                             <x-admin.th>Last Updated</x-admin.th>
-                            <x-admin.th align="center" class="w-32">Status</x-admin.th>
-                            <x-admin.th align="center" class="w-32">Backfill</x-admin.th>
-                            <x-admin.th align="center" class="w-24">Releases</x-admin.th>
-                            <x-admin.th align="center" class="w-24">Min Files</x-admin.th>
-                            <x-admin.th align="center" class="w-24">Min Size</x-admin.th>
-                            <x-admin.th align="center" class="w-32">Backfill Days</x-admin.th>
-                            <x-admin.th align="center" class="w-40">Actions</x-admin.th>
+                            <x-admin.th align="center">Status</x-admin.th>
+                            <x-admin.th align="center">Backfill</x-admin.th>
+                            <x-admin.th align="center">Releases</x-admin.th>
+                            <x-admin.th align="center">Min Files</x-admin.th>
+                            <x-admin.th align="center">Min Size</x-admin.th>
+                            <x-admin.th align="center">Backfill Days</x-admin.th>
+                            <x-admin.th align="center">Actions</x-admin.th>
                 </x-slot:head>
                         @foreach($grouplist as $group)
                             <tr id="grouprow-{{ $group->id }}" class="hover:bg-gray-50 dark:hover:bg-gray-700 group-row">
                                 <td class="px-4 py-4 text-center">
-                                    <input aria-label="Select item" type="checkbox"
+                                    <input aria-label="Select {{ $group->name }}" type="checkbox"
                                            class="group-checkbox form-checkbox h-4 w-4 text-link border-gray-300 dark:border-gray-600 rounded focus:ring-primary-500 dark:bg-gray-700"
                                            data-group-id="{{ $group->id }}"
                                            data-group-name="{{ $group->name }}"
@@ -222,17 +179,9 @@
                         @endforeach
             </x-admin.data-table>
 
-            <!-- Footer -->
-            <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
-                <div class="flex justify-between items-center">
-                    <span class="text-sm text-gray-600 dark:text-gray-400">
-                        Showing {{ $grouplist->count() }} of {{ $grouplist->total() }} groups
-                    </span>
-                    <div>
-                        {{ $grouplist->onEachSide(5)->links() }}
-                    </div>
-                </div>
-            </div>
+            <x-admin.pagination :paginator="$grouplist" />
+        @elseif(filled($groupname ?? null))
+            <x-admin.empty-state title="No matching groups" message="Try a different name or clear your search." />
         @else
             <x-admin.empty-state icon="fas fa-exclamation-triangle" title="No groups available" message="No groups have been added yet.">
                 <x-admin.button :href="url('/admin/group-bulk')" tone="success" icon="fas fa-plus-circle" class="mt-4">Add Groups</x-admin.button>

@@ -142,24 +142,14 @@
             @endif
         </div>
 
-        <!-- Footer -->
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700">
-            <div class="flex justify-between">
-                <a href="{{ url('/admin/group-list') }}" class="px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600">
-                    <i aria-hidden="true" class="fas fa-arrow-left mr-2"></i>Back to Groups
-                </a>
-                @if(empty($groupmsglist))
-                    <button type="submit" form="groupBulkForm" class="px-4 py-2 bg-success-600 dark:bg-success-700 text-white rounded-lg hover:bg-success-700 dark:hover:bg-success-600">
-                        <i aria-hidden="true" class="fas fa-plus-circle mr-2"></i>Add Groups
-                    </button>
-                @else
-                    <a href="{{ url('/admin/group-bulk') }}" class="px-4 py-2 bg-accent dark:bg-accent-hover text-white rounded-lg hover:bg-accent-hover dark:hover:bg-accent">
-                        <i aria-hidden="true" class="fas fa-plus-circle mr-2"></i>Add More Groups
-                    </a>
-                @endif
-            </div>
-        </div>
+        @if(empty($groupmsglist))
+            <x-admin.form-actions :cancel="url('/admin/group-list')" form="groupBulkForm" submit="Add Groups" />
+        @else
+            <x-admin.action-bar>
+                <x-admin.button :href="url('/admin/group-list')" tone="gray">Back to Groups</x-admin.button>
+                <x-admin.button :href="url('/admin/group-bulk')" icon="fas fa-plus">Add More Groups</x-admin.button>
+            </x-admin.action-bar>
+        @endif
     </x-admin.card>
 </div>
-
 @endsection

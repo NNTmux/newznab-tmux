@@ -3,10 +3,10 @@
 @section('content')
 <div class="space-y-6">
     <x-admin.page-header :title="$title" icon="fas fa-history" />
-    <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
+    <x-admin.card>
 
         <!-- Search Filters -->
-        <div class="px-6 py-4 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
+        <x-admin.filter-panel>
             <form method="get" action="{{ url('admin/user-role-history') }}">
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     <div>
@@ -68,7 +68,7 @@
                     </a>
                 </div>
             </form>
-        </div>
+        </x-admin.filter-panel>
 
         <!-- History Table -->
         <x-admin.data-table>
@@ -170,6 +170,6 @@
 
         <!-- Pagination -->
         <x-admin.pagination :paginator="$history" />
-    </div>
+    </x-admin.card>
 </div>
 @endsection

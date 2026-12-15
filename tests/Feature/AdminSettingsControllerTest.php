@@ -13,7 +13,6 @@ use App\Support\SizeUnit;
 use BackedEnum;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Migrations\Migration;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -41,7 +40,7 @@ final class AdminSettingsControllerTest extends TestCase
         DB::reconnect();
         Cache::flush();
         $this->dropConfigurationTables();
-        $this->migration()->up();
+        (require database_path('migrations/2026_09_30_000000_replace_settings_with_typed_domain_configuration.php'))->up();
         $this->catalog = app(SettingsPageCatalog::class);
         $this->withoutMiddleware();
     }
@@ -60,6 +59,11 @@ final class AdminSettingsControllerTest extends TestCase
             $this->get(route('admin.settings.show', ['domain' => $domain->value]))
                 ->assertOk()
                 ->assertSee($domain->label().' settings')
+                ->assertSee('x-data="adminSettings"', false)
+                ->assertSee('aria-label="Find a setting"', false)
+                ->assertSee('value="settings-section-0"', false)
+                ->assertSee('id="settings-section-0"', false)
+                ->assertSee('data-setting=', false)
                 ->assertSee('Save '.$domain->label().' settings');
         }
     }
@@ -456,11 +460,6 @@ final class AdminSettingsControllerTest extends TestCase
         }
 
         return $payload;
-    }
-
-    private function migration(): Migration
-    {
-        return require database_path('migrations/2026_09_30_000000_replace_settings_with_typed_domain_configuration.php');
     }
 
     private function dropConfigurationTables(): void

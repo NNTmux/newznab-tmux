@@ -6,11 +6,11 @@
         $controlClasses = 'w-full rounded-control border border-line bg-surface px-3 py-2 text-fg shadow-raised focus:border-primary-500 focus:ring-primary-500 aria-invalid:border-danger-500 aria-invalid:focus:ring-danger-500 dark:[color-scheme:dark]';
         $checkboxClasses = 'h-4 w-4 rounded border-line bg-surface text-accent focus:ring-primary-500';
     @endphp
-    <div class="settings-page space-y-6">
+    <div class="settings-page space-y-4" x-data="adminSettings">
         <x-admin.page-header
             :title="$domain->label().' settings'"
             icon="fas fa-sliders-h"
-            subtitle="Validated, typed configuration for this domain."
+            subtitle="Search within this area or switch to another group of settings."
         />
         <nav class="settings-page__domain-nav surface-panel-alt flex flex-wrap gap-2 rounded-card border p-2" aria-label="Configuration domains">
             @foreach ($domains as $catalogDomain)
@@ -26,6 +26,21 @@
             @endforeach
         </nav>
 
+        <div class="admin-settings-tools" x-cloak>
+            <input type="search" :value="query" @input="filter($event.target.value)" @keydown.escape="clear"
+                   aria-label="Find a setting" placeholder="Find a setting by name or description">
+            <select aria-label="Jump to a section" @change="jump">
+                <option value="">Jump to section</option>
+                @foreach ($sections as $sectionTitle => $sectionFields)
+                    <option value="settings-section-{{ $loop->index }}">{{ $sectionTitle }}</option>
+                @endforeach
+            </select>
+            <div class="flex items-center gap-3" x-show="query">
+                <span role="status" class="text-sm text-fg-muted" x-text="result"></span>
+                <button type="button" class="font-semibold text-link" @click="clear">Clear</button>
+            </div>
+        </div>
+
         <x-form-errors :title="__('Nothing was saved. Correct the highlighted values.')" />
 
         <form method="post" action="{{ route('admin.settings.update', ['domain' => $domain->value]) }}" enctype="multipart/form-data" class="settings-page__form space-y-6">
@@ -34,7 +49,7 @@
 
             @foreach ($sections as $sectionTitle => $sectionFields)
                 <section class="admin-card surface-panel rounded-card border p-5 shadow-raised sm:p-6" aria-labelledby="settings-section-{{ $loop->index }}">
-                    <h2 id="settings-section-{{ $loop->index }}" class="text-base font-semibold text-fg">{{ $sectionTitle }}</h2>
+                    <h2 tabindex="-1" id="settings-section-{{ $loop->index }}" class="text-base font-semibold text-fg">{{ $sectionTitle }}</h2>
                     <div class="mt-4 grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2">
                     @foreach ($sectionFields as $field)
                         @php
@@ -52,7 +67,7 @@
                             $helpId = $field->column.'_help';
                             $errorId = $field->column.'_error';
                         @endphp
-                        <div @class(['md:col-span-2' => in_array($field->control, ['textarea', 'rich-text', 'multiselect'], true)]) @if ($field->control === 'rich-text') x-data="tinyMceEditor" @endif>
+                        <div data-setting="{{ $field->column }}" @class(['md:col-span-2' => in_array($field->control, ['textarea', 'rich-text', 'multiselect'], true)]) @if ($field->control === 'rich-text') x-data="tinyMceEditor" @endif>
                             @if ($field->control === 'multiselect')
                                 {{-- A checkbox group has no single control to point at: the group is labelled instead. --}}
                                 <span id="{{ $field->column }}_label" class="mb-1.5 block text-sm font-semibold text-fg">{{ $field->label }}</span>

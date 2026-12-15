@@ -170,14 +170,7 @@
                 </div>
 
                 <!-- Action Buttons -->
-                <div class="mt-6 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 pt-6">
-                    <a href="{{ route('admin.book-list') }}" class="px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600">
-                        <i aria-hidden="true" class="fas fa-times mr-2"></i>Cancel
-                    </a>
-                    <button type="submit" class="px-6 py-2 bg-accent text-white rounded-lg hover:bg-accent-hover">
-                        <i aria-hidden="true" class="fas fa-save mr-2"></i>Save Changes
-                    </button>
-                </div>
+                <x-admin.form-actions :cancel="route('admin.book-list')" />
             </form>
         </div>
     </x-admin.card>

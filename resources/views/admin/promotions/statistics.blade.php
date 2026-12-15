@@ -8,99 +8,14 @@
         </x-slot:actions>
     </x-admin.page-header>
 
-    <!-- Date Range Filter -->
-    <x-admin.card class="p-6 mb-6">
-        <form method="GET" action="{{ route('admin.promotions.statistics') }}" class="flex flex-wrap gap-4 items-end" x-data="periodFilter({{ $selectedPeriod === 'custom' ? 'true' : 'false' }})" x-ref="periodForm">
-            <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Quick Select</label>
-                <select name="period" class="form-select rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200" @change="onPeriodChange()">
-                    <option value="7days" {{ $selectedPeriod === '7days' ? 'selected' : '' }}>Last 7 Days</option>
-                    <option value="30days" {{ $selectedPeriod === '30days' ? 'selected' : '' }}>Last 30 Days</option>
-                    <option value="90days" {{ $selectedPeriod === '90days' ? 'selected' : '' }}>Last 90 Days</option>
-                    <option value="year" {{ $selectedPeriod === 'year' ? 'selected' : '' }}>Last Year</option>
-                    <option value="all" {{ $selectedPeriod === 'all' ? 'selected' : '' }}>All Time</option>
-                    <option value="custom" {{ $selectedPeriod === 'custom' ? 'selected' : '' }}>Custom Range</option>
-                </select>
-            </div>
-            <div x-show="showCustom" x-cloak class="flex gap-4">
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Start Date</label>
-                    <input type="date" name="start_date" value="{{ $startDate ? formatDate($startDate) : '' }}" class="form-input rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200">
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">End Date</label>
-                    <input type="date" name="end_date" value="{{ formatDate($endDate) }}" class="form-input rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200">
-                </div>
-                <div>
-                    <button type="submit" class="px-4 py-2 bg-accent text-white rounded-lg hover:bg-accent-hover">
-                        <i aria-hidden="true" class="fas fa-filter mr-2"></i>Apply
-                    </button>
-                </div>
-            </div>
-        </form>
-    </x-admin.card>
+    @include('admin.promotions.partials.period-filter', ['action' => route('admin.promotions.statistics')])
 
-    <!-- Overall Statistics Cards -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 mb-6">
-        <x-admin.card class="p-6">
-            <div class="flex items-center">
-                <div class="shrink-0 bg-primary-100 dark:bg-primary-900 rounded-full p-3">
-                    <i aria-hidden="true" class="fas fa-gift text-2xl text-link dark:text-primary-400"></i>
-                </div>
-                <div class="ml-4">
-                    <p class="text-sm text-gray-500 dark:text-gray-400">Total Promotions</p>
-                    <p class="text-2xl font-bold text-gray-800 dark:text-gray-200">{{ $overallStats['total_promotions'] }}</p>
-                </div>
-            </div>
-        </x-admin.card>
-
-        <x-admin.card class="p-6">
-            <div class="flex items-center">
-                <div class="shrink-0 bg-success-100 dark:bg-success-900 rounded-full p-3">
-                    <i aria-hidden="true" class="fas fa-check-circle text-2xl text-success-600 dark:text-success-400"></i>
-                </div>
-                <div class="ml-4">
-                    <p class="text-sm text-gray-500 dark:text-gray-400">Active Promotions</p>
-                    <p class="text-2xl font-bold text-gray-800 dark:text-gray-200">{{ $overallStats['active_promotions'] }}</p>
-                </div>
-            </div>
-        </x-admin.card>
-
-        <x-admin.card class="p-6">
-            <div class="flex items-center">
-                <div class="shrink-0 bg-purple-100 dark:bg-purple-900 rounded-full p-3">
-                    <i aria-hidden="true" class="fas fa-arrow-up text-2xl text-purple-600 dark:text-purple-400"></i>
-                </div>
-                <div class="ml-4">
-                    <p class="text-sm text-gray-500 dark:text-gray-400">Total Applications</p>
-                    <p class="text-2xl font-bold text-gray-800 dark:text-gray-200">{{ number_format($overallStats['total_applications']) }}</p>
-                </div>
-            </div>
-        </x-admin.card>
-
-        <x-admin.card class="p-6">
-            <div class="flex items-center">
-                <div class="shrink-0 bg-warning-100 dark:bg-warning-900 rounded-full p-3">
-                    <i aria-hidden="true" class="fas fa-users text-2xl text-warning-600 dark:text-warning-400"></i>
-                </div>
-                <div class="ml-4">
-                    <p class="text-sm text-gray-500 dark:text-gray-400">Unique Users</p>
-                    <p class="text-2xl font-bold text-gray-800 dark:text-gray-200">{{ number_format($overallStats['unique_users']) }}</p>
-                </div>
-            </div>
-        </x-admin.card>
-
-        <x-admin.card class="p-6">
-            <div class="flex items-center">
-                <div class="shrink-0 bg-danger-100 dark:bg-danger-900 rounded-full p-3">
-                    <i aria-hidden="true" class="fas fa-calendar-plus text-2xl text-danger-600 dark:text-danger-400"></i>
-                </div>
-                <div class="ml-4">
-                    <p class="text-sm text-gray-500 dark:text-gray-400">Total Days Added</p>
-                    <p class="text-2xl font-bold text-gray-800 dark:text-gray-200">{{ number_format($overallStats['total_days_added']) }}</p>
-                </div>
-            </div>
-        </x-admin.card>
+    <div class="grid gap-3">
+        <x-admin.stat-card label="Total Promotions" :value="$overallStats['total_promotions']" icon="fas fa-gift" color="primary" />
+        <x-admin.stat-card label="Active Promotions" :value="$overallStats['active_promotions']" icon="fas fa-check-circle" color="success" />
+        <x-admin.stat-card label="Total Applications" :value="number_format($overallStats['total_applications'])" icon="fas fa-arrow-up" color="purple" />
+        <x-admin.stat-card label="Unique Users" :value="number_format($overallStats['unique_users'])" icon="fas fa-users" color="warning" />
+        <x-admin.stat-card label="Total Days Added" :value="number_format($overallStats['total_days_added'])" icon="fas fa-calendar-plus" color="danger" />
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
