@@ -11,7 +11,7 @@
 
 <!-- Results Table (Desktop) -->
 <div class="hidden md:block overflow-x-auto">
-    <table class="release-results-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+    <table class="release-results-table w-full divide-y divide-gray-200 dark:divide-gray-700">
         <caption class="sr-only">Indexed releases and download options</caption>
         <thead class="bg-gray-100 dark:bg-gray-900">
             <tr>
