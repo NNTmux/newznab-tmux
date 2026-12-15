@@ -4,36 +4,36 @@ declare(strict_types=1);
 
 namespace App\Policies;
 
+use App\Models\Forum\Post;
 use App\Models\User;
-use TeamTeaTime\Forum\Models\Post;
 
-class PostPolicy extends \TeamTeaTime\Forum\Policies\PostPolicy
+final class PostPolicy
 {
-    public function edit(mixed $user, Post $post): bool
+    public function view(?User $user, Post $post): bool
     {
-        // Admins can edit any post; users can edit their own
-        return $this->isAdmin($user) || $this->isPostAuthor($user, $post);
+        return $user && $user->can('view', $post->thread)
+            && ($this->ownsOrModerates($user, $post) || (! $post->trashed() && ! $post->pending()));
     }
 
-    public function delete(mixed $user, Post $post): bool
+    public function edit(?User $user, Post $post): bool
     {
-        // Admins can delete any post; users can delete their own
-        return $this->isAdmin($user) || $this->isPostAuthor($user, $post);
+        return $this->ownsOrModerates($user, $post) && ! $post->trashed() && ! $post->thread->trashed()
+            && $user->can('view', $post->thread);
     }
 
-    public function restore(mixed $user, Post $post): bool
+    public function delete(?User $user, Post $post): bool
     {
-        // Admins can restore any post; users can restore their own
-        return $this->isAdmin($user) || $this->isPostAuthor($user, $post);
+        return $this->edit($user, $post) && $post->sequence !== 1 && $post->id !== $post->thread->first_post_id;
     }
 
-    private function isAdmin(mixed $user): bool
+    public function restore(?User $user, Post $post): bool
     {
-        return $user instanceof User && $user->hasRole('Admin');
+        return $this->ownsOrModerates($user, $post) && $post->sequence !== 1 && $post->trashed() && $post->id !== $post->thread->first_post_id
+            && ! $post->thread->trashed() && $user->can('view', $post->thread);
     }
 
-    private function isPostAuthor(mixed $user, Post $post): bool
+    private function ownsOrModerates(?User $user, Post $post): bool
     {
-        return $user instanceof User && $user->getKey() === $post->author_id;
+        return $user && ($user->id === $post->author_id || $user->can('moderate-forum'));
     }
 }

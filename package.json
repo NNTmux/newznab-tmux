@@ -17,22 +17,17 @@
         "prettier-plugin-blade": "3.3.3",
         "prettier-plugin-tailwindcss": "^0.7.4",
         "tailwindcss": "^4.3.5",
-        "vite": "^8.4",
-        "vue": "^3.5.47"
+        "vite": "^8.4"
     },
     "dependencies": {
         "@alpinejs/csp": "^3.17.6",
         "@fontsource-variable/figtree": "^5.3.0",
         "@fortawesome/fontawesome-free": "^7.3.1",
-        "@melloware/coloris": "^0.26.0",
-        "@simonwep/pickr": "^1.10.3",
         "@simplewebauthn/browser": "^14.0.0",
         "chart.js": "^4.6.2",
         "date-fns": "^4.4.0",
         "feather-icons": "^4.29.2",
-        "laravel-vite-plugin": "^3.2",
-        "nested-sort": "^5.2.0",
-        "vuedraggable": "^4.1.0"
+        "laravel-vite-plugin": "^3.2"
     },
     "allowScripts": {
         "core-js@3.37.0": true

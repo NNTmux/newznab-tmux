@@ -20,8 +20,6 @@ class ThemeColorUsageTest extends TestCase
      * @var list<string>
      */
     private const EXCLUDED = [
-        'views/forum/',
-        'views/components/forum/',
         'views/vendor/pulse/',
         'views/vendor/mail/',
         'views/emails/',

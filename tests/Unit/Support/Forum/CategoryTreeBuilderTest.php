@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Support\Forum;
 
+use App\Models\Forum\Category;
 use App\Support\Forum\CategoryTreeBuilder;
-use TeamTeaTime\Forum\Models\Category;
 use Tests\TestCase;
 
 final class CategoryTreeBuilderTest extends TestCase

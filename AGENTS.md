@@ -139,7 +139,7 @@ PHPUnit only (no Pest). Create tests: `php artisan make:test --phpunit {name}`
 - The list is never paginated, and drag handles are only printed while it is unfiltered (`$canReorder`): `reorder()` needs every live row of a group, so a searched or filtered list cannot be reordered
 - Reorder requests go to `AdminContentController::reorder()` and must include the exact ID set for one `contenttype`; mixed-type or partial payloads are rejected
 - Previews are server-rendered: `admin.content.preview.show` (a saved row) and `admin.content.preview` (unsaved form values, saves nothing) return JSON `{html}` of `resources/views/admin/content/preview.blade.php`, which prints the two shared partials with the site stylesheet. `content-toggle.js` writes that HTML into an `<iframe sandbox="allow-same-origin">` via `srcdoc`. Never add `allow-scripts` to those frames (previewed markup would run in the admin session), never give the preview document scripts or the `app-shell` class (it sets `overflow: hidden`), and check previews against `npm run build`: `npm run dev` injects CSS through JS, which the sandbox blocks
-- The form's Alpine component `contentEditor` (same JS file, own `lazy-loader.js` key) shows only the fields a content type uses (Useful Link: URL; Homepage: meta description and keywords), refreshes the live preview and warns before unsaved changes are lost. Hidden fields are still submitted and the server never blanks a field by type. It listens for the `editor-ready` / `editor-sync` events that `tinyMceEditor` dispatches on its textarea (`syncEditorToTextarea()` in `components/admin/features.js`, shared with the settings page)
+- The form's Alpine component `contentEditor` (same JS file, own `lazy-loader.js` key) shows only the fields a content type uses (Useful Link: URL; Homepage: meta description and keywords), refreshes the live preview and warns before unsaved changes are lost. Hidden fields are still submitted and the server never blanks a field by type. It listens for the `editor-ready` / `editor-sync` events that `tinyMceEditor` dispatches on its textarea (`syncEditorToTextarea()` in `components/tinymce.js`, shared with the settings page and the restricted forum editor)
 - The create and edit pages share `resources/views/admin/content/partials/form.blade.php`. It has no ordinal field; the server assigns new items to the bottom of their own group in `AdminContentController::nextBottomOrdinal()`
 - An empty URL is stored as `null` (a text-only sidebar entry); `AdminContentRequest::contentAttributes()` owns URL normalisation
 - Trashing content does not renumber remaining items; gaps in per-group ordinals are expected
@@ -215,14 +215,14 @@ Requires `.env` keys: TMDB, TVDB, TVMaze, Trakt, OMDB, MDBList (TV/Movies; `Tvdb
 
 Blade + TailwindCSS v4 + Vite bundling. Run `npm run build` after changes.
 
-- **Livewire 3**: Used only by the forum package (`resources/forum/livewire-tailwind/`) and the vendored Spatie Pulse dashboard views (`resources/views/vendor/pulse/`). All application pages (auth, profile, admin, browse, etc.) are plain Blade + Alpine.
+- **Livewire 3**: Used by the vendored Spatie Pulse dashboard views (`resources/views/vendor/pulse/`). All application pages (auth, profile, admin, browse, forum, etc.) are plain Blade + Alpine.
 - **Alpine.js**: CSP-safe build with component architecture in `resources/js/alpine/`
   - Core components loaded eagerly in `alpine/index.js`
   - Page-specific components lazy-loaded via `alpine/lazy-loader.js`
   - Lazy-loaded pages must declare an `x-data` name that matches a key in `alpine/lazy-loader.js`, or the component JS will never load; example: `resources/views/admin/content/index.blade.php` uses `x-data="contentToggle"` so the drag ordering from `resources/js/alpine/components/content-toggle.js` is available
   - Stores in `alpine/stores/`, components in `alpine/components/`
 - **CSS**: Main entry is `resources/css/app.css` (imports `csp-safe.css` for component styles)
-- **Vite entry points**: `resources/js/app.js`, `resources/css/app.css`, `resources/forum/blade-tailwind/js/forum.js`, `resources/forum/blade-tailwind/css/forum.css`
+- **Vite entry points**: `resources/js/app.js`, `resources/css/app.css`
 
 This structure ensures Content Security Policy (CSP) compliance by using Alpine.js CSP-safe build and keeping scripts and styles in external files.
 

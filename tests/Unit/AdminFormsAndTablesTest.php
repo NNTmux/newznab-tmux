@@ -65,7 +65,7 @@ class AdminFormsAndTablesTest extends TestCase
         $unnamed = [];
 
         foreach ($this->views('') as $path => $source) {
-            if (str_starts_with($path, 'forum/') || str_starts_with($path, 'components/') || str_starts_with($path, 'vendor/') || str_starts_with($path, 'emails/')) {
+            if (str_starts_with($path, 'components/') || str_starts_with($path, 'vendor/') || str_starts_with($path, 'emails/')) {
                 continue;
             }
 

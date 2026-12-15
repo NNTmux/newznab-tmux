@@ -137,6 +137,10 @@ Route::post('contact-us', [ContactUsController::class, 'contact']);
 Route::get('status', [StatusPageController::class, 'showStatusPage'])->name('status');
 
 Route::middleware(['auth', 'isVerified'])->group(function () {
+    if (config('forum.enabled')) {
+        Route::prefix('forum')->name('forum.')->group(__DIR__.'/forum.php');
+    }
+
     Route::middleware('2fa')->group(function () {
         Route::get('confirm-password', [ConfirmPasswordController::class, 'show'])->name('password.confirm');
         Route::post('confirm-password', [ConfirmPasswordController::class, 'store'])->middleware('throttle:6,1');

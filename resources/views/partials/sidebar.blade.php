@@ -34,7 +34,7 @@
         [
             'label' => __('Community'),
             'links' => [
-                ['label' => __('Forum'), 'url' => url('forum'), 'icon' => 'fab fa-forumbee'],
+                ...(Route::has('forum.index') ? [['label' => __('Forum'), 'url' => route('forum.index'), 'icon' => 'fa-solid fa-comments', 'active' => request()->routeIs('forum.*')]] : []),
                 ['label' => __('Site status'), 'url' => route('status'), 'icon' => 'fa-solid fa-signal'],
                 ['label' => __('Contact Us'), 'url' => route('contact-us'), 'icon' => 'fa-solid fa-envelope'],
             ],

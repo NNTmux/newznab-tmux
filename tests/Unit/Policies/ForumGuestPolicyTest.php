@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Policies;
 
+use App\Models\Forum\Category;
+use App\Models\Forum\Post;
+use App\Models\Forum\Thread;
 use App\Models\User;
 use App\Policies\CategoryPolicy;
 use App\Policies\PostPolicy;
 use App\Policies\ThreadPolicy;
-use TeamTeaTime\Forum\Models\Category;
-use TeamTeaTime\Forum\Models\Post;
-use TeamTeaTime\Forum\Models\Thread;
 use Tests\TestCase;
 
 final class ForumGuestPolicyTest extends TestCase
@@ -20,12 +20,6 @@ final class ForumGuestPolicyTest extends TestCase
         $policy = new CategoryPolicy;
         $category = new Category;
 
-        $this->assertFalse($policy->manageThreads(null, $category));
-        $this->assertFalse($policy->deleteThreads(null, $category));
-        $this->assertFalse($policy->restoreThreads(null, $category));
-        $this->assertFalse($policy->lockThreads(null, $category));
-        $this->assertFalse($policy->pinThreads(null, $category));
-        $this->assertFalse($policy->moveThreadsFrom(null, $category));
         $this->assertFalse($policy->view(null, $category));
     }
 
@@ -38,7 +32,7 @@ final class ForumGuestPolicyTest extends TestCase
         $this->assertTrue($policy->view($user, $category));
     }
 
-    public function test_guest_thread_actions_are_denied_but_threads_remain_viewable(): void
+    public function test_guest_thread_actions_and_reading_are_denied(): void
     {
         $policy = new ThreadPolicy;
         $thread = new Thread([
@@ -46,14 +40,11 @@ final class ForumGuestPolicyTest extends TestCase
             'locked' => false,
         ]);
 
-        $this->assertTrue($policy->view(null, $thread));
+        $this->assertFalse($policy->view(null, $thread));
         $this->assertFalse($policy->rename(null, $thread));
         $this->assertFalse($policy->reply(null, $thread));
-        $this->assertFalse($policy->replyWithoutApproval(null, $thread));
         $this->assertFalse($policy->delete(null, $thread));
         $this->assertFalse($policy->restore(null, $thread));
-        $this->assertFalse($policy->deletePosts(null, $thread));
-        $this->assertFalse($policy->restorePosts(null, $thread));
     }
 
     public function test_guest_post_actions_are_denied_without_throwing(): void

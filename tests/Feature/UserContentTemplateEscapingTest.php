@@ -4,50 +4,35 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\Forum\Post;
 use Illuminate\Support\Facades\Blade;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 final class UserContentTemplateEscapingTest extends TestCase
 {
-    /**
-     * @return array<string, array{string}>
-     */
-    public static function forumPendingApprovalViews(): array
-    {
-        return [
-            'pending posts' => ['forum/blade-tailwind/views/post/pending-approval.blade.php'],
-            'pending threads' => ['forum/blade-tailwind/views/thread/pending-approval.blade.php'],
-        ];
-    }
-
     #[Test]
-    #[DataProvider('forumPendingApprovalViews')]
-    public function forum_pending_approval_views_never_print_raw_post_content(string $view): void
+    public function forum_messages_escape_legacy_text_and_sanitize_html_including_approval_views(): void
     {
-        $template = (string) file_get_contents(resource_path($view));
-
-        $this->assertDoesNotMatchRegularExpression('/\{!!\s*\$[\w\->]*content\s*!!\}/', $template);
-        $this->assertStringContainsString('Forum::render(', $template);
+        $post = new Post(['content' => '<strong>Example</strong><img src=x onerror=alert(1)>', 'content_format' => 'plain']);
+        $render = fn () => view('forum.partials.body', ['message' => $post])->render();
+        $this->assertStringContainsString('&lt;strong&gt;Example&lt;/strong&gt;', $render());
+        $post->content_format = 'html';
+        $this->assertStringContainsString('<strong>Example</strong>', $render());
+        $this->assertStringNotContainsString('<img', $render());
+        foreach (['pending', 'partials/thread', 'partials/post', 'partials/quote'] as $name) {
+            $template = file_get_contents(resource_path("views/forum/{$name}.blade.php"));
+            $this->assertStringContainsString('forum.partials.body', $template);
+            $this->assertStringNotContainsString('{!!', $template);
+        }
     }
 
     #[Test]
     public function forum_alerts_escape_their_message(): void
     {
-        $html = view('forum::partials.alert', ['type' => 'success', 'message' => 'Marked <img src=x onerror=alert(1)> as read'])->render();
-
+        $html = Blade::render('<x-alert>{{ $message }}</x-alert>', ['message' => 'Marked <img src=x onerror=alert(1)> as read']);
         $this->assertStringNotContainsString('<img', $html);
         $this->assertStringContainsString('&lt;img src=x onerror=alert(1)&gt;', $html);
-    }
-
-    #[Test]
-    public function forum_private_ancestor_link_escapes_the_category_title(): void
-    {
-        $template = (string) file_get_contents(resource_path('forum/blade-tailwind/views/category/modals/edit.blade.php'));
-
-        $this->assertStringContainsString('e($privateAncestor->title)', $template);
-        $this->assertStringContainsString('e($privateAncestor->route)', $template);
     }
 
     #[Test]

@@ -1,0 +1,2 @@
+@inject('formatter', 'App\Services\Forum\ForumContent')
+<div class="break-words leading-relaxed [overflow-wrap:anywhere] [&_a]:text-link [&_a]:underline [&_blockquote]:border-s-4 [&_blockquote]:border-line [&_blockquote]:ps-4 [&_li]:ms-6 [&_ol]:list-decimal [&_p+p]:mt-3 [&_pre]:overflow-x-auto [&_pre]:rounded-control [&_pre]:bg-surface-sunken [&_pre]:p-3 [&_ul]:list-disc">{{ $formatter->render($message) }}</div>

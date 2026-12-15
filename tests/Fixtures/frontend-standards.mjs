@@ -510,13 +510,14 @@ for (const operation of ['create', 'delete']) {
     let editorConfig;
     const dispatched = [];
     const textarea = { dispatchEvent: event => { dispatched.push(event.type); } };
-    loadComponent('components/admin/features.js', {
+    let forumField;
+    loadComponent('components/tinymce.js', {
         Alpine: { data: (name, callback) => { factories[name] = callback; } },
         document: {
             addEventListener() {},
             documentElement: { classList: { contains: () => false } },
             getElementById: () => null,
-            querySelector: () => null,
+            querySelector: () => forumField,
             querySelectorAll: () => [],
         },
         window: { addEventListener() {} },
@@ -538,6 +539,13 @@ for (const operation of ['create', 'delete']) {
     for (const name of ['change', 'blur', 'keyup', 'submit']) editorHandlers[name]();
     assert.equal(saves, 5, 'Every change must reach the textarea that the form submits');
     assert.deepEqual(dispatched.slice(1), ['editor-sync', 'editor-sync', 'editor-sync', 'editor-sync']);
+    assert.equal(editorConfig.valid_elements, '*[*]');
+    forumField = { dataset: { format: 'html' }, value: '<p>Discussion</p>' };
+    factories.tinyMceEditor()._doInit();
+    assert.equal(editorConfig.target, forumField);
+    assert.doesNotMatch(editorConfig.valid_elements, /script|style|img|iframe|\*/);
+    assert.doesNotMatch(editorConfig.toolbar, /image|media|\bcode\b/);
+    assert.equal(editorConfig.paste_data_images, false);
 }
 
 console.log('Frontend motion, privacy, password, theme, cart, passkey and admin content behavior passed.');

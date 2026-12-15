@@ -1,10 +1,10 @@
 <?php
 
 use Aimeos\Nestedset\NestedSet;
+use App\Models\Forum\Category;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
-use TeamTeaTime\Forum\Models\Category;
 
 return new class extends Migration
 {

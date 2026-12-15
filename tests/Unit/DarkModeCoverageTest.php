@@ -16,7 +16,7 @@ class DarkModeCoverageTest extends TestCase
     /**
      * @var list<string>
      */
-    private const EXCLUDED = ['forum/', 'components/forum/', 'vendor/', 'emails/', 'components/mail/', 'errors/'];
+    private const EXCLUDED = ['vendor/', 'emails/', 'components/mail/', 'errors/'];
 
     private const TINTS = 'red|danger|warning|success|info|primary|amber|orange|purple|violet|indigo|pink|emerald|teal|cyan|sky';
 

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "74dc39b12359d4e4400127f4f6fdd342",
+    "content-hash": "e77780759305a6243e4539968ff88728",
     "packages": [
         {
             "name": "aimeos/laravel-nestedset",
@@ -5900,68 +5900,6 @@
             "published-time": "2026-11-14T23:35:39+00:00"
         },
         {
-            "name": "riari/laravel-forum",
-            "version": "8.x-dev",
-            "source": {
-                "type": "git",
-                "url": "https://github.com/DariusIII/laravel-forum.git",
-                "reference": "e06e070cb13c5a8f344f2bdabd57d68bd83fec34"
-            },
-            "dist": {
-                "type": "zip",
-                "url": "https://api.github.com/repos/DariusIII/laravel-forum/zipball/e06e070cb13c5a8f344f2bdabd57d68bd83fec34",
-                "reference": "e06e070cb13c5a8f344f2bdabd57d68bd83fec34",
-                "shasum": ""
-            },
-            "require": {
-                "aimeos/laravel-nestedset": "^7.1",
-                "laravel/framework": "^13.0",
-                "php": "^8.3"
-            },
-            "require-dev": {
-                "orchestra/testbench": "^11.0"
-            },
-            "type": "library",
-            "extra": {
-                "laravel": {
-                    "providers": [
-                        "TeamTeaTime\\Forum\\ForumServiceProvider"
-                    ]
-                }
-            },
-            "autoload": {
-                "psr-4": {
-                    "TeamTeaTime\\Forum\\": "src",
-                    "TeamTeaTime\\Forum\\Database\\Factories\\": "database/factories",
-                    "TeamTeaTime\\Forum\\Database\\Seeders\\": "database/seeders"
-                }
-            },
-            "license": [
-                "MIT"
-            ],
-            "authors": [
-                {
-                    "name": "Riari",
-                    "email": "riari@teamteatime.net"
-                },
-                {
-                    "name": "NeeHi",
-                    "email": "neehi@teamteatime.net"
-                }
-            ],
-            "description": "A Laravel package providing a solid foundation for building discussion forums",
-            "keywords": [
-                "discuss",
-                "forum",
-                "laravel",
-                "laravel-13"
-            ],
-            "support": {
-                "source": "https://github.com/DariusIII/laravel-forum/tree/8.x"
-            },
-            "time": "2026-08-21T10:30:56+00:00"
-        },
-        {
             "name": "roave/better-reflection",
             "version": "6.75.0",
             "source": {
@@ -8251,6 +8189,87 @@
             ],
             "time": "2026-12-09T22:47:44+00:00",
             "published-time": "2026-12-10T12:17:45+00:00"
+        },
+        {
+            "name": "symfony/html-sanitizer",
+            "version": "v8.2.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/symfony/html-sanitizer.git",
+                "reference": "0476ee099b84b62dfe8feddb987cff04784a93f0"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/symfony/html-sanitizer/zipball/0476ee099b84b62dfe8feddb987cff04784a93f0",
+                "reference": "0476ee099b84b62dfe8feddb987cff04784a93f0",
+                "shasum": ""
+            },
+            "require": {
+                "ext-dom": "*",
+                "league/uri": "^6.5|^7.0",
+                "php": ">=8.4.1"
+            },
+            "conflict": {
+                "symfony/config": "<8.2",
+                "symfony/dependency-injection": "<8.2"
+            },
+            "require-dev": {
+                "symfony/config": "^8.2",
+                "symfony/dependency-injection": "^8.2"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Symfony\\Component\\HtmlSanitizer\\": ""
+                },
+                "exclude-from-classmap": [
+                    "/Tests/"
+                ]
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Titouan Galopin",
+                    "email": "galopintitouan@gmail.com"
+                },
+                {
+                    "name": "Symfony Community",
+                    "homepage": "https://symfony.com/contributors"
+                }
+            ],
+            "description": "Provides an object-oriented API to sanitize untrusted HTML input for safe insertion into a document's DOM.",
+            "homepage": "https://symfony.com",
+            "keywords": [
+                "Purifier",
+                "html",
+                "sanitizer"
+            ],
+            "support": {
+                "source": "https://github.com/symfony/html-sanitizer/tree/v8.2.1"
+            },
+            "funding": [
+                {
+                    "url": "https://symfony.com/sponsor",
+                    "type": "custom"
+                },
+                {
+                    "url": "https://github.com/fabpot",
+                    "type": "github"
+                },
+                {
+                    "url": "https://github.com/nicolas-grekas",
+                    "type": "github"
+                },
+                {
+                    "url": "https://tidelift.com/funding/github/packagist/symfony/symfony",
+                    "type": "tidelift"
+                }
+            ],
+            "time": "2026-12-10T11:05:09+00:00",
+            "published-time": "2026-12-10T12:18:53+00:00"
         },
         {
             "name": "symfony/http-foundation",
@@ -16373,9 +16392,7 @@
     ],
     "aliases": [],
     "minimum-stability": "dev",
-    "stability-flags": {
-        "riari/laravel-forum": 20
-    },
+    "stability-flags": {},
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
