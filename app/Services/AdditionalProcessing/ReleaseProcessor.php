@@ -263,6 +263,10 @@ class ReleaseProcessor
                     $this->runDeferredArchiveNameChecks($context);
                 }
 
+                if (! $context->foundJPGSample && $this->config->processJPGSample && ! $context->releaseHasPassword && ! $context->groupUnavailable) {
+                    $metrics->measure(ProcessingStage::ArchiveFallbacks, fn () => $this->archiveFallback->processJpgFromReleaseFiles($context));
+                }
+
                 if ($this->mediaSourceStage->hasWork($context)) {
                     $metrics->measure(
                         ProcessingStage::MediaSources,
@@ -274,10 +278,6 @@ class ReleaseProcessor
                 }
 
                 $metrics->measure(ProcessingStage::ArchiveFallbacks, function () use ($context): void {
-                    if (! $context->foundJPGSample && $this->config->processJPGSample) {
-                        $this->archiveFallback->processJpgFromReleaseFiles($context);
-                    }
-
                     if ($context->releaseHasNoNFO) {
                         $this->archiveFallback->processNfoFromDownloadedArchives($context);
                     }
@@ -462,11 +462,7 @@ class ReleaseProcessor
         $context->mediaPlan = $plan;
         $this->output->echoPar2Mapped(count($plan->mappedFiles));
 
-        $renamed = $context->nzbContents;
-        foreach ($plan->mappedFiles as $sourceIndex => $mapped) {
-            $renamed[$sourceIndex]['title'] = '"'.$mapped->file->name.'" yEnc (1/'.count($renamed[$sourceIndex]['segments']).')';
-        }
-
+        $renamed = $this->workPlanner->mappedNames($context->nzbContents, $plan);
         $this->useWorkPlan(
             $context,
             $context->workPlan->withMappedNames($this->workPlanner->plan($renamed, $context->releaseGroupName)),
@@ -688,9 +684,18 @@ class ReleaseProcessor
         );
     }
 
+    private function needsPreview(ReleaseProcessingContext $context): bool
+    {
+        return ! $context->foundSample && ! ($this->config->processJPGSample && $context->foundJPGSample);
+    }
+
     private function processMessageIdDownloads(ReleaseProcessingContext $context): void
     {
-        if ((! $context->foundSample || ! $context->foundVideo) && $context->sampleMessageIDs !== []) {
+        if (! $context->foundJPGSample && $context->jpgMessageIDs !== []) {
+            $this->processImageDownloads($context);
+        }
+
+        if (($this->needsPreview($context) || ! $context->foundVideo) && $context->sampleMessageIDs !== []) {
             $result = $this->downloadService->download(
                 DownloadKind::Sample,
                 $context->sampleMessageIDs,
@@ -703,7 +708,7 @@ class ReleaseProcessor
                 $fileLocation = $context->tmpPath.'sample_'.random_int(0, 99999).'.avi';
                 File::put($fileLocation, $result['data']);
 
-                if (! $context->foundSample && $this->mediaService->getSample($fileLocation, $context->tmpPath, $context->release->guid)) {
+                if ($this->needsPreview($context) && $this->mediaService->getSample($fileLocation, $context->tmpPath, $context->release->guid)) {
                     $context->markFound('sample');
                     $this->output->echoSampleCreated();
                 }
@@ -725,7 +730,7 @@ class ReleaseProcessor
             }
         }
 
-        if ((! $context->foundMediaInfo || ! $context->foundSample || ! $context->foundVideo)
+        if ((! $context->foundMediaInfo || $this->needsPreview($context) || ! $context->foundVideo)
             && ! empty($context->mediaInfoMessageIDs)
         ) {
             $result = $this->downloadService->download(
@@ -744,7 +749,7 @@ class ReleaseProcessor
                     $context->markFound('mediaInfo');
                     $this->output->echoMediaInfoAdded();
                 }
-                if (! $context->foundSample && $this->mediaService->getSample($fileLocation, $context->tmpPath, $context->release->guid)) {
+                if ($this->needsPreview($context) && $this->mediaService->getSample($fileLocation, $context->tmpPath, $context->release->guid)) {
                     $context->markFound('sample');
                     $this->output->echoSampleCreated();
                 }
@@ -788,10 +793,6 @@ class ReleaseProcessor
             } elseif (! $result['success']) {
                 $this->output->echoAudioFailure();
             }
-        }
-
-        if (! $context->foundJPGSample && $context->jpgMessageIDs !== []) {
-            $this->processImageDownloads($context);
         }
     }
 
@@ -1057,7 +1058,7 @@ class ReleaseProcessor
                 $context->markFound('mediaInfo');
                 $this->output->echoMediaInfoAdded();
             }
-            if (! $context->foundSample && $this->mediaService->getSample($fileLocation, $context->tmpPath, $context->release->guid)) {
+            if ($this->needsPreview($context) && $this->mediaService->getSample($fileLocation, $context->tmpPath, $context->release->guid)) {
                 $context->markFound('sample');
                 $this->output->echoSampleCreated();
             }
@@ -1255,7 +1256,7 @@ class ReleaseProcessor
                 continue;
             }
 
-            if ((! $context->foundSample || ! $context->foundVideo || ! $context->foundMediaInfo)
+            if (($this->needsPreview($context) || ! $context->foundVideo || ! $context->foundMediaInfo)
                 && preg_match('/(.*)'.$this->config->videoFileRegex.'$/i', $filePath) === 1
             ) {
                 $this->mediaService->processVideoFile($filePath, $context, $context->tmpPath);
@@ -1270,7 +1271,7 @@ class ReleaseProcessor
 
             if (! $context->foundJPGSample && preg_match('/^JPE?G|^PNG|^WebP/i', $output) === 1) {
                 $images[] = $filePath;
-            } elseif ((! $context->foundMediaInfo || ! $context->foundSample || ! $context->foundVideo)
+            } elseif ((! $context->foundMediaInfo || $this->needsPreview($context) || ! $context->foundVideo)
                 && preg_match('/Matroska data|MPEG v4|MPEG sequence, v2|\WAVI\W/i', $output) === 1
             ) {
                 $this->mediaService->processVideoFile($filePath, $context, $context->tmpPath);
@@ -1390,7 +1391,7 @@ class ReleaseProcessor
                 $this->output->echoRawFileInfoAdded();
             }
 
-            $needsVideoProcessing = ! $context->foundMediaInfo || ! $context->foundSample || ! $context->foundVideo;
+            $needsVideoProcessing = ! $context->foundMediaInfo || $this->needsPreview($context) || ! $context->foundVideo;
             if ($needsVideoProcessing && $this->isVideoExtension($extension)
                 && $mediaAttempts < AdditionalProcessingOrchestrator::MAX_COMPRESSED_FILES_TO_CHECK
             ) {
@@ -1417,7 +1418,7 @@ class ReleaseProcessor
                         $context->markFound('mediaInfo');
                         $this->output->echoMediaInfoAdded();
                     }
-                    if (! $context->foundSample && $this->mediaService->getSample($fileLocation, $context->tmpPath, $context->release->guid)) {
+                    if ($this->needsPreview($context) && $this->mediaService->getSample($fileLocation, $context->tmpPath, $context->release->guid)) {
                         $context->markFound('sample');
                         $this->output->echoSampleCreated();
                     }

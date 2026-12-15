@@ -93,6 +93,48 @@ class MediaSourceStageTest extends TestCase
     }
 
     #[Test]
+    public function a_posted_image_skips_preview_only_work_but_preserves_required_metadata(): void
+    {
+        $context = $this->context([['title' => 'Movie.mkv', 'segments' => ['m1'], 'size' => 2000]], mainVideos: [0]);
+        $context->initializeFromConfig(false, true, false, false, true, true);
+        $context->markFound('jpgSample');
+        $downloads = Mockery::mock(UsenetDownloadService::class);
+        $downloads->shouldReceive('downloadArticle')->once()->andReturn($this->article(self::MKV_HEAD, 0));
+        $media = Mockery::mock(MediaExtractionService::class);
+        $media->shouldNotReceive('getSample');
+        $media->shouldReceive('getMediaInfo')->once()->andReturnTrue();
+        $stage = $this->stage($downloads, $media, ['mediaMainVideoFallback' => true, 'processJPGSample' => true]);
+        $this->assertTrue($stage->hasWork($context));
+        $stage->run($context);
+        $this->assertFalse($stage->hasWork($context));
+        $this->assertTrue($context->foundMediaInfo);
+        $this->assertFalse($context->foundSample);
+    }
+
+    #[Test]
+    public function automatic_tail_fetches_are_opt_in_and_limited_to_adult_categories(): void
+    {
+        $head = pack('Na4a4Na4', 12, 'ftyp', 'isom', 1008, 'mdat').'opening';
+        $tail = pack('Na4Na4', 16, 'moov', 8, 'mvhd');
+        foreach ([[false, 6999, false], [true, 2030, false], [true, 6999, true]] as [$enabled, $category, $attempt]) {
+            $context = $this->context([['title' => 'movie.mp4', 'segments' => ['1', '2', '3'], 'size' => 1036]], mainVideos: [0]);
+            $context->release->categories_id = $category;
+            $context->foundMediaInfo = true;
+            $downloads = Mockery::mock(UsenetDownloadService::class);
+            $downloads->shouldReceive('downloadArticle')->once()->with(DownloadKind::MediaSource, '1', 'alt.binaries.test', 1)
+                ->andReturn([...$this->article($head, 0), 'part' => new YencPart('movie.mp4', 1036, 1, 1, strlen($head))]);
+            if ($attempt) {
+                $downloads->shouldReceive('downloadArticle')->once()->with(DownloadKind::MediaSource, '3', 'alt.binaries.test', 1)
+                    ->andReturn([...$this->article($tail, 1020), 'part' => new YencPart('movie.mp4', 1036, 3, 1021, 1036)]);
+            }
+            $media = Mockery::mock(MediaExtractionService::class);
+            $media->shouldReceive('getSample')->times($attempt ? 2 : 1)->andReturn(false, true);
+            $this->stage($downloads, $media, ['mediaMainVideoFallback' => true, 'mediaMp4Tail' => $enabled, 'mediaSampleMaxBytes' => strlen($head)])->run($context);
+            $this->assertSame($attempt, $context->foundSample);
+        }
+    }
+
+    #[Test]
     public function it_takes_a_preview_from_the_start_of_a_full_length_video_when_there_is_no_sample(): void
     {
         $context = $this->context(

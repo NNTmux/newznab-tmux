@@ -104,6 +104,8 @@ final readonly class ProcessingConfiguration
 
     public bool $mediaMidSources;
 
+    public bool $mediaMp4Tail;
+
     public int $mediaMaxBytes;
 
     public int $mediaSampleMaxBytes;
@@ -181,6 +183,7 @@ final readonly class ProcessingConfiguration
         $this->par2VerifyFiles = max(0, (int) config('nntmux.par2_verify_files', 2));
         $this->mediaArchiveSlicing = (bool) config('nntmux.media_archive_slicing', true);
         $this->mediaMainVideoFallback = (bool) config('nntmux.media_main_video_fallback', true);
+        $this->mediaMp4Tail = (bool) config('nntmux.media_mp4_tail', false);
         $this->mediaMidSources = (bool) config('nntmux.media_mid_sources', false);
         $this->mediaMaxBytes = max(0, (int) config('nntmux.media_max_bytes', 16777216));
         $this->mediaSampleMaxBytes = max(1048576, (int) config('nntmux.media_sample_max_bytes', 8388608));

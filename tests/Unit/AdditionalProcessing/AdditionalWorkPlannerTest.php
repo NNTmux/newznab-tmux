@@ -15,6 +15,27 @@ class AdditionalWorkPlannerTest extends TestCase
     use CreatesProcessingConfiguration;
 
     #[Test]
+    public function it_combines_posted_and_mapped_pictures_without_spending_two_attempts_on_the_same_articles(): void
+    {
+        $planner = new AdditionalWorkPlanner($this->makeConfig(['processThumbnails' => true, 'processJPGSample' => true]));
+        $posted = $planner->plan([
+            ['title' => 'cover.jpg', 'segments' => ['cover']],
+            ['title' => 'banner.png', 'segments' => ['banner']],
+            ['title' => 'screen.jpg', 'segments' => ['broken'], 'firstsegment' => false],
+        ], '');
+        $mapped = $planner->plan([
+            ['title' => 'cover.jpg', 'segments' => ['cover']],
+            ['title' => '"sample.jpg" yEnc (1/2)', 'segments' => ['a', 'b']],
+            ['title' => 'poster.jpg', 'segments' => ['poster']],
+        ], '');
+
+        $plan = $posted->withMappedNames($mapped);
+        $this->assertSame([], $plan->sampleMessageIds);
+        $this->assertSame(['a', 'b'], $plan->jpgMessageIds);
+        $this->assertSame([['a', 'b'], ['cover'], ['poster']], array_column($plan->imageCandidates, 'messageIds'));
+    }
+
+    #[Test]
     public function it_builds_one_ordered_plan_for_direct_and_archive_candidates(): void
     {
         $planner = new AdditionalWorkPlanner($this->makeConfig([

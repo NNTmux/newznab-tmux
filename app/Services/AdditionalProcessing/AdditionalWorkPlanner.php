@@ -8,6 +8,7 @@ use App\Services\AdditionalProcessing\Config\ProcessingConfiguration;
 use App\Services\AdditionalProcessing\DTO\AdditionalWorkPlan;
 use App\Services\AdditionalProcessing\DTO\ArchiveCandidate;
 use App\Services\AdditionalProcessing\DTO\ImageCandidate;
+use App\Services\AdditionalProcessing\DTO\MediaSourcePlan;
 use App\Services\AdditionalProcessing\Media\ImageCandidateRanker;
 use App\Traits\DetectsHashedNames;
 use Illuminate\Support\Facades\Log;
@@ -23,11 +24,22 @@ final readonly class AdditionalWorkPlanner
     /** Posted images smaller than this are icons or banners. */
     private const int MIN_IMAGE_POSTED_BYTES = 10240;
 
-    private const int MAX_IMAGE_CANDIDATES = 3;
-
     private const int TYPICAL_ARTICLE_BYTES = 716800;
 
     public function __construct(private ProcessingConfiguration $config) {}
+
+    /**
+     * @param  array<int|string, mixed>  $contents
+     * @return array<int|string, mixed>
+     */
+    public function mappedNames(array $contents, MediaSourcePlan $plan): array
+    {
+        foreach ($plan->mappedFiles as $sourceIndex => $mapped) {
+            $contents[$sourceIndex]['title'] = '"'.$mapped->file->name.'" yEnc (1/'.count($contents[$sourceIndex]['segments']).')';
+        }
+
+        return $contents;
+    }
 
     /**
      * @param  array<int|string, mixed>  $nzbContents
@@ -109,7 +121,7 @@ final readonly class AdditionalWorkPlanner
 
                 if ($this->config->processThumbnails && $sampleMessageIds === [] && $segments !== []
                     && stripos($title, 'sample') !== false
-                    && preg_match('/\.(?:jpe?g|png|webp)$/i', $title) !== 1
+                    && preg_match('/\.(?:jpe?g|png|webp)(?:[. ")\]]|$)/i', $title) !== 1
                     && preg_match(self::ARCHIVE_PATTERN, $title) !== 1
                 ) {
                     $sampleMessageIds = $this->extractSegments(
@@ -121,6 +133,7 @@ final readonly class AdditionalWorkPlanner
                 }
 
                 if ($this->config->processJPGSample && $segments !== []
+                    && ($file['firstsegment'] ?? true) && (int) ($file['filecount'] ?? 1) === 1
                     && preg_match('/flac|lossless|mp3|music|inner-sanctum|sound/i', $groupName) !== 1
                     && preg_match('/\.(?:jpe?g|png|webp)(?:[. ")\]]|$)/i', $title) === 1
                 ) {
@@ -278,13 +291,13 @@ final readonly class AdditionalWorkPlanner
                 continue;
             }
 
-            $candidates[] = new ImageCandidate($title, $messageIds, $sourceIndex, $postedSize);
-            if (count($candidates) >= self::MAX_IMAGE_CANDIDATES) {
+            $candidates[implode("\0", $messageIds)] ??= new ImageCandidate($title, $messageIds, $sourceIndex, $postedSize);
+            if (count($candidates) >= AdditionalWorkPlan::MAX_IMAGE_CANDIDATES) {
                 break;
             }
         }
 
-        return $candidates;
+        return array_values($candidates);
     }
 
     /**

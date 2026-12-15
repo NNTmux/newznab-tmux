@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\AdditionalProcessing\DTO;
 
+use App\Services\AdditionalProcessing\Media\ImageCandidateRanker;
+
 final readonly class AdditionalWorkPlan
 {
+    public const int MAX_IMAGE_CANDIDATES = 3;
+
     /**
      * @param  list<string>  $sampleMessageIds
      * @param  list<string>  $jpgMessageIds
@@ -43,9 +47,20 @@ final readonly class AdditionalWorkPlan
         $takeArchives = $this->archiveCandidates === [] && $mapped->archiveCandidates !== [];
         $keepAudio = $this->audioInfoMessageId !== '';
 
+        $ranked = ImageCandidateRanker::sort(
+            [...$this->imageCandidates, ...$mapped->imageCandidates],
+            static fn (ImageCandidate $image): string => $image->title,
+            static fn (ImageCandidate $image): int => $image->postedSize,
+        );
+        $images = [];
+        foreach ($ranked as $image) {
+            $images[implode("\0", $image->messageIds)] ??= $image;
+        }
+        $images = array_slice(array_values($images), 0, self::MAX_IMAGE_CANDIDATES);
+
         $merged = new self(
             sampleMessageIds: $this->sampleMessageIds !== [] ? $this->sampleMessageIds : $mapped->sampleMessageIds,
-            jpgMessageIds: $this->jpgMessageIds !== [] ? $this->jpgMessageIds : $mapped->jpgMessageIds,
+            jpgMessageIds: $images[0]->messageIds ?? ($this->jpgMessageIds ?: $mapped->jpgMessageIds),
             mediaInfoMessageId: $this->mediaInfoMessageId !== '' ? $this->mediaInfoMessageId : $mapped->mediaInfoMessageId,
             audioInfoMessageId: $keepAudio ? $this->audioInfoMessageId : $mapped->audioInfoMessageId,
             audioInfoExtension: $keepAudio ? $this->audioInfoExtension : $mapped->audioInfoExtension,
@@ -59,7 +74,7 @@ final readonly class AdditionalWorkPlan
             probeIsOnlyFile: $this->archiveCandidates !== [] ? $this->probeIsOnlyFile : $mapped->probeIsOnlyFile,
             par2IndexCandidates: $this->par2IndexCandidates,
             mainVideoSourceIndexes: $this->mainVideoSourceIndexes !== [] ? $this->mainVideoSourceIndexes : $mapped->mainVideoSourceIndexes,
-            imageCandidates: $this->jpgMessageIds !== [] ? $this->imageCandidates : $mapped->imageCandidates,
+            imageCandidates: $images,
         );
 
         if (! $merged->hasSupportedCandidates()) {

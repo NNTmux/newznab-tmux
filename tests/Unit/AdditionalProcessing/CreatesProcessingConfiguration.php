@@ -63,6 +63,7 @@ trait CreatesProcessingConfiguration
             'mediaArchiveSlicing' => false,
             'mediaMainVideoFallback' => false,
             'mediaMidSources' => false,
+            'mediaMp4Tail' => false,
             'mediaMaxBytes' => 16777216,
             'mediaSampleMaxBytes' => 8388608,
             'mediaMidBytes' => 3145728,

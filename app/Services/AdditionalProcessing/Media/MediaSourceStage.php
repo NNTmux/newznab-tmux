@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\AdditionalProcessing\Media;
 
+use App\Models\Category;
 use App\Services\AdditionalProcessing\Config\ProcessingConfiguration;
 use App\Services\AdditionalProcessing\ConsoleOutputService;
 use App\Services\AdditionalProcessing\DTO\ArchiveCandidate;
@@ -13,6 +14,8 @@ use App\Services\AdditionalProcessing\Enums\VideoContainer;
 use App\Services\AdditionalProcessing\MediaExtractionService;
 use App\Services\AdditionalProcessing\State\MediaByteBudget;
 use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
+use App\Services\Yenc\YencPart;
+use Closure;
 use Illuminate\Support\Facades\File;
 
 /**
@@ -41,12 +44,30 @@ class MediaSourceStage
         return $this->config->processThumbnails
             && $this->config->mediaStageMaxSeconds > 0
             && ! $context->foundSample
+            && (! $this->hasPicture($context) || ! $context->foundMediaInfo
+                || (! $context->foundVideo && $this->hasArchivedSample($context)))
             && ! $context->releaseHasPassword
             && ! $context->groupUnavailable
             && ($context->archivedMedia !== [] || $this->mainVideoIndexes($context) !== []);
     }
 
-    public function run(ReleaseProcessingContext $context): void
+    private function hasPicture(ReleaseProcessingContext $context): bool
+    {
+        return $this->config->processJPGSample && $context->foundJPGSample;
+    }
+
+    private function hasArchivedSample(ReleaseProcessingContext $context): bool
+    {
+        return array_any($context->archivedMedia, static fn (ArchivedMediaEntry $entry): bool => $entry->isSample);
+    }
+
+    /**
+     * A recovery callback consumes temporary video sources without writing media
+     * info, clips or published images. Normal processing uses processHead().
+     *
+     * @param  (Closure(string, MediaSourceHints, string): bool)|null  $capture
+     */
+    public function run(ReleaseProcessingContext $context, ?Closure $capture = null): void
     {
         $deadline = $this->deadline($context);
         $budget = $context->mediaBudget ??= new MediaByteBudget($this->config->mediaMaxBytes);
@@ -60,16 +81,47 @@ class MediaSourceStage
                     break;
                 }
 
+                $first = null;
                 $head = $source instanceof ArchivedMediaEntry
                     ? $this->archivedHead($context, $source, $workDirectory.'head_'.$number, $budget, $deadline)
-                    : $this->videoFileHead($context, $source, $workDirectory.'head_'.$number, $budget, $deadline);
+                    : $this->videoFileHead($context, $source, $workDirectory.'head_'.$number, $budget, $deadline, $first);
                 if ($head === null || $this->expired($deadline)) {
                     continue;
                 }
 
                 [$path, $hints, $container] = $head;
-                $this->output->echoMediaSource($source instanceof ArchivedMediaEntry ? 'archive' : 'video');
-                $this->processHead($context, $path, $hints, $source instanceof ArchivedMediaEntry && $source->isSample);
+                $kind = $source instanceof ArchivedMediaEntry ? 'archive' : 'video';
+                $sample = $source instanceof ArchivedMediaEntry && $source->isSample;
+                if ($capture === null) {
+                    $this->output->echoMediaSource($kind);
+                    $this->processHead($context, $path, $hints, $sample);
+                } elseif ($capture($path, $hints, $kind)) {
+                    $context->markFound('sample');
+                }
+
+                if ($this->hasPicture($context)) {
+                    if ($context->foundMediaInfo && ($context->foundVideo || ! $this->hasArchivedSample($context))) {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                $category = (int) ($context->release->categories_id ?? 0);
+                if (! $context->foundSample && $container === VideoContainer::Mp4
+                    && ($capture !== null || $this->config->mediaMp4Tail)
+                    && $category >= Category::XXX_ROOT && $category <= Category::XXX_OTHER
+                    && ! $this->expired($deadline) && ! $context->groupUnavailable
+                    && (new Mp4TailRecovery($this->fetcher, $this->slicer))->recover($context, $source, $first, $path, $budget, $deadline)
+                    && ! $this->expired($deadline)
+                ) {
+                    $hints = MediaSourceHints::head((int) File::size($path), $hints->availableBytes);
+                    if ($capture === null) {
+                        $this->processHead($context, $path, $hints, false);
+                    } elseif ($capture($path, $hints, $kind.'-mp4-tail')) {
+                        $context->markFound('sample');
+                    }
+                }
 
                 if (! $context->foundSample && $this->config->mediaMidSources && $container?->canResumeMidStream()) {
                     $midSources[] = [$source, $path, $container];
@@ -87,7 +139,11 @@ class MediaSourceStage
                 }
 
                 $this->output->echoMediaSource('mid');
-                if ($this->mediaService->getSample($midPath, $context->tmpPath, $context->release->guid, MediaSourceHints::mid())) {
+                if ($capture !== null) {
+                    if ($capture($midPath, MediaSourceHints::mid(), 'mid')) {
+                        $context->markFound('sample');
+                    }
+                } elseif ($this->mediaService->getSample($midPath, $context->tmpPath, $context->release->guid, MediaSourceHints::mid())) {
                     $context->markFound('sample');
                     $this->output->echoSampleCreated();
                 }
@@ -118,7 +174,7 @@ class MediaSourceStage
 
     private function processHead(ReleaseProcessingContext $context, string $path, MediaSourceHints $hints, bool $isSample): void
     {
-        if (! $context->foundSample && $this->mediaService->getSample($path, $context->tmpPath, $context->release->guid, $hints)) {
+        if (! $context->foundSample && ! $this->hasPicture($context) && $this->mediaService->getSample($path, $context->tmpPath, $context->release->guid, $hints)) {
             $context->markFound('sample');
             $this->output->echoSampleCreated();
         }
@@ -182,6 +238,7 @@ class MediaSourceStage
         string $basePath,
         MediaByteBudget $budget,
         float $deadline,
+        ?YencPart &$first,
     ): ?array {
         $name = $context->mediaPlan?->mappedFiles[$sourceIndex]->file->name
             ?? (string) ($context->nzbContents[$sourceIndex]['title'] ?? '');
@@ -197,6 +254,7 @@ class MediaSourceStage
             $budget,
             $deadline,
             $this->articleEstimate($context, $sourceIndex),
+            $first,
         );
         if ($written === 0) {
             File::delete($path);

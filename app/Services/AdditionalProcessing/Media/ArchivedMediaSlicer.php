@@ -10,6 +10,7 @@ use App\Services\AdditionalProcessing\DTO\ArchivedMediaEntry;
 use App\Services\AdditionalProcessing\Enums\VideoContainer;
 use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
 use dariusiii\rarinfo\ArchiveInfo;
+use dariusiii\rarinfo\RarInfo;
 
 /**
  * Finds videos stored uncompressed in archive volumes, as scene releases store them,
@@ -37,6 +38,41 @@ class ArchivedMediaSlicer
                 $context->rememberArchivedMedia($entry);
             }
         }
+    }
+
+    /**
+     * Return the exact [start, end) of this stored entry in the final RAR volume.
+     *
+     * @return array{int,int}|null
+     */
+    public function finalRange(string $data, ArchivedMediaEntry $entry, bool $split): ?array
+    {
+        if (! str_starts_with($data, "Rar!\x1a\x07")) {
+            return null;
+        }
+        $rar = new RarInfo;
+        if (! $rar->setData($data, true) || $rar->error || $rar->isEncrypted) {
+            return null;
+        }
+        $range = null;
+        foreach ($rar->getFileList(true) as $file) {
+            if (($file['name'] ?? '') !== $entry->name) {
+                continue;
+            }
+            if ($range !== null || ($file['size'] ?? 0) !== $entry->realSize || ! empty($file['pass'])
+                || ! empty($file['is_link']) || ($file['compressed'] ?? null) !== 0 || ! isset($file['range'], $file['next_offset'])
+                || ! empty($file['split_after']) || (bool) ($file['split'] ?? false) !== $split) {
+                return null;
+            }
+            [$start] = $this->range($file);
+            $end = (int) $file['next_offset'];
+            if ($end <= $start || ($split ? $end - $start >= $entry->realSize : $end - $start !== $entry->realSize)) {
+                return null;
+            }
+            $range = [$start, $end];
+        }
+
+        return $range;
     }
 
     /**

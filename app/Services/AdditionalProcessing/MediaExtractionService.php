@@ -110,6 +110,12 @@ class MediaExtractionService
         return is_numeric($duration) && (float) $duration > 0 ? (float) $duration : null;
     }
 
+    /** Select a candidate for inspection without publishing an asset or writing metadata. */
+    public function previewFrame(string $path, string $workDirectory, MediaSourceHints $hints): ?string
+    {
+        return $this->frameSelector->select($path, $workDirectory, $hints);
+    }
+
     /**
      * Extract a preview image from a video file, skipping blank frames.
      */
@@ -427,7 +433,7 @@ class MediaExtractionService
             'sample' => false, 'video' => false, 'mediaInfo' => false,
         ];
 
-        if (! $context->foundSample) {
+        if (! $context->foundSample && ! ($this->config->processJPGSample && $context->foundJPGSample)) {
             $result['sample'] = $this->getSample($fileLocation, $tmpPath, $context->release->guid);
             if ($result['sample']) {
                 $context->foundSample = true;

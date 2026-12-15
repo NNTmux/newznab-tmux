@@ -97,12 +97,19 @@ class ReleaseFilesArchiveFallback
             ->toBase()
             ->get(['name', 'size']);
 
+        // The worker flushes new release_files only during finalization.
+        foreach ($context->pendingReleaseFiles as $file) {
+            if (empty($file['passworded']) && preg_match('/\.(jpe?g|png|webp)$/i', (string) ($file['name'] ?? '')) === 1) {
+                $imageFiles->push((object) $file);
+            }
+        }
+
         if ($imageFiles->isEmpty()) {
             return;
         }
 
         $imageFiles = array_slice(ImageCandidateRanker::sort(
-            $imageFiles->all(),
+            $imageFiles->unique('name')->values()->all(),
             static fn (object $file): string => (string) $file->name,
             static fn (object $file): int => (int) $file->size,
         ), 0, 3);

@@ -60,6 +60,31 @@ class ReleaseFilesArchiveFallbackTest extends TestCase
     }
 
     #[Test]
+    public function it_considers_pending_pictures_before_file_rows_are_flushed(): void
+    {
+        $context = $this->makeContext();
+        $context->pendingReleaseFiles = [
+            'screen.jpg' => ['name' => 'screen.jpg', 'size' => 40000],
+            'other.jpg' => ['name' => 'other.jpg', 'size' => 50000, 'passworded' => 1],
+        ];
+        $context->workPlan = (new AdditionalWorkPlanner($this->makeConfig()))->plan([
+            ['title' => 'movie.part01.rar', 'segments' => ['1']],
+        ], '');
+        $archive = Mockery::mock(ArchiveExtractionService::class);
+        $archive->shouldReceive('extractSpecificFiles')->once()->with('data', ['screen.jpg'], $this->tmpPath)
+            ->andReturn(['screen.jpg' => 'picture']);
+        $media = Mockery::mock(MediaExtractionService::class);
+        $media->shouldReceive('isUsableImage')->once()->andReturnTrue();
+        $media->shouldReceive('getJPGSample')->once()->andReturnTrue();
+        $download = Mockery::mock(UsenetDownloadService::class);
+        $download->shouldReceive('download')->once()->andReturn(['success' => true, 'data' => 'data', 'groupUnavailable' => false]);
+        $fallback = new ReleaseFilesArchiveFallback($archive, $media, $download, Mockery::mock(ReleaseFileManager::class), new ConsoleOutputService);
+        $fallback->processJpgFromReleaseFiles($context);
+        $this->assertTrue($context->foundJPGSample);
+        $this->assertCount(2, $context->pendingReleaseFiles);
+    }
+
+    #[Test]
     public function it_extracts_webp_candidates_from_an_archive_file_list(): void
     {
         $archive = Mockery::mock(ArchiveExtractionService::class);

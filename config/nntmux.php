@@ -42,6 +42,8 @@ return [
     'media_main_video_fallback' => (bool) env('NN_MEDIA_MAIN_VIDEO_FALLBACK', true),
     // Also fetch a chunk from the middle of a video when its opening frames are unusable.
     'media_mid_sources' => (bool) env('NN_MEDIA_MID_SOURCES', false),
+    // Enable automatic MP4 tail recovery for XXX releases after a successful probe.
+    'media_mp4_tail' => (bool) env('NN_MEDIA_MP4_TAIL', false),
     // Extra bytes one release may download for preview sources.
     'media_max_bytes' => (int) env('NN_MEDIA_MAX_BYTES', 16777216),
     // Bytes of the start of a video handed to ffmpeg.

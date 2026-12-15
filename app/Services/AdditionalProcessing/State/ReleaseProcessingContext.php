@@ -43,6 +43,8 @@ class ReleaseProcessingContext
 
     public bool $foundSample = false;
 
+    public string $mp4TailStatus = 'not-attempted';
+
     public bool $foundPAR2Info = false;
 
     // Password state
@@ -263,6 +265,7 @@ class ReleaseProcessingContext
         $this->archiveFileNames = [];
         $this->firstArchiveListing = null;
         $this->reverseArchiveSummary = null;
+        $this->mp4TailStatus = 'not-attempted';
         $this->mediaPlan = null;
         $this->mediaBudget = null;
         $this->mediaClockStart = null;
