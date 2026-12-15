@@ -2,7 +2,7 @@
 set -eu
 cd /app
 # Docker signals invoke this callback; it is not reached by the main loop.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 stop() {
     php artisan tmux:stop --session=nntmux --force --no-interaction
     exit 0
