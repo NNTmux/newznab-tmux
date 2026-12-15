@@ -753,6 +753,17 @@ dialog.app-modal::backdrop {
     box-shadow: 0 1px 0 rgb(255 255 255 / 0.08);
 }
 
+/* Both navigation surfaces stay dark in light mode. Keep chevrons and button labels neutral. */
+.user-sidebar-menu .nav-link .fa-fw,
+.layout-primary-nav :is(.fa-fw, .fa-shopping-basket),
+:is(#mobile-sidebar-toggle, #mobile-sidebar-close, #mobile-menu-toggle, #mobile-search-toggle) > i {
+    color: var(--nav-icon, var(--color-primary-400));
+}
+
+:is(.layout-topbar, .layout-sidebar) :is(a, button):is(:hover, :focus-visible, [aria-current="page"], [data-current-section="true"], [aria-expanded="true"]) {
+    --nav-icon: var(--color-primary-300);
+}
+
 /* Toast notifications: a colored edge and icon badge per type */
 .toast-item {
     border-left-width: 4px;
@@ -968,6 +979,10 @@ dialog.app-modal::backdrop {
     margin-top: 0.5rem;
 }
 
+.movie-inspect .release-badges {
+    margin-top: 0;
+}
+
 .release-badges:not(:has(span, button, a)),
 .release-inspection-actions:not(:has(> *)) {
     display: none;
@@ -981,7 +996,8 @@ dialog.app-modal::backdrop {
     background-color: var(--ui-surface-sunken);
 }
 
-.release-inspection-actions__button {
+.release-inspection-actions__button,
+.release-inspection-actions > .report-trigger {
     @apply inline-flex min-h-7 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors;
 }
 
@@ -1111,6 +1127,7 @@ dialog.app-modal::backdrop {
 @media (pointer: coarse) {
     .release-bulk-actions__button,
     .release-inspection-actions__button,
+    .release-inspection-actions > .report-trigger,
     .release-row-actions > a,
     .release-row-actions > button,
     .movie-release-row .release-row-actions > a,
@@ -1142,7 +1159,8 @@ dialog.app-modal::backdrop {
     min-width: 2rem;
 }
 
-.release-detail-actions > .report-trigger i {
+.release-detail-actions > .report-trigger i,
+.release-inspection-actions > .report-trigger i {
     margin: 0;
 }
 

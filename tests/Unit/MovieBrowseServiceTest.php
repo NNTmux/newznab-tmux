@@ -1,45 +1,46 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Tests\Unit;
 
+use App\Services\MovieBrowseService;
+use App\Support\MovieReleaseFilters;
+use Illuminate\Http\Request;
 use PHPUnit\Framework\TestCase;
 
-/**
- * Tests the year filter logic used by MovieBrowseService::getBrowseBy().
- *
- * The service uses exact equality (m.year = 'YYYY') for year and validates
- * with preg_match('/^(19|20)\d{2}$/', $bbv). These tests verify that contract
- * without requiring the full Laravel stack or database.
- */
 final class MovieBrowseServiceTest extends TestCase
 {
-    /**
-     * Same validation pattern as MovieBrowseService::getBrowseBy() for year.
-     */
-    private const YEAR_PATTERN = '/^(19|20)\d{2}$/';
-
-    public function test_year_validation_accepts_valid_four_digit_years(): void
+    public function test_valid_years_are_kept_as_exact_strings(): void
     {
-        $this->assertSame(1, preg_match(self::YEAR_PATTERN, '2020'));
-        $this->assertSame(1, preg_match(self::YEAR_PATTERN, '1999'));
-        $this->assertSame(1, preg_match(self::YEAR_PATTERN, '1900'));
-        $this->assertSame(1, preg_match(self::YEAR_PATTERN, '2099'));
+        foreach (['2020', '1999', '1900', '2099'] as $year) {
+            $request = Request::create('/Movies', 'GET', ['year' => $year]);
+            $this->assertSame(['year' => $year], MovieBrowseService::catalogFilters($request));
+        }
     }
 
-    public function test_year_validation_rejects_invalid_years(): void
+    public function test_invalid_years_and_ratings_cannot_modify_the_selection(): void
     {
-        $this->assertSame(0, preg_match(self::YEAR_PATTERN, 'invalid'));
-        $this->assertSame(0, preg_match(self::YEAR_PATTERN, '1899'));
-        $this->assertSame(0, preg_match(self::YEAR_PATTERN, '2100'));
-        $this->assertSame(0, preg_match(self::YEAR_PATTERN, '20'));
-        $this->assertSame(0, preg_match(self::YEAR_PATTERN, '20200'));
+        foreach (['invalid', '1899', '2100', '20', '20200', ['2020']] as $invalid) {
+            $request = Request::create('/Movies', 'GET', ['year' => $invalid, 'rating' => $invalid]);
+            $this->assertSame([], MovieBrowseService::catalogFilters($request));
+        }
     }
 
-    public function test_year_filter_uses_equality_not_like(): void
+    public function test_filters_use_canonical_order_and_ignore_unknown_fields(): void
     {
-        $validYear = '2020';
-        $expectedFragment = ' AND m.year = ';
-        $this->assertStringContainsString('m.year = ', $expectedFragment.$validYear);
-        $this->assertStringNotContainsString('LIKE', $expectedFragment.$validYear);
+        $request = Request::create('/Movies', 'GET', [
+            'rating' => 7, 'page' => 5, 'actors' => [], 'title' => ' Film ', 'director' => 'Director',
+        ]);
+        $this->assertSame(['title' => 'Film', 'director' => 'Director', 'rating' => '7'], MovieBrowseService::catalogFilters($request));
+    }
+
+    public function test_unknown_release_options_fall_back_to_newest_first(): void
+    {
+        $request = Request::create('/movie/1234567', 'GET', ['source' => ['web-dl'], 'resolution' => 'any', 'sort' => 'random']);
+        $filters = MovieReleaseFilters::fromRequest($request);
+        $this->assertSame('', $filters->source);
+        $this->assertSame('', $filters->resolution);
+        $this->assertSame('posted_desc', $filters->sort);
     }
 }

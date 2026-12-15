@@ -28,7 +28,6 @@ const lazyComponentMap = {
 
     // --- Page-specific components ---
     'moviesPage':      () => import('./components/movies-page.js'),
-    'qualityFilter':   () => import('./components/quality-filter.js'),
     'contentToggle':   () => import('./components/content-toggle.js'),
     'contentEditor':   () => import('./components/content-toggle.js'),  // same file
     'releaseReport':   () => import('./components/release-report.js'),

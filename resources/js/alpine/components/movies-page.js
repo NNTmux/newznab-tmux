@@ -23,6 +23,10 @@ Alpine.data('moviesPage', () => ({
         return this.layout === 1 ? 'fas fa-list' : 'fas fa-table-cells-large';
     },
 
+    applyFilters(event) {
+        event.target.form.requestSubmit();
+    },
+
     toggleLayout() {
         this.layout = this.layout === 1 ? 2 : 1;
 

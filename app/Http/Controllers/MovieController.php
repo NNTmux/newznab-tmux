@@ -10,6 +10,7 @@ use App\Models\Category;
 use App\Services\MovieBrowseService;
 use App\Services\MovieService;
 use App\Services\Trending\TrendingService;
+use App\Support\MovieReleaseFilters;
 use App\Support\TrailerUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,79 +34,60 @@ class MovieController extends BasePageController
      */
     public function showMovies(Request $request, string $id = ''): mixed
     {
-        $moviecats = Category::getChildren(Category::MOVIE_ROOT)->map(function ($mcat) {
-            return ['id' => $mcat->id, 'title' => $mcat->title];
-        });
+        if ($request->has('imdb')) {
+            $imdb = $this->scalarInput($request, 'imdb');
+            if (! preg_match('/^(?:tt)?(\d+)$/iD', $imdb, $matches) || ! imdb_id_is_valid($matches[1])) {
+                return redirect()->route('Movies')->with('error', 'Movie not found');
+            }
 
-        $category = $request->has('imdb') ? -1 : $this->integerInput($request, 't', Category::MOVIE_ROOT);
-        if ($id && $moviecats->pluck('title')->contains($id)) {
-            $cat = Category::where(['title' => $id, 'root_categories_id' => Category::MOVIE_ROOT])->first(['id']);
-            $category = $cat !== null ? (int) $cat->id : Category::MOVIE_ROOT;
+            return redirect()->route('movie.view', ['imdbid' => $matches[1]]);
         }
 
-        $catarray = $category !== -1 ? [$category] : [];
-
+        $moviecats = Category::getChildren(Category::MOVIE_ROOT)->map(
+            static fn ($category) => ['id' => (int) $category->id, 'title' => $category->title]
+        );
+        $selected = $moviecats->firstWhere('title', $id)
+            ?? $moviecats->firstWhere('id', $this->integerInput($request, 't', Category::MOVIE_ROOT));
+        $category = $selected['id'] ?? Category::MOVIE_ROOT;
+        $filters = MovieBrowseService::catalogFilters($request);
         $page = $this->resolvePage($request);
-        $perPage = (int) config('nntmux.items_per_cover_page');
+        $perPage = max(1, (int) config('nntmux.items_per_cover_page'));
         $offset = $this->paginationOffset($page, $perPage);
         $ordering = $this->movieBrowseService->getMovieOrdering();
         $orderby = $this->resolveOrderBy($request, $ordering);
+        $query = $filters + array_filter(['t' => $selected['id'] ?? null, 'ob' => $orderby]);
 
-        $rslt = $this->movieBrowseService->getMovieRange($page, $catarray, $offset, $perPage, $orderby, -1, (array) $this->userdata->categoryexclusions);
-        $totalCount = $rslt->isNotEmpty() ? ($rslt[0]->_totalcount ?? 0) : 0;
-        $results = $this->paginate($rslt ?? [], $totalCount, $perPage, $page, $request->url(), $request->query());
+        $rows = $this->movieBrowseService->getMovieRange($page, [$category], $offset, $perPage, $orderby, -1, (array) $this->userdata->categoryexclusions);
+        $total = $rows->first()->_totalcount ?? 0;
+        if ($rows->isEmpty() && $page > 1) {
+            return redirect()->route('Movies', $query);
+        }
+        $movies = $rows->map(static function ($row) {
+            // Never mutate the cached models with request-specific URLs or HTML.
+            $movie = clone $row;
+            foreach (['genre', 'actors', 'director'] as $field) {
+                $movie->$field = makeFieldLinks($movie, $field, 'movies');
+            }
+            $movie->cover = getReleaseCover($movie);
 
-        $movies = $results->map(function ($result) {
-            $result->genre = makeFieldLinks($result, 'genre', 'movies');
-            $result->actors = makeFieldLinks($result, 'actors', 'movies');
-            $result->director = makeFieldLinks($result, 'director', 'movies');
-
-            // Add cover image URL using helper function
-            $result->cover = getReleaseCover($result);
-
-            return $result;
+            return $movie;
         });
 
-        $years = range(1903, now()->addYear()->year);
-        rsort($years);
-
-        $genres = $this->movieBrowseService->getGenres();
-        $ratingInput = $this->integerInput($request, 'rating', 0);
-        $genreInput = $this->scalarInput($request, 'genre');
-        $yearInput = $this->integerInput($request, 'year', 0);
-
-        $catname = $category === -1 ? 'All' : Category::find($category) ?? 'All';
-
-        $this->viewData = array_merge($this->viewData, [
-            'cpapi' => $this->userdata->cp_api,
-            'cpurl' => $this->userdata->cp_url,
+        return view('movies.index', $this->viewData + $filters + [
             'catlist' => $moviecats,
             'ordering' => $ordering,
             'category' => $category,
-            'categorytitle' => $id,
-            'title' => stripslashes($this->scalarInput($request, 'title')),
-            'actors' => stripslashes($this->scalarInput($request, 'actors')),
-            'director' => stripslashes($this->scalarInput($request, 'director')),
+            'categorytitle' => $selected['title'] ?? '',
+            'filters' => $filters,
+            'catalogQuery' => $query,
             'ratings' => range(1, 9),
-            'rating' => \in_array($ratingInput, range(1, 9), true) ? $ratingInput : '',
-            'genres' => $genres,
-            'genre' => \in_array($genreInput, $genres, true) ? $genreInput : '',
-            'years' => $years,
-            'year' => \in_array($yearInput, $years, true) ? $yearInput : '',
-            'catname' => $catname,
-            'resultsadd' => $movies,
-            'results' => $results,
-            'covgroup' => 'movies',
+            'genres' => $this->movieBrowseService->getGenres(),
+            'years' => range(now()->year + 1, 1900),
+            'results' => $this->paginate($movies, $total, $perPage, $page, route('Movies'), $query),
             'meta_title' => 'Browse Movies',
-            'meta_keywords' => 'browse,nzb,description,details',
             'meta_description' => 'Browse for Movies',
             'movie_layout' => $this->userdata->movie_layout ?? 2,
         ]);
-
-        // Return the appropriate view
-        $viewName = $request->has('imdb') ? 'movies.viewmoviefull' : 'movies.index';
-
-        return view($viewName, $this->viewData);
     }
 
     /**
@@ -148,12 +130,18 @@ class MovieController extends BasePageController
         $movieArray['cover'] = getReleaseCover($movieArray);
         $movieArray['trailer_url'] = TrailerUrl::watchUrl($movieArray['trailer'] ?? null);
 
-        // Get all releases for this movie directly (no limit)
-        $releases = $this->movieBrowseService->getMovieReleases($imdbid, (array) $this->userdata->categoryexclusions);
+        $filters = MovieReleaseFilters::fromRequest($request);
+        $releases = $this->movieBrowseService->getMovieReleases(
+            $movieArray['imdbid'], (array) $this->userdata->categoryexclusions, $filters, $this->resolvePage($request)
+        );
+        if ($releases->isEmpty() && $releases->currentPage() > 1) {
+            return redirect()->to($releases->url(1));
+        }
 
         $this->viewData = array_merge($this->viewData, [
             'movie' => $movieArray,
             'releases' => $releases,
+            'releaseFilters' => $filters,
             'meta_title' => ($movieArray['title'] ?? 'Movie').' - Movie Details',
             'meta_keywords' => 'movie,details,releases',
             'meta_description' => 'View all releases for '.($movieArray['title'] ?? 'this movie'),

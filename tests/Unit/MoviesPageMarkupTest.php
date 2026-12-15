@@ -43,19 +43,22 @@ class MoviesPageMarkupTest extends TestCase
         $this->assertStringContainsString('loading="lazy"', $card);
         $this->assertStringContainsString('decoding="async"', $card);
         $this->assertStringContainsString("@include('movies.partials.release-item'", $card);
-        $this->assertStringContainsString('rel="noopener noreferrer"', $card);
-        $this->assertStringContainsString('(opens in a new tab)', $card);
+        $this->assertStringContainsString('fetchpriority="high"', $card);
+        $this->assertStringContainsString('srcset=', $card);
+        $sources = $this->resource('views/movies/partials/sources.blade.php');
+        $this->assertStringContainsString('rel="noopener noreferrer"', $sources);
+        $this->assertStringContainsString('(opens in a new tab)', $sources);
     }
 
-    public function test_movie_styles_cover_grid_list_dark_and_reduced_motion_states(): void
+    public function test_movie_styles_cover_grid_list_dark_and_container_widths(): void
     {
         $stylesheet = $this->resource('css/csp-safe.css');
 
         $this->assertStringContainsString('.movies-grid[data-layout="2"]', $stylesheet);
-        $this->assertStringContainsString('.movies-grid[data-layout="1"] .release-card-container', $stylesheet);
+        $this->assertStringContainsString('.movies-grid[data-layout="1"] .movie-card', $stylesheet);
         $this->assertStringContainsString('.dark .movie-filter-control', $stylesheet);
-        $this->assertStringContainsString('@media (min-width: 640px)', $stylesheet);
-        $this->assertStringContainsString('@media (prefers-reduced-motion: reduce)', $stylesheet);
+        $this->assertStringContainsString('@container (min-width: 62rem)', $stylesheet);
+        $this->assertStringContainsString('container-type: inline-size', $stylesheet);
     }
 
     public function test_layout_toggle_retains_persistence_and_clear_state_labels(): void

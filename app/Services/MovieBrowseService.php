@@ -8,6 +8,9 @@ use App\Facades\Search;
 use App\Models\Category;
 use App\Models\MovieInfo;
 use App\Services\Releases\ReleaseBrowseService;
+use App\Support\MovieReleaseFilters;
+use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -31,8 +34,8 @@ class MovieBrowseService
      * 2. Paginated movie list with only needed columns
      * 3. Top 2 releases per movie using UNION ALL with LIMIT 2 per imdbid
      *
-     * @param  array<string, mixed>  $cat
-     * @param  array<string, mixed>  $excludedCats
+     * @param  list<int|string>  $cat
+     * @param  list<int|string>  $excludedCats
      */
     public function getMovieRange(int $page, array $cat, int $start, int $num, string $orderBy, int $maxAge = -1, array $excludedCats = []): mixed
     {
@@ -42,76 +45,77 @@ class MovieBrowseService
         // Build effective category filter: merge inclusion and exclusion into a single IN clause
         // to avoid redundant IN + NOT IN predicates and help the optimizer
         $catArray = [];
-        if (count($cat) > 0 && $cat[0] !== -1) { // @phpstan-ignore offsetAccess.notFound
+        if ($cat !== [] && $cat[0] !== -1) {
             $catArray = (array) (Category::getCategorySearch($cat, null, true) ?? []);
+            if ($catArray === []) {
+                return collect();
+            }
         }
 
-        if (! empty($catArray) && ! empty($excludedCats)) {
-            $catArray = array_values(array_diff($catArray, array_map('intval', $excludedCats)));
-        }
-
-        if (! empty($catArray)) {
-            $catFilter = ' AND r.categories_id IN ('.implode(',', $catArray).') ';
-            $whereExcluded = '';
-        } else {
-            $catFilter = '';
-            $whereExcluded = count($excludedCats) > 0 ? ' AND r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')' : '';
+        $excluded = array_map('intval', $excludedCats);
+        $catFilter = '';
+        if ($catArray !== []) {
+            $allowed = array_values(array_diff(array_map('intval', $catArray), $excluded));
+            if ($allowed === []) {
+                return collect();
+            }
+            sort($allowed);
+            $catFilter = ' AND r.categories_id IN ('.implode(',', $allowed).')';
+        } elseif ($excluded !== []) {
+            sort($excluded);
+            $catFilter = ' AND r.categories_id NOT IN ('.implode(',', $excluded).')';
         }
 
         $order = $this->getMovieOrder($orderBy);
         $expiresAt = now()->addMinutes(config('nntmux.cache_expiry_medium'));
+        $whereAge = $maxAge > 0 ? ' AND r.postdate > NOW() - INTERVAL '.$maxAge.' DAY' : '';
+        $filters = self::catalogFilters(request());
+        $fieldTerms = array_intersect_key($filters, array_flip(['title', 'director', 'actors', 'genre']));
+        $identity = [$filters, $catFilter, $this->showPasswords, $maxAge, config('search.default'), config('search.index_generation')];
+        $pageKey = 'movie_range_v3:'.md5(serialize([$identity, $order, $start, $num, $page]));
 
-        $whereAge = $maxAge > 0 ? 'AND r.postdate > NOW() - INTERVAL '.$maxAge.' DAY ' : '';
-
-        $skipBrowseLikeFields = [];
-        $indexImdbClause = '';
-        if (Search::isAvailable()) {
-            $fieldTerms = [];
-            foreach (['title', 'director', 'actors', 'genre'] as $field) {
-                if (request()->has($field)) {
-                    $value = request()->input($field);
-                    if (is_array($value)) {
-                        continue;
-                    }
-                    $value = stripslashes((string) $value);
-                    if ($value !== '') {
-                        $fieldTerms[$field] = $value;
-                    }
-                }
-            }
-            if ($fieldTerms !== []) {
-                $found = Search::searchMoviesByFields($fieldTerms, 8000);
-                if ($found['imdbids'] === []) {
-                    return collect();
-                }
-                $quoted = array_map(static fn (string $id): string => escapeString($id), $found['imdbids']);
-                $indexImdbClause = ' AND m.imdbid IN ('.implode(',', $quoted).') ';
-                $skipBrowseLikeFields = ['title', 'director', 'actors', 'genre'];
-            }
-        }
-
-        $browseBy = $this->getBrowseBy($skipBrowseLikeFields);
-
-        $baseWhere = "m.title != '' AND m.imdbid IS NOT NULL AND m.imdbid != '' "
-            ."AND r.passwordstatus {$this->showPasswords} "
-            .$browseBy.' '
-            .$indexImdbClause
-            .$catFilter
-            .$whereAge
-            .$whereExcluded;
-
-        // Build a cache key from all the query parameters
-        $cacheKey = md5('movie_range_v2_'.$baseWhere.$order[0].$order[1].$start.$num.$page);
-
-        $cached = Cache::get($cacheKey);
+        // The normal page cache is readable without probing the search driver.
+        $cached = Cache::get($pageKey);
         if ($cached !== null) {
             return $cached;
         }
 
+        $baseWhere = "m.title != '' AND m.imdbid IS NOT NULL AND m.imdbid != '' "
+            ."AND r.passwordstatus {$this->showPasswords} ".$catFilter.$whereAge;
+        $bindings = [];
+        if ($fieldTerms !== []) {
+            if (Search::isAvailable()) {
+                $ids = Search::searchMoviesByFields($fieldTerms, 8000)['imdbids'];
+                if ($ids === []) {
+                    return collect();
+                }
+                $baseWhere .= ' AND m.imdbid IN ('.implode(',', array_fill(0, count($ids), '?')).')';
+                $bindings = array_values($ids);
+            } else {
+                // A recovered index must never read a SQL substring result.
+                $pageKey .= ':sql';
+                $cached = Cache::get($pageKey);
+                if ($cached !== null) {
+                    return $cached;
+                }
+                foreach ($fieldTerms as $field => $term) {
+                    $baseWhere .= ' AND m.'.$field.' LIKE ?';
+                    $bindings[] = '%'.$term.'%';
+                }
+            }
+        }
+        if (isset($filters['year'])) {
+            $baseWhere .= ' AND m.year = ?';
+            $bindings[] = $filters['year'];
+        }
+        if (isset($filters['rating'])) {
+            $baseWhere .= ' AND '.$this->ratingExpression().' >= CAST(? AS DECIMAL(4,2))';
+            $bindings[] = $filters['rating'];
+        }
+
         // Step 1: Count total distinct movies matching filters.
-        // Cached separately with a longer TTL (30 min) since the total changes slowly
-        // and this query scans all 84K+ movieinfo rows joined to releases (~0.5s).
-        $countCacheKey = md5('movie_count_'.$baseWhere);
+        // Share counts across pages and sort orders for the same visible selection.
+        $countCacheKey = 'movie_count_v3:'.md5(serialize([$baseWhere, $bindings]));
         $totalCount = Cache::get($countCacheKey);
 
         if ($totalCount === null) {
@@ -120,8 +124,8 @@ class MovieBrowseService
                 .'INNER JOIN releases r ON r.imdbid = m.imdbid '
                 .'WHERE '.$baseWhere;
 
-            $totalResult = DB::select($countSql);
-            $totalCount = $totalResult[0]->total ?? 0;
+            $totalResult = DB::select($countSql, $bindings);
+            $totalCount = (int) ($totalResult[0]->total ?? 0);
 
             Cache::put($countCacheKey, $totalCount, now()->addMinutes(30));
         }
@@ -147,6 +151,11 @@ class MovieBrowseService
             $outerOrderBy = $order[0];
         }
 
+        if ($order[0] === 'm.rating') {
+            $rating = $this->ratingExpression();
+            $innerOrderBy = $outerOrderBy = "($rating IS NULL) ASC, $rating";
+        }
+
         $moviesSql = 'SELECT m.imdbid, m.tmdbid, m.traktid, m.title, m.year, m.rating, m.rtrating, '
             .'m.plot, m.genre, m.director, m.actors, m.cover, '
             .'stats.latest_postdate, stats.total_releases '
@@ -156,13 +165,13 @@ class MovieBrowseService
             .'INNER JOIN releases r ON r.imdbid = m.imdbid '
             .'WHERE '.$baseWhere.' '
             .'GROUP BY m.imdbid'.$innerExtraGroupBy.' '
-            ."ORDER BY {$innerOrderBy} {$order[1]} "
+            ."ORDER BY {$innerOrderBy} {$order[1]}, m.imdbid ASC "
             ."LIMIT {$num} OFFSET {$start}"
             .') stats '
             .'INNER JOIN movieinfo m ON m.imdbid = stats.imdbid '
-            ."ORDER BY {$outerOrderBy} {$order[1]}";
+            ."ORDER BY {$outerOrderBy} {$order[1]}, m.imdbid ASC";
 
-        $movies = MovieInfo::fromQuery($moviesSql);
+        $movies = MovieInfo::fromQuery($moviesSql, $bindings);
 
         if ($movies->isEmpty()) {
             return collect();
@@ -172,23 +181,20 @@ class MovieBrowseService
         $movieImdbIds = $movies->pluck('imdbid')->toArray();
 
         // Step 3: Get top 2 releases per movie using UNION ALL with LIMIT 2 per imdbid.
-        $unionParts = [];
-        foreach ($movieImdbIds as $id) {
-            $quotedId = escapeString((string) $id);
-            $unionParts[] = '(SELECT r.id, r.imdbid, r.guid, r.searchname, '
+        // SQLite requires an outer SELECT around each limited UNION branch.
+        $wrapper = DB::connection()->getDriverName() === 'sqlite' ? 'SELECT * FROM ' : '';
+        $unionPart = $wrapper.'(SELECT r.id, r.imdbid, r.guid, r.searchname, '
                 .'r.size, r.postdate, r.adddate, r.haspreview, r.jpgstatus, r.nfostatus, re.releases_id AS reid '
                 .'FROM releases r '
                 .'LEFT JOIN video_data re ON re.releases_id = r.id '
-                .'WHERE r.imdbid = '.$quotedId.' '
+                .'WHERE r.imdbid = ? '
                 ."AND r.passwordstatus {$this->showPasswords} "
                 .$catFilter
-                .$whereExcluded
                 .$whereAge
-                .'ORDER BY r.postdate DESC LIMIT 2)';
-        }
+                .' ORDER BY r.postdate DESC, r.id DESC LIMIT 2)';
 
-        $releasesSql = implode(' UNION ALL ', $unionParts);
-        $releases = DB::select($releasesSql);
+        $releasesSql = implode(' UNION ALL ', array_fill(0, count($movieImdbIds), $unionPart));
+        $releases = DB::select($releasesSql, $movieImdbIds);
 
         // Group by imdbid
         $releasesByMovie = [];
@@ -206,32 +212,28 @@ class MovieBrowseService
             $movies[0]->_totalcount = $totalCount; // @phpstan-ignore property.notFound
         }
 
-        Cache::put($cacheKey, $movies, $expiresAt);
+        Cache::put($pageKey, $movies, $expiresAt);
 
         return $movies;
     }
 
     /**
-     * Get all releases for a single movie by IMDB ID.
-     *
-     * @param  array<string, mixed>  $excludedCats
-     * @return array<int, object>
+     * @param  array<int, int|string>  $excludedCats
+     * @return LengthAwarePaginator<int, \stdClass>
      */
-    public function getMovieReleases(string $imdbid, array $excludedCats = []): array
+    public function getMovieReleases(string $imdbid, array $excludedCats, MovieReleaseFilters $filters, int $page): LengthAwarePaginator
     {
-        $whereExcluded = count($excludedCats) > 0 ? ' AND r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')' : '';
-        $quotedId = escapeString($imdbid);
+        $query = DB::table('releases as r')
+            ->leftJoin('video_data as re', 're.releases_id', '=', 'r.id')
+            ->where('r.imdbid', $imdbid)
+            ->whereRaw("r.passwordstatus {$this->showPasswords}")
+            ->whereNotIn('r.categories_id', array_map('intval', $excludedCats));
+        $filters->apply($query);
 
-        $sql = 'SELECT r.id, r.guid, r.searchname, r.size, r.postdate, r.adddate, r.haspreview, '
-            .'r.jpgstatus, r.nfostatus, re.releases_id AS reid '
-            .'FROM releases r '
-            .'LEFT JOIN video_data re ON re.releases_id = r.id '
-            .'WHERE r.imdbid = '.$quotedId.' '
-            ."AND r.passwordstatus {$this->showPasswords} "
-            .$whereExcluded.' '
-            .'ORDER BY r.postdate DESC';
-
-        return DB::select($sql);
+        return $query->paginate(max(1, (int) config('nntmux.items_per_page')), [
+            'r.id', 'r.guid', 'r.searchname', 'r.size', 'r.postdate', 'r.adddate',
+            'r.haspreview', 'r.jpgstatus', 'r.nfostatus', 're.releases_id as reid',
+        ], 'page', $page)->appends(get_object_vars($filters))->fragment('releases');
     }
 
     /**
@@ -262,42 +264,31 @@ class MovieBrowseService
         return ['title_asc', 'title_desc', 'year_asc', 'year_desc', 'rating_asc', 'rating_desc'];
     }
 
-    /**
-     * @param  array<int, string>  $skipFields  Request keys to ignore (e.g. already applied via search index).
-     */
-    protected function getBrowseBy(array $skipFields = []): string
+    /** @return array<string, string> */
+    public static function catalogFilters(Request $request): array
     {
-        $browseBy = ' ';
-        $browseByArr = ['title', 'director', 'actors', 'genre', 'rating', 'year', 'imdb'];
-        foreach ($browseByArr as $bb) {
-            if ($skipFields !== [] && in_array($bb, $skipFields, true)) {
+        $filters = [];
+        foreach (['title', 'director', 'actors', 'genre', 'year', 'rating'] as $field) {
+            $input = $request->input($field);
+            $value = is_scalar($input) ? trim(stripslashes((string) $input)) : '';
+            if ($value === '' || ($field === 'year' && ! preg_match('/^(19|20)\d{2}$/D', $value))
+                || ($field === 'rating' && ! preg_match('/^[1-9]$/D', $value))) {
                 continue;
             }
-            if (request()->has($bb) && ! empty(request()->input($bb))) {
-                $bbv = request()->input($bb);
-                if (is_array($bbv)) {
-                    continue;
-                }
-                $bbv = stripslashes((string) $bbv);
-                if ($bb === 'year') {
-                    if (preg_match('/^(19|20)\d{2}$/', $bbv)) {
-                        $browseBy .= ' AND m.year = '.escapeString($bbv);
-                    }
-
-                    continue;
-                }
-                if ($bb === 'rating') {
-                    $bbv .= '.';
-                }
-                if ($bb === 'imdb') {
-                    $browseBy .= ' AND m.imdbid = '.escapeString($bbv);
-                } else {
-                    $browseBy .= ' AND m.'.$bb.' '.'LIKE '.escapeString('%'.$bbv.'%');
-                }
-            }
+            $filters[$field] = $value;
         }
 
-        return $browseBy;
+        return $filters;
+    }
+
+    private function ratingExpression(): string
+    {
+        // Ratings are varchar, including whole numbers, blank strings and N/A.
+        $valid = DB::connection()->getDriverName() === 'sqlite'
+            ? "(m.rating GLOB '[0-9]' OR m.rating GLOB '[0-9].[0-9]' OR m.rating GLOB '[0-9].[0-9][0-9]' OR m.rating IN ('10','10.0'))"
+            : "m.rating REGEXP '^([0-9]([.][0-9]{1,2})?|10([.]0)?)$'";
+
+        return "CASE WHEN $valid THEN CAST(m.rating AS DECIMAL(4,2)) END";
     }
 
     /**

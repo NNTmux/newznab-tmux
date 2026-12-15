@@ -66,5 +66,6 @@
                 <i aria-hidden="true" class="fas fa-file-alt"></i> NFO
             </button>
         @endif
+        {{ $slot }}
     </div>
 </div>

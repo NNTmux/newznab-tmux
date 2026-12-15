@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Support\Navigation\ListFilters;
+use Dom\HTMLDocument;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
 use PHPUnit\Framework\Attributes\Test;
@@ -83,6 +84,23 @@ class ListFiltersTest extends TestCase
     }
 
     #[Test]
+    public function inline_search_inputs_have_distinct_ids_without_submitting_with_a_parent_form(): void
+    {
+        $html = Blade::render('<form><x-inline-search :category="2000" /><x-inline-search :category="2000" /></form>');
+        $document = HTMLDocument::createFromString('<!doctype html><html><body>'.$html.'</body></html>');
+        $fields = $document->querySelectorAll('input[data-role="inline-search-input"]');
+
+        $this->assertSame(2, $fields->length);
+        $ids = [];
+        foreach ($fields as $field) {
+            $this->assertNotEmpty($field->id);
+            $this->assertFalse($field->hasAttribute('name'));
+            $ids[] = $field->id;
+        }
+        $this->assertNotSame($ids[0], $ids[1]);
+    }
+
+    #[Test]
     public function every_list_view_renders_category_and_sort_selectors(): void
     {
         $browse = (string) file_get_contents(resource_path('views/browse/index.blade.php'));
@@ -95,11 +113,14 @@ class ListFiltersTest extends TestCase
             $this->assertStringContainsString(':ordering="$ordering ?? null"', $view, $page);
         }
 
-        foreach (['movies', 'xxx'] as $page) {
-            $view = (string) file_get_contents(resource_path("views/{$page}/index.blade.php"));
-            $this->assertStringContainsString('<x-link-dropdown label="Category"', $view, $page);
-            $this->assertStringContainsString('<x-sort-dropdown :ordering="$ordering ?? []" />', $view, $page);
-        }
+        $movies = (string) file_get_contents(resource_path('views/movies/index.blade.php'));
+        $this->assertStringContainsString('<select aria-label="Movie category" name="t"', $movies);
+        $this->assertStringContainsString('<select aria-label="Sort movies" name="ob"', $movies);
+        $this->assertStringContainsString('ListFilters::sortOptions($ordering)', $movies);
+
+        $adult = (string) file_get_contents(resource_path('views/xxx/index.blade.php'));
+        $this->assertStringContainsString('<x-link-dropdown label="Category"', $adult);
+        $this->assertStringContainsString('<x-sort-dropdown :ordering="$ordering ?? []" />', $adult);
     }
 
     #[Test]

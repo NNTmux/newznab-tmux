@@ -38,7 +38,7 @@
                              src="{{ ($movie['cover'] ?? 0) == 1 ? getImageAssetUrl('movies', $movie['imdbid'].'-cover', $noCover) : $noCover }}"
                              data-fallback-src="{{ $noCover }}" loading="lazy" decoding="async" alt="{{ $movieTitle }} cover"/>
                         <div class="min-w-0">
-                            <a href="{{ url("/Movies?imdb={$movie['imdbid']}") }}" class="font-semibold text-link hover:underline">
+                            <a href="{{ !empty($movie['imdbid']) ? route('movie.view', ['imdbid' => $movie['imdbid']]) : route('Movies') }}" class="font-semibold text-link hover:underline">
                                 {{ $movieTitle }}@if(! empty($movie['year'])) <span class="font-normal text-fg-muted">({{ $movie['year'] }})</span>@endif
                             </a>
                             @if($meta !== [])

@@ -55,6 +55,32 @@ class ReleaseImageServiceTest extends TestCase
         $this->assertImageDimensions($result->path, 250, 125);
     }
 
+    public function test_movie_posters_are_generated_and_backfilled_without_replacing_originals(): void
+    {
+        $images = new ReleaseImageService;
+        $images->movieImgSavePath = $this->temporaryDirectory.'movies/';
+        $this->app->instance(ReleaseImageService::class, $images);
+        $source = $this->createPng('poster.png', 640, 960);
+        $result = $images->saveLocalImage('0123456-cover', $source, $images->movieImgSavePath);
+        $this->assertTrue($result->success);
+        $this->assertImageDimensions($result->path, 640, 960);
+        $original = hash_file('sha256', $result->path);
+        $small = $images->movieImgSavePath.'0123456-cover-320.webp';
+        $large = $images->movieImgSavePath.'0123456-cover-480.webp';
+        $this->assertImageDimensions($small, 320, 480);
+        $this->assertImageDimensions($large, 480, 720);
+        $this->assertStringContainsString(' 320w, ', $images->moviePosterSrcset('0123456'));
+        $this->assertStringEndsWith(' 480w', $images->moviePosterSrcset('0123456'));
+        $this->assertSame('', $images->moviePosterSrcset('1234567'));
+        File::delete($small);
+        $this->artisan('movie:backfill-posters --dry-run')->assertSuccessful();
+        $this->assertFileDoesNotExist($small);
+        $this->artisan('movie:backfill-posters')->assertSuccessful();
+        $this->assertImageDimensions($small, 320, 480);
+        $this->assertSame($original, hash_file('sha256', $result->path));
+        $this->assertCount(3, File::files($images->movieImgSavePath));
+    }
+
     public function test_it_does_not_upscale_a_small_image(): void
     {
         $source = $this->createPng('small.png', 40, 20);

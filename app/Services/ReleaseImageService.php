@@ -185,6 +185,51 @@ class ReleaseImageService
         return null;
     }
 
+    private const array MOVIE_POSTERS = [320 => ImageAssetProfile::MoviePoster320, 480 => ImageAssetProfile::MoviePoster480];
+
+    /** Create only missing or outdated sizes, retaining the original on failure. */
+    public function generateMoviePosters(string $source, bool $force = false): bool
+    {
+        $name = pathinfo($source, PATHINFO_FILENAME);
+        if (! preg_match('/^\d+-cover$/D', $name) || ! is_file($source)) {
+            return false;
+        }
+
+        $success = true;
+        foreach (self::MOVIE_POSTERS as $width => $profile) {
+            $basename = $name.'-'.$width;
+            $target = dirname($source).'/'.$basename.'.'.$this->outputExtension();
+            if (! $force && is_readable($target) && filemtime($target) >= filemtime($source)) {
+                continue;
+            }
+            $result = $this->saveLocalImage($basename, $source, dirname($source), $profile);
+            if (! $result->success) {
+                Log::warning('Unable to generate movie poster', ['poster' => $basename, 'reason' => $result->failureReason]);
+                $success = false;
+            }
+        }
+
+        return $success;
+    }
+
+    public function moviePosterSrcset(string $imdbid): string
+    {
+        if (! ctype_digit($imdbid)) {
+            return '';
+        }
+        $sources = [];
+        $extension = $this->outputExtension();
+        foreach (self::MOVIE_POSTERS as $width => $profile) {
+            $filename = $imdbid.'-cover-'.$width.'.'.$extension;
+            $path = $this->movieImgSavePath.$filename;
+            if (is_readable($path)) {
+                $sources[] = url('/covers/movies/'.$filename).'?v='.filemtime($path).' '.$width.'w';
+            }
+        }
+
+        return implode(', ', $sources);
+    }
+
     public function imageExists(string $directory, string $basename): bool
     {
         return $this->imagePath($directory, $basename) !== null;
@@ -358,6 +403,12 @@ class ReleaseImageService
             }
             $temporaryPath = null;
             File::chmod($destinationPath, 0644);
+
+            // Only original movie covers trigger this, never generated sizes or backdrops.
+            if (basename($destinationDirectory) === 'movies' && preg_match('/^\d+-cover$/D', $imgName)) {
+                unset($image, $encoded);
+                $this->generateMoviePosters($destinationPath, true);
+            }
 
             return ImageProcessingResult::success(
                 $destinationPath,

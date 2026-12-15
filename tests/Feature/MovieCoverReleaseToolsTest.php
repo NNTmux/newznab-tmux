@@ -3,11 +3,14 @@
 namespace Tests\Feature;
 
 use App\Facades\Search;
+use App\Http\Controllers\MovieController;
 use App\Models\User;
 use App\Services\MovieBrowseService;
 use App\Services\Releases\ReleaseBrowseService;
+use App\Support\MovieReleaseFilters;
 use Dom\HTMLDocument;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Mockery;
@@ -29,7 +32,10 @@ class MovieCoverReleaseToolsTest extends TestCase
         $browse = Mockery::mock(ReleaseBrowseService::class);
         $browse->shouldReceive('showPasswords')->andReturn('<= 0');
         $this->app->instance(ReleaseBrowseService::class, $browse);
-        Search::shouldReceive('isAvailable')->andReturn(false);
+        Search::shouldReceive('isAvailable')->andReturn(false)->byDefault();
+        Schema::create('root_categories', function (Blueprint $table): void {
+            $table->integer('id')->primary();
+        });
 
         Schema::create('movieinfo', function (Blueprint $table): void {
             $table->id();
@@ -81,7 +87,7 @@ class MovieCoverReleaseToolsTest extends TestCase
 
     public function test_movie_release_query_renders_only_available_tools_with_their_modal_identifiers(): void
     {
-        $releases = (new MovieBrowseService)->getMovieReleases('1234567');
+        $releases = (new MovieBrowseService)->getMovieReleases('1234567', [], MovieReleaseFilters::fromRequest(request()), 1)->items();
 
         $this->assertSame([1, 2, 3], array_column($releases, 'id'));
         $this->assertReleaseTools($releases[0], ['preview-badge', 'sample-badge', 'mediainfo-badge', 'nfo-badge']);
@@ -92,17 +98,6 @@ class MovieCoverReleaseToolsTest extends TestCase
 
     public function test_movie_cover_range_keeps_top_two_releases_and_loads_their_available_tools(): void
     {
-        $connection = DB::connection();
-        DB::partialMock()->shouldReceive('connection')->andReturn($connection);
-        DB::partialMock()->shouldReceive('select')->andReturnUsing(function (string $query, array $bindings = []) use ($connection): array {
-            if (str_starts_with($query, '(SELECT')) {
-                // SQLite requires a SELECT wrapper around each per-movie LIMIT branch.
-                $query = 'SELECT * FROM '.str_replace(' UNION ALL (SELECT', ' UNION ALL SELECT * FROM (SELECT', $query);
-            }
-
-            return $connection->select($query, $bindings);
-        });
-
         $movies = (new MovieBrowseService)->getMovieRange(1, [], 0, 10, 'title_asc');
 
         $this->assertCount(2, $movies);
@@ -114,6 +109,105 @@ class MovieCoverReleaseToolsTest extends TestCase
         $this->assertReleaseTools($movies[1]->releases[0], []);
     }
 
+    public function test_minimum_rating_and_numeric_order_use_all_visible_matches(): void
+    {
+        $service = new MovieBrowseService;
+        DB::table('movieinfo')->where('imdbid', '1234567')->update(['rating' => '7', 'year' => '2025']);
+        DB::table('movieinfo')->where('imdbid', '7654321')->update(['rating' => '10', 'year' => '2024']);
+        request()->merge(['rating' => '7']);
+        $this->assertSame(['10', '7'], $service->getMovieRange(1, [], 0, 10, 'rating_desc')->pluck('rating')->all());
+        request()->merge(['rating' => '8']);
+        $this->assertSame(['10'], $service->getMovieRange(1, [], 0, 10, 'rating_asc')->pluck('rating')->all());
+        request()->merge(['rating' => '7', 'year' => '2025']);
+        $this->assertSame(['7'], $service->getMovieRange(1, [], 0, 10, 'title_asc')->pluck('rating')->all());
+        DB::table('movieinfo')->where('imdbid', '1234567')->update(['rating' => 'N/A']);
+        request()->merge(['rating' => '1', 'year' => '']);
+        $this->assertSame(['10'], $service->getMovieRange(1, [], 0, 10, 'rating_desc')->pluck('rating')->all());
+    }
+
+    public function test_category_exclusions_cannot_expand_the_selection_or_reuse_other_visibility(): void
+    {
+        $service = new MovieBrowseService;
+        $this->assertCount(2, $service->getMovieRange(1, [2030], 0, 10, ''));
+        $this->assertEmpty($service->getMovieRange(1, [2040], 0, 10, '', -1, [2040]));
+        $this->assertEmpty($service->getMovieRange(1, [2030], 0, 10, '', -1, [2030]));
+        $this->assertEmpty($service->getMovieRange(1, [], 0, 10, '', -1, [2030]));
+    }
+
+    public function test_index_cache_hit_skips_search_and_sql_and_is_separate_from_fallback(): void
+    {
+        request()->merge(['title' => ' movie ']);
+        Search::shouldReceive('isAvailable')->twice()->andReturn(false, true);
+        Search::shouldReceive('searchMoviesByFields')->once()->with(['title' => 'movie'], 8000)
+            ->andReturn(['imdbids' => ['1234567']]);
+
+        $service = new MovieBrowseService;
+        $this->assertCount(2, $service->getMovieRange(1, [], 0, 10, ''));
+        $this->assertCount(1, $service->getMovieRange(1, [], 0, 10, ''));
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $this->assertCount(1, $service->getMovieRange(1, [], 0, 10, ''));
+        $this->assertSame([], DB::getQueryLog());
+    }
+
+    public function test_release_filters_apply_before_paging_and_preserve_visibility_and_aliases(): void
+    {
+        config(['nntmux.items_per_page' => 1]);
+        DB::table('releases')->where('id', 1)->update(['searchname' => 'Film.4K.Web.DL', 'size' => 10]);
+        DB::table('releases')->where('id', 2)->update(['searchname' => 'Film.2160p.WEBDL', 'size' => 20]);
+        DB::table('releases')->where('id', 3)->update(['searchname' => 'Film.2160p.WEB-DL', 'passwordstatus' => 1]);
+        $filters = MovieReleaseFilters::fromRequest(Request::create('/movie/1234567', 'GET', [
+            'q' => 'film', 'source' => 'web-dl', 'resolution' => '2160p', 'sort' => 'size_desc',
+        ]));
+        $service = new MovieBrowseService;
+        $first = $service->getMovieReleases('1234567', [], $filters, 1);
+        $this->assertSame(2, $first->total());
+        $this->assertSame([2], array_column($first->items(), 'id'));
+        $this->assertStringContainsString('resolution=2160p', $first->url(2));
+        $this->assertStringEndsWith('#releases', $first->url(2));
+        $this->assertSame([1], array_column($service->getMovieReleases('1234567', [], $filters, 2)->items(), 'id'));
+        $this->assertSame(0, $service->getMovieReleases('1234567', [2030], $filters, 1)->total());
+        $this->assertSame('2160p WEB-DL', MovieReleaseFilters::quality('Film.4K.Web.DL'));
+        $this->assertSame('720p Blu-ray', MovieReleaseFilters::quality('Film.720p.BDRip'));
+    }
+
+    public function test_catalog_preserves_category_and_filters_in_links_without_mutating_cached_models(): void
+    {
+        config(['nntmux.items_per_cover_page' => 1]);
+        Schema::create('categories', function (Blueprint $table): void {
+            $table->integer('id');
+            $table->integer('root_categories_id');
+            $table->string('title');
+        });
+        DB::table('root_categories')->insert(['id' => 2000]);
+        DB::table('categories')->insert(['id' => 2030, 'root_categories_id' => 2000, 'title' => 'HD']);
+        DB::table('movieinfo')->update(['genre' => 'Drama', 'rating' => '8.1']);
+        request()->merge(['genre' => 'Drama', 'rating' => '7', 'ob' => 'title_asc']);
+        $controller = $this->app->make(MovieController::class);
+        $controller->userdata = auth()->user();
+        $controller->userdata->categoryexclusions = [];
+        $data = $controller->showMovies(request(), 'HD')->getData();
+        $this->assertSame(2, $data['results']->total());
+        $link = $data['results']->url(2);
+        foreach (['genre=Drama', 'rating=7', 't=2030', 'ob=title_asc', 'page=2'] as $part) {
+            $this->assertStringContainsString($part, $link);
+        }
+        $result = $data['results']->first();
+        $html = view('movies.partials.movie-card', ['result' => $result, 'leading' => true])->render();
+        $this->assertStringContainsString('fetchpriority="high"', $html);
+        $this->assertSame(2, substr_count($html, 'class="download-nzb"'));
+        $this->assertSame(2, substr_count($html, 'class="movie-release-name"'));
+        $rows = (new MovieBrowseService)->getMovieRange(1, [2030], 0, 1, 'title_asc');
+        $this->assertSame('Drama', $rows->first()->genre);
+    }
+
+    public function test_legacy_movie_links_redirect_to_the_canonical_details_page(): void
+    {
+        $controller = $this->app->make(MovieController::class);
+        $response = $controller->showMovies(Request::create('/Movies?imdb=tt0123456'));
+        $this->assertSame(route('movie.view', ['imdbid' => '0123456']), $response->getTargetUrl());
+    }
+
     /**
      * @param  list<string>  $availableTools
      */
@@ -121,6 +215,10 @@ class MovieCoverReleaseToolsTest extends TestCase
     {
         $html = view('movies.partials.release-item', compact('release'))->render();
         $document = HTMLDocument::createFromString('<!doctype html><html><head><title>Movie release</title></head><body>'.$html.'</body></html>');
+
+        $this->assertSame(1, $document->querySelectorAll('.movie-release-name')->length);
+        $this->assertStringEndsWith('/details/'.$release->guid, $document->querySelector('.movie-format .movie-release-name')->getAttribute('href'));
+        $this->assertStringNotContainsString($release->searchname, $document->querySelector('.movie-inspect')->textContent);
 
         foreach (['preview-badge', 'sample-badge', 'mediainfo-badge', 'nfo-badge'] as $tool) {
             $control = $document->querySelector('.'.$tool);
@@ -140,6 +238,8 @@ class MovieCoverReleaseToolsTest extends TestCase
         }
         $this->assertStringEndsWith('/getnzb/'.$release->guid, $document->querySelector('.download-nzb')->getAttribute('href'));
         $this->assertSame($release->guid, $document->querySelector('.add-to-cart')->getAttribute('data-guid'));
-        $this->assertSame((string) $release->id, $document->querySelector('.report-trigger')->getAttribute('data-report-release-id'));
+        $report = $document->querySelector('.release-inspection-actions > .report-trigger');
+        $this->assertNotNull($report);
+        $this->assertSame((string) $release->id, $report->getAttribute('data-report-release-id'));
     }
 }
