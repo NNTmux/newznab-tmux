@@ -24,8 +24,8 @@
         [
             'label' => __('Search & tools'),
             'links' => [
-                ['label' => __('Search'), 'url' => route('search'), 'icon' => 'fa-solid fa-magnifying-glass'],
-                ['label' => __('Advanced Search'), 'url' => url('search?search_type=adv'), 'icon' => 'fa-solid fa-sliders'],
+                ['label' => __('Search'), 'url' => route('search'), 'icon' => 'fa-solid fa-magnifying-glass', 'active' => request()->routeIs('search') && request('search_type') !== 'adv'],
+                ['label' => __('Advanced Search'), 'url' => url('search?search_type=adv'), 'icon' => 'fa-solid fa-sliders', 'active' => request()->routeIs('search') && request('search_type') === 'adv'],
                 ['label' => __('RSS Feeds'), 'url' => route('rsshelp'), 'icon' => 'fa-solid fa-rss'],
                 ['label' => __('API'), 'url' => route('apihelp'), 'icon' => 'fa-solid fa-code'],
                 ['label' => __('API V2'), 'url' => route('apiv2help'), 'icon' => 'fa-solid fa-code'],
@@ -48,7 +48,7 @@
             <h2 id="sidebar-section-{{ $loop->index }}" class="sidebar-section__label px-3 pb-1.5 text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-white/65">{{ $section['label'] }}</h2>
             <div class="flex flex-col gap-0.5">
                 @foreach($section['links'] as $link)
-                    <x-nav-link :href="$link['url']" :icon="$link['icon']" :active="$isCurrent($link['url'])">{{ $link['label'] }}</x-nav-link>
+                    <x-nav-link :href="$link['url']" :icon="$link['icon']" :active="$link['active'] ?? $isCurrent($link['url'])">{{ $link['label'] }}</x-nav-link>
                 @endforeach
             </div>
         </section>

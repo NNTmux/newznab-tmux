@@ -12,6 +12,32 @@ Alpine.data('sortDropdown', () => ({
     chevronClass() { return this.open ? 'rotate-180' : ''; }
 }));
 
+// Keep edits in place when switching modes. Disabled fields stay out of basic searches.
+const searchMode = document.getElementById('search-mode');
+const advancedFilters = document.getElementById('advanced-filters');
+const clearSearch = document.getElementById('search-clear');
+if (searchMode && advancedFilters && clearSearch) {
+    searchMode.addEventListener('click', (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const expanded = advancedFilters.hidden;
+        advancedFilters.hidden = !expanded;
+        advancedFilters.disabled = !expanded;
+        searchMode.setAttribute('aria-expanded', String(expanded));
+        const clearUrl = new URL(clearSearch.href);
+        const modeUrl = new URL(searchMode.href);
+        if (expanded) {
+            clearUrl.searchParams.set('search_type', 'adv');
+            modeUrl.searchParams.delete('search_type');
+        } else {
+            clearUrl.searchParams.delete('search_type');
+            modeUrl.searchParams.set('search_type', 'adv');
+        }
+        clearSearch.href = clearUrl;
+        searchMode.href = modeUrl;
+    });
+}
+
 /**
  * Document-level delegation for search autocomplete
  * without x-data attributes.
@@ -21,7 +47,7 @@ Alpine.data('sortDropdown', () => ({
         var input = document.getElementById(inputId);
         var dropdown = document.getElementById(dropdownId);
         var form = document.getElementById(formId);
-        if (!input || !dropdown) return;
+        if (!input || !dropdown || input.dataset.autocomplete === 'false') return;
         if (input.closest('[x-data]')) return;
 
         var debounceTimer, currentIndex = -1, suggestions = [];
@@ -37,11 +63,13 @@ Alpine.data('sortDropdown', () => ({
         input.addEventListener('input', function() {
             clearTimeout(debounceTimer);
             var q = this.value.trim();
-            if (q.length < 2) { hideDropdown(); return; }
+            hideDropdown();
+            if (q.length < 2) return;
             debounceTimer = setTimeout(function() {
                 fetch('/api/search/autocomplete?q=' + encodeURIComponent(q))
                     .then(function(r) { return r.json(); })
                     .then(function(data) {
+                        if (input.value.trim() !== q || document.activeElement !== input) return;
                         if (data.success && data.suggestions && data.suggestions.length > 0) {
                             suggestions = data.suggestions;
                             currentIndex = -1;
@@ -56,8 +84,8 @@ Alpine.data('sortDropdown', () => ({
             var items = dropdown.querySelectorAll('.' + itemClass);
             if (ev.key === 'ArrowDown') { ev.preventDefault(); currentIndex = Math.min(currentIndex + 1, items.length - 1); updateSelection(items); }
             else if (ev.key === 'ArrowUp') { ev.preventDefault(); currentIndex = Math.max(currentIndex - 1, 0); updateSelection(items); }
-            else if (ev.key === 'Enter' && currentIndex >= 0 && items[currentIndex]) { ev.preventDefault(); input.value = suggestions[currentIndex]; hideDropdown(); if (form) form.submit(); }
-            else if (ev.key === 'Escape') hideDropdown();
+            else if (ev.key === 'Enter' && currentIndex >= 0 && items[currentIndex]) { ev.preventDefault(); input.value = suggestions[currentIndex]; hideDropdown(); if (form) form.requestSubmit(); }
+            else if (ev.key === 'Escape') { ev.preventDefault(); hideDropdown(); }
         });
 
         document.addEventListener('click', function(ev) {
@@ -98,7 +126,7 @@ Alpine.data('sortDropdown', () => ({
                 dropdown.appendChild(row);
             });
             dropdown.querySelectorAll('.' + itemClass).forEach(function(el, i) {
-                el.addEventListener('click', function() { input.value = suggestions[i]; hideDropdown(); if (form) form.submit(); });
+                el.addEventListener('click', function() { input.value = suggestions[i]; hideDropdown(); if (form) form.requestSubmit(); });
                 el.addEventListener('mouseenter', function() { currentIndex = i; updateSelection(dropdown.querySelectorAll('.' + itemClass)); });
             });
             dropdown.classList.remove('hidden');

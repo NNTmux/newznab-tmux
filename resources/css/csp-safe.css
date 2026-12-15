@@ -482,6 +482,40 @@ dialog.release-viewer[open]::backdrop {
     .release-browser .workspace-hero__icon { display: none; }
 }
 
+.release-search-bar,
+.release-search-filters {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.release-search-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+}
+
+.release-search-bar > div,
+.release-search-bar > select,
+.release-search-bar > fieldset,
+.release-search-bar > button { grid-column: 1 / -1; }
+.release-search-bar > #search-clear { grid-area: 3 / 2; }
+
+@container (width >= 36rem) {
+    .release-search-bar { grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
+    .release-search-bar > select,
+    .release-search-bar > button,
+    .release-search-bar > #search-clear { grid-area: auto; }
+    .release-search-bar > fieldset { grid-row: 3; }
+    .release-search-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (width >= 56rem) {
+    .release-search-bar { grid-template-columns: minmax(0, 1fr) minmax(11rem, 22%) repeat(3, auto); }
+    .release-search-bar > div { grid-column: auto; }
+    .release-search-bar > fieldset { grid-row: 2; }
+    .release-search-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 .catalog-controls,
 .catalog-sort,
 .catalog-facets,

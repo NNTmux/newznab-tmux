@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\SearchController;
 use App\Services\Api\ApiReleaseRowCache;
+use App\Services\Releases\ReleaseBrowseService;
 use App\Services\Releases\ReleaseSearchService;
 use App\Services\Search\DTO\ReleaseSearchQuery;
 use App\Services\Search\DTO\SearchPage;
 use App\Services\Search\SearchService;
 use App\Support\Configuration\IngestionConfigurationData;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -155,6 +158,92 @@ final class PartialReleaseSearchTest extends TestCase
             ? $service->apiSearch('Hanuman S07', -1, 50, 25, cat: [5030], minSize: 100)
             : $service->search(['searchname' => 'Hanuman S07'], -1, -1, -1, -1, -1, 50, 25, cat: [5030], minSize: 100);
         self::assertCount(0, $rows);
+    }
+
+    public function test_basic_search_ignores_inactive_filters_and_keeps_the_category_and_order(): void
+    {
+        $engine = Mockery::mock(SearchService::class, [$this->app]);
+        $engine->shouldReceive('isAutocompleteEnabled', 'isSuggestEnabled')->andReturnFalse();
+        $service = Mockery::mock(ReleaseSearchService::class);
+        $service->shouldReceive('search')->once()->withArgs(function (...$arguments): bool {
+            self::assertSame(['searchname' => 'Fire & Ice'], $arguments[0]);
+            self::assertSame(-1, $arguments[1]);
+            self::assertSame('posted_asc', $arguments[8]);
+            self::assertSame([5030], $arguments[12]);
+            self::assertSame(0, $arguments[13]);
+
+            return true;
+        })->andReturn(collect([(object) ['_totalrows' => 53]]));
+        $controller = new SearchController($engine, $service, new ReleaseBrowseService);
+        $request = Request::create('/search', 'GET', [
+            'search' => 'Fire & Ice', 't' => '5030', 'ob' => 'posted_asc', 'minsize' => '300',
+            'group' => 'alt.binaries.test', 'searchadvfilename' => 'episode.mkv',
+        ]);
+        $data = $controller->search($request)->getData();
+        self::assertFalse($data['advanced']);
+        self::assertSame('5030', $data['selectedCategory']);
+        self::assertSame(53, $data['results']->total());
+        self::assertSame('', $data['filters']['minsize']);
+    }
+
+    public function test_unknown_web_search_group_never_returns_unfiltered_results(): void
+    {
+        $results = (new ReleaseSearchService)->search(['searchname' => 'Hanuman'], 'alt.binaries.unknown', -1, -1, -1, -1);
+
+        self::assertCount(0, $results);
+    }
+
+    public function test_advanced_web_search_uses_literal_megabytes_and_all_search_fields(): void
+    {
+        config(['nntmux.mysql_search_fallback' => false, 'nntmux.items_per_page' => 25]);
+        $engine = Mockery::mock(SearchService::class, [$this->app]);
+        $engine->shouldReceive('isAvailable', 'isAutocompleteEnabled')->andReturnTrue();
+        $engine->shouldReceive('searchReleasePage')->once()->withArgs(function (ReleaseSearchQuery $query): bool {
+            self::assertSame(['name' => 'Broadcast', 'filename' => 'episode.mkv', 'fromname' => 'someone'], $query->phrases);
+            self::assertSame(250 * 1048576, $query->minSize);
+            self::assertSame(3000 * 1048576, $query->maxSize);
+            self::assertSame(1, $query->groupId);
+            self::assertSame([5030], $query->categoryIds);
+            self::assertSame(25, $query->offset);
+            self::assertSame('size', $query->sortField);
+
+            return true;
+        })->andReturn(new SearchPage([], 0, false, 'manticore'));
+        $this->app->instance(SearchService::class, $engine);
+        $controller = new SearchController($engine, new ReleaseSearchService, new ReleaseBrowseService);
+        $request = Request::create('/search', 'GET', [
+            'search_type' => 'adv', 'searchadvsubject' => 'Broadcast', 'searchadvfilename' => 'episode.mkv',
+            'searchadvposter' => 'someone', 'group' => 'alt.binaries.test', 't' => '5030',
+            'minsize' => '250', 'maxsize' => '3000', 'page' => '2', 'ob' => 'size_desc',
+        ]);
+
+        $data = $controller->search($request)->getData();
+        self::assertTrue($data['advanced']);
+        self::assertNull($data['filterError']);
+        self::assertStringContainsString('minsize=250', $data['results']->url(1));
+    }
+
+    public function test_invalid_ranges_and_missing_terms_do_not_run_a_search(): void
+    {
+        $engine = Mockery::mock(SearchService::class, [$this->app]);
+        $engine->shouldReceive('isAutocompleteEnabled')->andReturnFalse();
+        $service = Mockery::mock(ReleaseSearchService::class);
+        $service->shouldNotReceive('search');
+        $controller = new SearchController($engine, $service, new ReleaseBrowseService);
+        foreach ([
+            ['group' => 'alt.binaries.test'],
+            ['search' => 'Show', 'minage' => '15', 'maxage' => '5'],
+            ['searchadvfilename' => 'Show.mkv', 'minsize' => '300', 'maxsize' => '150'],
+            ['search' => 'Show', 'maxsize' => 'abc'],
+        ] as $filters) {
+            $data = $controller->search(Request::create('/search', 'GET', ['search_type' => 'adv'] + $filters))->getData();
+            self::assertNotEmpty($data['filterError']);
+            self::assertNull($data['results']);
+        }
+
+        $legacy = $controller->search(Request::create('/search?search_type=adv&searchadvsizefrom=2&searchadvsizeto=4'))->getData();
+        self::assertSame('200', $legacy['filters']['minsize']);
+        self::assertSame('1000', $legacy['filters']['maxsize']);
     }
 
     public function test_previous_api_cache_entries_are_not_reused(): void

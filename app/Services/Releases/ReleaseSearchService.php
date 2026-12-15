@@ -27,6 +27,9 @@ use Illuminate\Support\Facades\Log;
  */
 class ReleaseSearchService
 {
+    /** Legacy advanced-search links use preset IDs instead of megabytes. */
+    public const SIZE_BUCKETS_MB = [1 => 100, 200, 500, 1000, 2000, 3000, 4000, 8000, 16000, 32000, 64000];
+
     private const CACHE_VERSION_KEY = 'releases:cache_version';
 
     private const SEARCH_INDEX_BUFFER_PAGES = 10;
@@ -65,7 +68,8 @@ class ReleaseSearchService
         array $excludedCats = [],
         string $type = 'basic',
         array $cat = [-1],
-        int $minSize = 0
+        int $minSize = 0,
+        int $maxSize = 0
     ): mixed {
         if (config('app.debug')) {
             Log::debug('ReleaseSearchService::search called', [
@@ -91,18 +95,19 @@ class ReleaseSearchService
 
         $orderBy = $this->getBrowseOrder($orderBy === '' ? 'posted_desc' : $orderBy);
 
-        if (Search::isAvailable()) {
-            $groupId = null;
-            if ((int) $groupName !== -1) {
-                $resolved = UsenetGroup::getIDByName((string) $groupName);
-                if ($resolved) {
-                    $groupId = (int) $resolved;
-                }
+        $groupId = null;
+        if ((string) $groupName !== '' && (string) $groupName !== '-1') {
+            $resolved = UsenetGroup::getIDByName((string) $groupName);
+            if (! $resolved) {
+                return collect();
             }
+            $groupId = (int) $resolved;
+        }
 
+        if (Search::isAvailable()) {
             [$sizeMinFromRange, $sizeMaxFromRange] = $this->resolveSizeRangeBounds($sizeFrom, $sizeTo);
             $minSizeCriteria = max((int) $minSize, $sizeMinFromRange);
-            $maxSizeCriteria = $sizeMaxFromRange;
+            $maxSizeCriteria = $maxSize > 0 ? $maxSize : $sizeMaxFromRange;
             [$minDateCriteria, $maxDateCriteria] = $this->resolvePostdateBounds($daysNew, $daysOld);
 
             $criteria = [
@@ -161,7 +166,7 @@ class ReleaseSearchService
         // Build WHERE clause
         $whereSql = $this->buildSearchWhereClause(
             $searchResult,
-            $groupName,
+            $groupId,
             $sizeFrom,
             $sizeTo,
             $daysNew,
@@ -169,7 +174,8 @@ class ReleaseSearchService
             $maxAge,
             $excludedCats,
             $cat,
-            $minSize
+            $minSize,
+            $maxSize
         );
 
         // Build base SQL
@@ -1823,7 +1829,7 @@ class ReleaseSearchService
      */
     private function buildSearchWhereClause(
         array|string $searchResult,
-        mixed $groupName,
+        ?int $groupId,
         mixed $sizeFrom,
         mixed $sizeTo,
         mixed $daysNew,
@@ -1831,7 +1837,8 @@ class ReleaseSearchService
         int $maxAge,
         array $excludedCats,
         array $cat,
-        int $minSize
+        int $minSize,
+        int $maxSize = 0
     ): string {
         $conditions = [
             sprintf('r.passwordstatus %s', $this->showPasswords()),
@@ -1843,11 +1850,8 @@ class ReleaseSearchService
             $conditions[] = sprintf('r.postdate > (NOW() - INTERVAL %d DAY)', $maxAge);
         }
 
-        if ((int) $groupName !== -1) {
-            $groupId = UsenetGroup::getIDByName($groupName);
-            if ($groupId) {
-                $conditions[] = sprintf('r.groups_id = %d', $groupId);
-            }
+        if ($groupId !== null) {
+            $conditions[] = sprintf('r.groups_id = %d', $groupId);
         }
 
         // Size conditions
@@ -1858,6 +1862,10 @@ class ReleaseSearchService
 
         if ($minSize > 0) {
             $conditions[] = sprintf('r.size >= %d', $minSize);
+        }
+
+        if ($maxSize > 0) {
+            $conditions[] = sprintf('r.size <= %d', $maxSize);
         }
 
         // Category conditions - only add if not empty
@@ -1910,30 +1918,10 @@ class ReleaseSearchService
      */
     private function resolveSizeRangeBounds(mixed $sizeFrom, mixed $sizeTo): array
     {
-        $sizeRange = [
-            1 => 1,
-            2 => 2.5,
-            3 => 5,
-            4 => 10,
-            5 => 20,
-            6 => 30,
-            7 => 40,
-            8 => 80,
-            9 => 160,
-            10 => 320,
-            11 => 640,
+        return [
+            (self::SIZE_BUCKETS_MB[$sizeFrom] ?? 0) * 1048576,
+            (self::SIZE_BUCKETS_MB[$sizeTo] ?? 0) * 1048576,
         ];
-
-        $sizeMin = 0;
-        $sizeMax = 0;
-        if (array_key_exists($sizeFrom, $sizeRange)) {
-            $sizeMin = 104857600 * (int) $sizeRange[$sizeFrom];
-        }
-        if (array_key_exists($sizeTo, $sizeRange)) {
-            $sizeMax = 104857600 * (int) $sizeRange[$sizeTo];
-        }
-
-        return [$sizeMin, $sizeMax];
     }
 
     /**
