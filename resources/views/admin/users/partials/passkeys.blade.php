@@ -1,0 +1,92 @@
+<div class="mt-6 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900" @if($user->passkeys->isNotEmpty()) x-data="adminUserPasskeys" @endif>
+    <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
+            <i aria-hidden="true" class="fas fa-fingerprint mr-2 text-link dark:text-primary-400"></i>Passkeys (WebAuthn)
+        </h3>
+        <x-admin.badge tone="primary">{{ $user->passkeys->count() }} registered</x-admin.badge>
+    </div>
+
+    @if($user->passkeys->isEmpty())
+        <div class="mt-4 rounded-lg border border-dashed border-gray-300 p-3 text-sm text-gray-600 dark:border-gray-600 dark:text-gray-300">
+            This user has no registered passkeys. They can create one from their profile security settings.
+        </div>
+    @else
+        <div class="mt-4 overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
+            <table class="min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-700">
+                <thead class="bg-gray-50 dark:bg-gray-800">
+                    <tr>
+                        <x-admin.th>Name</x-admin.th>
+                        <x-admin.th>Created</x-admin.th>
+                        <x-admin.th>Last used</x-admin.th>
+                        <x-admin.th align="right">Actions</x-admin.th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-200 bg-white dark:divide-gray-700 dark:bg-gray-900">
+                    @foreach($user->passkeys as $passkey)
+                        <tr>
+                            <td class="px-4 py-3 text-gray-900 dark:text-gray-100">{{ $passkey->name }}</td>
+                            <td class="px-4 py-3 text-gray-600 dark:text-gray-300">{{ optional($passkey->created_at)->diffForHumans() ?? 'Unknown' }}</td>
+                            <td class="px-4 py-3 text-gray-600 dark:text-gray-300">{{ optional($passkey->last_used_at)->diffForHumans() ?? 'Not used yet' }}</td>
+                            <td class="px-4 py-3 text-right">
+                                <form method="POST" action="{{ route('admin.user-passkey.destroy', ['passkey'=>$passkey, 'list'=>$list]) }}" class="inline">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button
+                                        type="submit"
+                                        data-confirm="Delete this passkey? The user will lose this device as a login method."
+                                        class="confirm-link rounded-lg border border-danger-300 px-3 py-1.5 text-xs font-medium text-danger-700 hover:bg-danger-50 dark:border-danger-700 dark:text-danger-300 dark:hover:bg-danger-900/30"
+                                    >
+                                        Delete
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    @endif
+
+    @if($user->passkeys->isNotEmpty())
+    <div class="mt-4 rounded-lg border border-danger-200 bg-danger-50 p-4 dark:border-danger-800 dark:bg-danger-900/20">
+        <button
+            type="button"
+            @click="toggleDangerZone()"
+            class="text-sm font-semibold text-danger-700 hover:text-danger-800 dark:text-danger-300 dark:hover:text-danger-200"
+        >
+            <i aria-hidden="true" class="fas fa-exclamation-triangle mr-2"></i>Emergency actions
+        </button>
+
+        <div x-show="showDangerZone" x-cloak class="mt-3 space-y-3">
+            <p class="text-xs text-danger-700 dark:text-danger-300">
+                Remove all passkeys if this user lost or replaced their passkey device.
+            </p>
+
+            <form method="POST" action="{{ route('admin.user-passkeys.wipe', ['list'=>$list]) }}" class="space-y-3">
+                @csrf
+                <input type="hidden" name="user_id" value="{{ $user->id }}">
+
+                <div>
+                    <label for="passkey_wipe_confirmation" class="block text-xs font-medium text-danger-700 dark:text-danger-300">Type WIPE to confirm</label>
+                    <input
+                        id="passkey_wipe_confirmation"
+                        name="confirmation"
+                        x-model="wipeConfirm"
+                        type="text"
+                        required
+                        class="mt-1 w-full rounded-md border border-danger-300 px-3 py-2 text-sm text-gray-900 focus:border-danger-500 focus:ring-2 focus:ring-danger-500 dark:border-danger-700 dark:bg-gray-800 dark:text-gray-100"
+                    >
+                </div>
+
+                <button
+                    type="submit"
+                    :disabled="!canWipe()"
+                    class="rounded-lg bg-danger-600 px-4 py-2 text-xs font-semibold text-white hover:bg-danger-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-danger-700 dark:hover:bg-danger-800"
+                >
+                    Remove ALL passkeys
+                </button>
+            </form>
+        </div>
+    </div>
+    @endif
+</div>

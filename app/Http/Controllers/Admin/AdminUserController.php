@@ -4,417 +4,218 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
-use App\Enums\SignupError;
 use App\Enums\UserRole;
 use App\Http\Controllers\BasePageController;
+use App\Http\Requests\Admin\AdminUserBulkRequest;
 use App\Http\Requests\Admin\AdminUserListRequest;
+use App\Http\Requests\Admin\AdminUserSaveRequest;
 use App\Models\Invitation;
 use App\Models\User;
-use App\Models\UserDownload;
-use App\Models\UserRequest;
 use App\Services\AdminDashboardSnapshotService;
 use Illuminate\Contracts\View\View;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use Spatie\LaravelPasskeys\Models\Passkey;
 use Spatie\Permission\Models\Role;
 
 class AdminUserController extends BasePageController
 {
-    /**
-     * @throws \Throwable
-     */
     public function index(AdminUserListRequest $request): View
     {
         $this->setAdminPrefs();
+        $deleted = $request->deletedOnly();
+        $title = $deleted ? 'Deleted Users' : 'User List';
+        $filters = $request->filters();
+        $order = $request->orderBy();
+        $perPage = $request->perPage();
+        $params = $filters + ['ob' => $order, 'per_page' => $perPage];
+        $users = User::adminListPaginator($filters, $order, $perPage, $deleted)->appends($params);
 
-        $meta_title = $title = 'User List';
-
-        $roles = Role::query()->orderBy('name')->pluck('name', 'id')->toArray();
-
-        $ordering = getUserBrowseOrdering();
-        $orderBy = $request->orderBy();
-        $variables = $request->filters();
-
-        $results = User::adminListPaginator(
-            $variables,
-            $orderBy,
-            (int) config('nntmux.items_per_page'),
-        )->withQueryString();
-
-        // Build order by URLs
-        $orderByUrls = [];
-        foreach ($ordering as $orderType) {
-            $orderByUrls['orderby'.$orderType] = url('admin/user-list?ob='.$orderType);
-        }
-
-        $this->viewData = array_merge($this->viewData, [
-            'username' => $variables['username'],
-            'email' => $variables['email'],
-            'host' => $variables['host'],
-            'role' => $variables['role'],
-            'verified' => $variables['verified'],
-            'created_from' => $variables['created_from'],
-            'created_to' => $variables['created_to'],
-            'role_ids' => array_keys($roles),
-            'role_names' => $roles,
-            'userlist' => $results,
-            'title' => $title,
-            'meta_title' => $meta_title,
-        ], $orderByUrls);
-
-        return view('admin.users.index', $this->viewData);
+        return view('admin.users.index', array_merge($this->viewData, [
+            'title' => $title, 'meta_title' => $title,
+            'deleted' => $deleted, 'filters' => $filters, 'params' => $params,
+            'userlist' => $users,
+            'role_names' => Cache::remember('admin:user-list:role-names', 60,
+                fn () => Role::query()->orderBy('name')->pluck('name', 'id')->all()),
+        ]));
     }
 
-    /**
-     * @return RedirectResponse|\Illuminate\View\View
-     *
-     * @throws \Exception|\Throwable
-     */
-    public function edit(Request $request)
+    public function country(int $id): JsonResponse
+    {
+        $user = User::withTrashed()->excludeSharing()->findOrFail($id, ['id', 'host']);
+
+        return response()->json($user->getCountryFromIp());
+    }
+
+    public function edit(Request $request): View
     {
         $this->setAdminPrefs();
-
-        $user = [
-            'id' => '',
-            'username' => '',
-            'email' => '',
-            'password' => '',
-            'role' => UserRole::USER->value,
-            'notes' => '',
-            'rate_limit' => 60,
-        ];
-
-        $meta_title = $title = 'View User';
-
-        // set the current action
-        $action = $this->formAction($request, ['view', 'add']);
-
-        $roleId = null;
-        if ($action === 'submit') {
-            $validated = $request->validate([
-                'role' => ['required', 'integer', 'exists:roles,id'],
-            ]);
-            $roleId = (int) $validated['role'];
+        $request->validate(['id' => ['nullable', 'integer', 'min:1']]);
+        $roles = Role::query()->orderBy('name')->get(['id', 'name', 'isdefault', 'defaultinvites']);
+        $default = $roles->firstWhere('isdefault', 1);
+        $user = new User;
+        $user->roles_id = $default->id ?? UserRole::USER->value;
+        $user->invites = $default->defaultinvites ?? Invitation::DEFAULT_INVITES;
+        if ($request->filled('id')) {
+            $user = User::query()->excludeSharing()
+                ->with(['passkeys', 'roles:id,name'])
+                ->withDailyActivity()
+                ->findOrFail($request->integer('id'));
         }
+        $title = $user->exists ? 'Edit user' : 'Add user';
 
-        // get the user roles
-        $userRoles = Role::cursor()->remember();
-        $roles = [];
-        $defaultRole = UserRole::USER->value;
-        $defaultInvites = Invitation::DEFAULT_INVITES;
-        foreach ($userRoles as $r) {
-            $roles[$r->id] = $r->name;
-            if ($r->isdefault === 1) {
-                $defaultRole = $r->id;
-                $defaultInvites = $r->defaultinvites;
-            }
-        }
-
-        $error = null;
-
-        switch ($action) {
-            case 'add':
-                $user += [
-                    'role' => $defaultRole,
-                    'notes' => '',
-                    'invites' => $defaultInvites,
-                    'movieview' => 0,
-                    'musicview' => 0,
-                    'consoleview' => 0,
-                    'gameview' => 0,
-                    'bookview' => 0,
-                ];
-                break;
-            case 'submit':
-                if (empty($request->input('id'))) {
-                    $invites = $defaultInvites;
-                    foreach ($userRoles as $role) {
-                        if ((int) $role['id'] === $roleId) {
-                            $invites = $role['defaultinvites'];
-                        }
-                    }
-                    $ret = User::signUp($request->input('username'), $request->input('password'), $request->input('email'), '', $request->input('notes'), $invites, '', true, $roleId, false);
-                } else {
-                    $editedUser = User::find($request->input('id'));
-
-                    // Check if role is changing and get stack preference
-                    $roleChanged = (int) $editedUser->roles_id !== $roleId;
-                    $stackRole = $request->input('stack_role') ? true : false; // Check if checkbox is checked
-                    $changedBy = Auth::check() ? Auth::id() : null;
-
-                    // CRITICAL: Capture the ORIGINAL rolechangedate BEFORE any updates
-                    // This is needed for accurate role history tracking
-                    // Convert to string to avoid any Carbon object reference issues
-                    $originalRoleChangeDate = $editedUser->rolechangedate
-                        ? $editedUser->rolechangedate->toDateTimeString()
-                        : null;
-
-                    Log::info('AdminUserController - Before updates', [
-                        'user_id' => $editedUser->id,
-                        'originalRoleChangeDate' => $originalRoleChangeDate,
-                        'current_roles_id' => $editedUser->roles_id,
-                        'requested_role' => $roleId,
-                        'roleChanged' => $roleChanged,
-                        'stackRole' => $stackRole,
-                        'form_rolechangedate' => $request->input('rolechangedate'),
-                    ]);
-
-                    // Handle pending role cancellation
-                    if ($request->has('cancel_pending_role') && $request->input('cancel_pending_role')) {
-                        $editedUser->cancelPendingRole();
-                    }
-
-                    // Handle rolechangedate - Update the expiry for the CURRENT role FIRST
-                    // This must happen BEFORE role change so the new expiry applies to the old role
-                    $adminManuallySetExpiry = false;
-                    if ($request->has('rolechangedate')) {
-                        $roleChangeDate = $request->input('rolechangedate');
-                        if (! empty($roleChangeDate)) {
-                            User::updateUserRoleChangeDate($editedUser->id, $roleChangeDate);
-                            $adminManuallySetExpiry = true; // Flag that admin set custom expiry
-                        } else {
-                            // Clear the rolechangedate if empty string is provided
-                            $editedUser->update(['rolechangedate' => null]);
-                        }
-                        $editedUser->refresh();
-
-                        Log::info('AdminUserController - After expiry update', [
-                            'user_id' => $editedUser->id,
-                            'new_rolechangedate' => $editedUser->rolechangedate,
-                            'adminManuallySetExpiry' => $adminManuallySetExpiry,
-                        ]);
-                    }
-
-                    // If role is changing, handle it with stacking logic
-                    // Pass the original expiry so history records the correct old_expiry_date
-                    if ($roleChanged) {
-                        Log::info('AdminUserController - About to call updateUserRole', [
-                            'user_id' => $editedUser->id,
-                            'new_role' => $roleId,
-                            'originalRoleChangeDate_passed' => $originalRoleChangeDate,
-                            'current_user_rolechangedate' => $editedUser->rolechangedate,
-                        ]);
-
-                        User::updateUserRole(
-                            $editedUser->id,
-                            $roleId,
-                            ! $adminManuallySetExpiry, // Only apply promotions if admin didn't set custom expiry
-                            $stackRole, // Stack role if requested
-                            $changedBy,
-                            $originalRoleChangeDate, // Pass original expiry for history
-                            $adminManuallySetExpiry // Preserve admin's manually set expiry date
-                        );
-                        $editedUser->refresh();
-                    }
-                    // Note: We don't call updateUserRole when role hasn't changed
-                    // If admin manually set a rolechangedate, that's already applied above
-
-                    // Update user basic information (but NOT the role - it's handled above)
-                    // Use current role to avoid overwriting
-                    $ret = User::updateUser(
-                        $editedUser->id,
-                        $request->input('username'),
-                        $request->input('email'),
-                        $editedUser->grabs,
-                        $editedUser->roles_id, // Use current role, not the request role
-                        $request->input('notes'),
-                        (int) $request->input('invites', 0),
-                        ($request->has('movieview') ? 1 : 0),
-                        ($request->has('musicview') ? 1 : 0),
-                        ($request->has('gameview') ? 1 : 0),
-                        ($editedUser->xxxview ? 1 : 0),
-                        ($request->has('consoleview') ? 1 : 0),
-                        ($request->has('bookview') ? 1 : 0)
-                    );
-
-                    if ($request->input('password') !== null) {
-                        User::updatePassword($editedUser->id, $request->input('password'));
-                    }
-                }
-
-                if ($ret >= 0) {
-                    return redirect()->to('admin/user-list');
-                }
-
-                $error = match ($ret) {
-                    SignupError::BAD_USERNAME->value => 'Bad username. Try a better one.',
-                    SignupError::BAD_PASSWORD->value => 'Bad password. Try a longer one.',
-                    SignupError::BAD_EMAIL->value => 'Bad email.',
-                    SignupError::USERNAME_IN_USE->value => 'Username in use.',
-                    SignupError::EMAIL_IN_USE->value => 'Email in use.',
-                    default => 'Unknown save error.',
-                };
-                $user += [
-                    'id' => $request->input('id'),
-                    'username' => $request->input('username'),
-                    'email' => $request->input('email'),
-                    'role' => $roleId,
-                    'notes' => $request->input('notes'),
-                ];
-                break;
-            case 'view':
-            default:
-                if ($request->has('id')) {
-                    $title = 'User Edit';
-                    $id = $request->input('id');
-                    $user = User::find($id);
-
-                    // Add daily API and download counts
-                    if ($user) {
-                        $user->load('passkeys');
-
-                        try {
-                            $user->daily_api_count = UserRequest::getApiRequests($user->id);
-                            $user->daily_download_count = UserDownload::getDownloadRequests($user->id);
-                        } catch (\Exception $e) {
-                            $user->daily_api_count = 0;
-                            $user->daily_download_count = 0;
-                        }
-                    }
-                }
-
-                break;
-        }
-
-        $this->viewData = array_merge($this->viewData, [
-            'yesno_ids' => [1, 0],
-            'yesno_names' => ['Yes', 'No'],
-            'role_ids' => array_keys($roles),
-            'role_names' => $roles,
-            'user' => $user,
-            'error' => $error,
-            'title' => $title,
-            'meta_title' => $meta_title,
-        ]);
-
-        return view('admin.users.edit', $this->viewData);
+        return view('admin.users.edit', array_merge($this->viewData, [
+            'title' => $title, 'meta_title' => $title, 'user' => $user, 'roles' => $roles,
+            'preferences' => AdminUserSaveRequest::PREFERENCES,
+            'pending' => $user->exists && $user->hasPendingRole() ? $user->getAllPendingStackedRoles() : collect(),
+            'list' => $this->listContext($request),
+        ]));
     }
 
-    public function bulkAction(Request $request): RedirectResponse
+    /** @return array<string, mixed> */
+    private function listContext(Request $request): array
     {
-        $validated = $request->validate([
-            'action' => ['required', 'string', 'in:delete,verify,resend_verification'],
-            'user_ids' => ['required', 'array', 'min:1'],
-            'user_ids.*' => ['integer', 'exists:users,id'],
-        ]);
+        $list = $request->array('list');
+        $validation = Validator::make($list, AdminUserListRequest::listRules($list));
 
-        $userIds = array_values(array_unique(array_map('intval', $validated['user_ids'])));
+        return $validation->fails() ? [] : $validation->validated();
+    }
 
-        if ($validated['action'] === 'delete') {
-            $count = $this->bulkActionUsersQuery($userIds)->delete();
+    public function save(AdminUserSaveRequest $request): RedirectResponse
+    {
+        $role = Role::query()->findOrFail($request->integer('role'));
+        DB::transaction(function () use ($request, $role): void {
+            $data = $request->safe()->only(['username', 'email', 'notes', 'invites', ...array_keys(AdminUserSaveRequest::PREFERENCES)]);
+            $expiry = $request->filled('rolechangedate') ? Carbon::parse($request->validated('rolechangedate')) : null;
+            if (! $request->filled('id')) {
+                $data['invites'] ??= $role->defaultinvites ?? Invitation::DEFAULT_INVITES;
+                $data['password'] = Hash::make($request->validated('password'));
+                $data['roles_id'] = $role->id;
+                $data['rolechangedate'] = $expiry;
+                User::create($data);
 
-            Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
+                return;
+            }
 
-            return redirect()->back()->with('success', $count.' user(s) soft-deleted successfully.');
+            $user = User::query()->excludeSharing()->lockForUpdate()->findOrFail($request->integer('id'));
+            $originalExpiry = $user->rolechangedate?->toDateTimeString();
+            if ($request->boolean('cancel_pending_role')) {
+                $user->cancelPendingRole();
+            }
+            // The model observer moves queued purchases with the current expiry.
+            $changedExpiry = $request->has('rolechangedate') && $originalExpiry !== $expiry?->toDateTimeString();
+            if ($changedExpiry) {
+                $user->update(['rolechangedate' => $expiry]);
+            }
+            if ($user->roles_id !== $role->id) {
+                $customExpiry = $changedExpiry && $expiry !== null;
+                // Stacking starts at the edited expiry, even when it was shortened.
+                // Immediate changes instead record the pre-edit expiry in history.
+                $stack = $request->boolean('stack_role');
+                if (! User::updateUserRole(
+                    $user->id, $role->id, applyPromotions: ! $customExpiry, stackRole: $stack,
+                    changedBy: (int) Auth::id(),
+                    originalExpiryBeforeEdits: $stack && $expiry?->isFuture() ? null : $originalExpiry,
+                    preserveCurrentExpiry: $customExpiry,
+                )) {
+                    throw ValidationException::withMessages(['role' => 'Could not apply this role change.']);
+                }
+                $user->refresh();
+                if ($user->roles_id === $role->id) {
+                    $data['rate_limit'] = $role->rate_limit;
+                }
+            }
+            if ($request->filled('password')) {
+                $data['password'] = Hash::make($request->validated('password'));
+            }
+            $user->fill($data);
+            if ($user->isDirty()) {
+                $user->save();
+            }
+        });
+        Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
+
+        return redirect()->route('admin.user-list', $this->listContext($request))->with('success', 'User saved successfully.');
+    }
+
+    public function bulkAction(AdminUserBulkRequest $request): RedirectResponse
+    {
+        $ids = $request->ids();
+        $action = $request->validated('action');
+        $query = User::query()->manageableBy((int) Auth::id())->whereKey($ids);
+        if ($action !== 'delete') {
+            $query->where('verified', false)->whereNull('email_verified_at');
         }
-
-        if ($validated['action'] === 'verify') {
-            $count = 0;
-            $this->bulkActionUsersQuery($userIds)
-                ->where('verified', false)
-                ->whereNull('email_verified_at')
-                ->get()
-                ->each(function (User $user) use (&$count): void {
-                    if ($user->markEmailAsVerified()) {
-                        $count++;
-                    }
-                });
-
-            return redirect()->back()->with('success', $count.' user(s) marked as verified successfully.');
-        }
-
         $count = 0;
-        $this->bulkActionUsersQuery($userIds)
-            ->where('verified', false)
-            ->whereNull('email_verified_at')
-            ->get()
-            ->each(function (User $user) use (&$count): void {
+        foreach ($query->lazyById(50) as $user) {
+            if ($action === 'delete') {
+                $count += (int) $user->delete();
+            } elseif ($action === 'verify') {
+                $count += (int) $user->markEmailAsVerified();
+            } else {
                 $user->sendEmailVerificationNotification();
                 $count++;
-            });
+            }
+        }
+        Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
+        $message = match ($action) {
+            'delete' => ' user(s) soft-deleted successfully.',
+            'verify' => ' user(s) marked as verified successfully.',
+            default => ' verification email(s) queued successfully.',
+        };
 
-        return redirect()->back()->with('success', $count.' verification email(s) queued successfully.');
-    }
-
-    /**
-     * @param  list<int>  $userIds
-     * @return Builder<User>
-     */
-    private function bulkActionUsersQuery(array $userIds): Builder
-    {
-        $adminRoleName = 'Admin';
-        $adminRoleIds = Role::query()
-            ->where('name', $adminRoleName)
-            ->pluck('id')
-            ->all();
-
-        return User::query()
-            ->whereIn('id', $userIds)
-            ->when($adminRoleIds !== [], fn (Builder $query): Builder => $query->whereNotIn('roles_id', $adminRoleIds))
-            ->whereDoesntHave('role', fn (Builder $query): Builder => $query->where('name', $adminRoleName))
-            ->whereDoesntHave('roles', fn (Builder $query): Builder => $query->where('name', $adminRoleName));
+        return back()->with('success', $count.$message)->with('skipped', count($ids) - $count);
     }
 
     public function destroy(Request $request): RedirectResponse
     {
-        if ($request->has('id')) {
-            $user = User::find($request->input('id'));
-            if ($user === null) {
-                return redirect()->back();
-            }
-            $username = $user->username;
-
-            $user->delete();
-            Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
-
-            return redirect()
-                ->route('admin.user-list')
-                ->with('success', 'User "'.$username.'" has been deleted successfully.');
+        $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        $user = User::query()->manageableBy((int) Auth::id())->find($request->integer('id'));
+        if (! $user) {
+            return back()->with('error', 'This account cannot be deleted.');
         }
+        $user->delete();
+        Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
 
-        if ($request->has('redir')) {
-            return redirect()->to($request->input('redir'));
-        }
-
-        return redirect()->to($request->server('HTTP_REFERER'));
+        return redirect()->route('admin.user-list', $this->listContext($request))
+            ->with('success', 'User "'.$user->username.'" has been deleted successfully.');
     }
 
     public function resendVerification(Request $request): RedirectResponse
     {
-        if ($request->has('id')) {
-            $user = User::find($request->input('id'));
-            if ($user === null) {
-                return redirect()->back()->with('error', 'User is invalid');
-            }
+        $user = $this->unverifiedUser($request);
+        $user->sendEmailVerificationNotification();
 
-            $user->sendEmailVerificationNotification();
-
-            return redirect()->back()->with('success', 'Email verification for '.$user->username.' sent');
-        }
-
-        return redirect()->back()->with('error', 'User is invalid');
+        return back()->with('success', 'Email verification for '.$user->username.' sent');
     }
 
     public function verify(Request $request): RedirectResponse
     {
-        if ($request->has('id')) {
-            $user = User::find($request->input('id'));
-            if ($user === null) {
-                return redirect()->back()->with('error', 'User is invalid');
-            }
+        $user = $this->unverifiedUser($request);
+        $user->markEmailAsVerified();
+        Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
 
-            $user->markEmailAsVerified();
+        return back()->with('success', 'Email verification for '.$user->username.' completed');
+    }
 
-            return redirect()->back()->with('success', 'Email verification for '.$user->username.' completed');
+    private function unverifiedUser(Request $request): User
+    {
+        $request->validate(['id' => ['required', 'integer', 'min:1']]);
+        $user = User::query()->excludeSharing()->findOrFail($request->integer('id'));
+        if ($user->hasVerifiedEmail()) {
+            throw ValidationException::withMessages(['id' => 'This account is already verified.']);
         }
 
-        return redirect()->back()->with('error', 'User is invalid');
+        return $user;
     }
 
     public function destroyPasskey(Request $request, Passkey $passkey): RedirectResponse|JsonResponse
@@ -438,11 +239,11 @@ class AdminUserController extends BasePageController
             return response()->json(['ok' => true]);
         }
 
-        $redirectUrl = $targetUserId
-            ? 'admin/user-edit?id='.$targetUserId
-            : 'admin/user-list';
+        $redirect = $targetUserId
+            ? redirect()->route('admin.user-edit', ['id' => $targetUserId, 'list' => $this->listContext($request)])
+            : redirect()->route('admin.user-list');
 
-        return redirect()->to($redirectUrl)->with('success', 'Passkey deleted successfully.');
+        return $redirect->with('success', 'Passkey deleted successfully.');
     }
 
     public function wipePasskeys(Request $request): RedirectResponse|JsonResponse
@@ -473,6 +274,6 @@ class AdminUserController extends BasePageController
             ]);
         }
 
-        return redirect()->to('admin/user-edit?id='.$target->id)->with('success', $message);
+        return redirect()->route('admin.user-edit', ['id' => $target->id, 'list' => $this->listContext($request)])->with('success', $message);
     }
 }

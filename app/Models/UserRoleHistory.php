@@ -80,9 +80,9 @@ class UserRoleHistory extends Model
     }
 
     /**
-     * Get the new role
+     * @return BelongsTo<Role, $this>
      */
-    public function newRole(): BelongsTo // @phpstan-ignore missingType.generics
+    public function newRole(): BelongsTo
     {
         return $this->belongsTo(Role::class, 'new_role_id');
     }

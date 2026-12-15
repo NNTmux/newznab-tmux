@@ -36,6 +36,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Spatie\LaravelPasskeys\Models\Concerns\HasPasskeys;
@@ -564,6 +565,18 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
         return $query->where('email', '!=', 'sharing@nZEDb.com');
     }
 
+    /**
+     * @param  Builder<User>  $query
+     * @return Builder<User>
+     */
+    public function scopeManageableBy(Builder $query, int $actor): Builder
+    {
+        return $query->excludeSharing()->whereKeyNot($actor)
+            ->where(fn (Builder $q) => $q->where('roles_id', '!=', UserRole::ADMIN->value)->orWhereHas('role'))
+            ->whereDoesntHave('role', fn (Builder $q) => $q->where('name', 'Admin'))
+            ->whereDoesntHave('roles', fn (Builder $q) => $q->where('name', 'Admin'));
+    }
+
     // ===== Attribute Accessors =====
 
     /**
@@ -685,7 +698,7 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
      *
      * @return array{country: string|null, countryCode: string|null}
      */
-    protected function getCountryFromIp(): array
+    public function getCountryFromIp(): array
     {
         $ip = $this->host;
 
@@ -873,14 +886,15 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
             ->where('is_stacked', true)
             ->where('effective_date', '>', now())
             ->orderBy('effective_date', 'asc')
+            ->with('newRole:id,name')
             ->get();
 
         return $stackedHistory->map(function ($history) {
-            $role = Role::find($history->new_role_id);
+            $role = $history->newRole;
 
             return [
                 'role' => $role,
-                'role_name' => $role?->name ?? 'Unknown Role', // @phpstan-ignore nullsafe.neverNull
+                'role_name' => $role->name ?? 'Unknown Role',
                 'start_date' => $history->effective_date,
                 'end_date' => $history->new_expiry_date,
                 'is_current_pending' => $this->pending_roles_id === $history->new_role_id
@@ -1102,7 +1116,7 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
         $currentRoleId = $user->roles_id;
         $oldExpiryDate = $originalExpiryBeforeEdits
             ? Carbon::parse($originalExpiryBeforeEdits)
-            : $user->rolechangedate;
+            : ($preserveCurrentExpiry ? null : $user->rolechangedate);
         $currentExpiryDate = $user->rolechangedate;
 
         Log::info('updateUserRole - expiry date values', [
@@ -1638,6 +1652,20 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
     }
 
     /**
+     * @param  Builder<User>  $query
+     * @return Builder<User>
+     */
+    public function scopeWithDailyActivity(Builder $query): Builder
+    {
+        $since = now()->subDay();
+
+        return $query->withCount([
+            'requests as daily_api_count' => fn (Builder $q) => $q->where('timestamp', '>', $since),
+            'downloads as daily_download_count' => fn (Builder $q) => $q->where('timestamp', '>', $since),
+        ]);
+    }
+
+    /**
      * Get paginated user list with filters.
      *
      * @return Collection<int, static>
@@ -1665,10 +1693,12 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
             'created_to' => (string) $createdTo,
             'verified' => (string) $verified,
         ])
-            ->withCount([
-                'requests as daily_api_count' => fn (Builder $q) => $q->where('timestamp', '>', now()->subDay()),
-                'downloads as daily_download_count' => fn (Builder $q) => $q->where('timestamp', '>', now()->subDay()),
-            ])
+            ->select('users.*')
+            ->selectSub(
+                'SELECT name FROM roles WHERE roles.id = users.roles_id',
+                'rolename'
+            )
+            ->withDailyActivity()
             ->with('roles:id,name')
             ->orderBy($order[0], $order[1])
             ->when($start !== false, fn (Builder $q) => $q->offset($start)->limit($offset))
@@ -1676,56 +1706,94 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
     }
 
     /**
-     * @param  array{username?: string, email?: string, host?: string, role?: string, verified?: string, created_from?: string, created_to?: string}  $filters
+     * @param  array<string, string>  $filters
      * @return LengthAwarePaginator<int, User>
      */
-    public static function adminListPaginator(array $filters, string $orderBy, int $perPage): LengthAwarePaginator
+    public static function adminListPaginator(array $filters, string $orderBy, int $perPage, bool $deletedOnly = false): LengthAwarePaginator
     {
-        $order = self::getBrowseOrder($orderBy);
+        [$column, $direction] = self::getBrowseOrder($orderBy);
+        $query = self::adminListBaseQuery($filters)
+            ->select(['id', 'username', 'email', 'roles_id', 'host', 'created_at', 'lastlogin', 'deleted_at',
+                'verified', 'email_verified_at', 'rolechangedate', 'pending_roles_id', 'pending_role_start_date', 'grabs'])
+            ->with('roles:id,name');
 
-        return self::adminListBaseQuery($filters)
-            ->withCount([
-                'requests as daily_api_count' => fn (Builder $q) => $q->where('timestamp', '>', now()->subDay()),
-                'downloads as daily_download_count' => fn (Builder $q) => $q->where('timestamp', '>', now()->subDay()),
-            ])
-            ->with('roles:id,name')
-            ->orderBy($order[0], $order[1])
-            ->paginate($perPage);
+        if ($deletedOnly) {
+            $query->onlyTrashed()->addSelect('deleted_by');
+            if (Schema::hasTable('gdpr_requests')) {
+                $query->selectSub(GdprRequest::query()->select('id')
+                    ->whereColumn('user_id', 'users.id')
+                    ->where('type', GdprRequest::TYPE_ERASURE)
+                    ->where('status', GdprRequest::STATUS_COMPLETED)
+                    ->latest('completed_at')->limit(1), 'gdpr_erasure_request_id');
+            }
+        }
+        if (! $deletedOnly || $column === 'daily_api_count') {
+            $query->withDailyActivity();
+        }
+        if ($column === 'rolename') {
+            $query->selectSub('SELECT name FROM roles WHERE roles.id = users.roles_id', 'rolename');
+        }
+        if ($column === 'verified') {
+            $query->selectRaw('(verified = 1 OR email_verified_at IS NOT NULL) AS verification_status');
+            $column = 'verification_status';
+        }
+
+        return $query->orderBy($column, $direction)->orderBy('id')->paginate($perPage);
     }
 
     /**
-     * @param  array{username?: string, email?: string, host?: string, role?: string, verified?: string, created_from?: string, created_to?: string}  $filters
+     * @param  array<string, string>  $filters
      * @return Builder<User>
      */
     private static function adminListBaseQuery(array $filters): Builder
     {
-        $username = $filters['username'] ?? '';
-        $email = $filters['email'] ?? '';
-        $host = $filters['host'] ?? '';
-        $role = $filters['role'] ?? '';
-        $verified = $filters['verified'] ?? '';
-        $createdFrom = $filters['created_from'] ?? '';
-        $createdTo = $filters['created_to'] ?? '';
+        $query = self::query()->withTrashed()->excludeSharing();
+        $status = $filters['status'] ?? '';
+        if ($status === 'deleted') {
+            $query->onlyTrashed();
+        } elseif ($status !== '') {
+            $query->withoutTrashed();
+        }
 
-        return self::query()
-            ->withTrashed()
-            ->select('users.*')
-            ->selectSub(
-                'SELECT name FROM roles WHERE roles.id = users.roles_id',
-                'rolename'
-            )
-            ->excludeSharing()
-            ->when($username, fn (Builder $q) => $q->where('username', 'like', "%{$username}%"))
-            ->when($email, fn (Builder $q) => $q->where('email', 'like', "%{$email}%"))
-            ->when($host, fn (Builder $q) => $q->where('host', 'like', "%{$host}%"))
-            ->when($role, fn (Builder $q) => $q->where('roles_id', $role))
-            ->when($createdFrom, fn (Builder $q) => $q->where('created_at', '>=', "{$createdFrom} 00:00:00"))
-            ->when($createdTo, fn (Builder $q) => $q->where('created_at', '<=', "{$createdTo} 23:59:59"))
-            ->when($verified === '1', fn (Builder $q) => $q->where(function (Builder $verifiedQuery): void {
-                $verifiedQuery->where('verified', true)
-                    ->orWhereNotNull('email_verified_at');
-            }))
-            ->when($verified === '0', fn (Builder $q) => $q->where('verified', false)->whereNull('email_verified_at'));
+        if ($status === 'active') {
+            $query->where('roles_id', '!=', UserRole::DISABLED->value);
+        } elseif ($status === 'disabled') {
+            $query->where('roles_id', UserRole::DISABLED->value);
+        }
+        $verified = $filters['verified'] ?? '';
+        if ($status === 'active' || $verified === '1') {
+            $query->where(fn (Builder $q) => $q->where('verified', true)->orWhereNotNull('email_verified_at'));
+        }
+        if ($status === 'unverified' || $verified === '0') {
+            $query->where('verified', false)->whereNull('email_verified_at');
+        }
+
+        $search = $filters['q'] ?? '';
+        if ($search !== '') {
+            $query->where(fn (Builder $q) => $q->where('username', 'like', "%{$search}%")
+                ->orWhere('email', 'like', "%{$search}%"));
+        }
+        foreach (['username', 'email', 'host'] as $field) {
+            $value = $filters[$field] ?? '';
+            if ($value !== '') {
+                $query->where($field, 'like', "%{$value}%");
+            }
+        }
+        if (($filters['role'] ?? '') !== '') {
+            $query->where('roles_id', $filters['role']);
+        }
+        foreach (['created', 'deleted'] as $date) {
+            $from = $filters[$date.'_from'] ?? '';
+            $to = $filters[$date.'_to'] ?? '';
+            if ($from !== '') {
+                $query->where($date.'_at', '>=', $from.' 00:00:00');
+            }
+            if ($to !== '') {
+                $query->where($date.'_at', '<=', $to.' 23:59:59');
+            }
+        }
+
+        return $query;
     }
 
     /**
@@ -1742,6 +1810,7 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
             'email' => 'email',
             'host' => 'host',
             'createdat' => 'created_at',
+            'deletedat' => 'deleted_at',
             'lastlogin' => 'lastlogin',
             'apiaccess' => 'apiaccess',
             'apirequests' => 'daily_api_count',

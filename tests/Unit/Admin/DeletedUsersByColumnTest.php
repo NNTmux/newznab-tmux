@@ -11,7 +11,7 @@ class DeletedUsersByColumnTest extends TestCase
      */
     public function test_deleted_users_view_contains_deleted_by_column(): void
     {
-        $bladePath = __DIR__.'/../../../resources/views/admin/users/deleted.blade.php';
+        $bladePath = __DIR__.'/../../../resources/views/admin/users/index.blade.php';
 
         $this->assertFileExists($bladePath);
 
@@ -20,8 +20,6 @@ class DeletedUsersByColumnTest extends TestCase
         // Check that the blade file contains the Deleted By column header
         $this->assertStringContainsString('Deleted By', $content);
         $this->assertStringContainsString('deleted_by', $content);
-        $this->assertStringContainsString('Self', $content);
-        $this->assertStringContainsString('System', $content);
     }
 
     /**

@@ -271,7 +271,8 @@ Route::middleware(['role:Admin', '2fa'])->prefix('admin')->group(function () {
     Route::get('user-list', [AdminUserController::class, 'index'])->name('admin.user-list');
     Route::post('user-list/bulk', [AdminUserController::class, 'bulkAction'])->name('admin.user-list.bulk');
     Route::get('user-edit', [AdminUserController::class, 'edit'])->name('admin.user-edit');
-    Route::post('user-edit', [AdminUserController::class, 'edit']);
+    Route::post('user-edit', [AdminUserController::class, 'save']);
+    Route::get('user-list/{id}/country', [AdminUserController::class, 'country'])->whereNumber('id')->name('admin.user-country');
     Route::delete('user-passkey/{passkey}', [AdminUserController::class, 'destroyPasskey'])->name('admin.user-passkey.destroy');
     Route::post('user-passkeys/wipe', [AdminUserController::class, 'wipePasskeys'])->name('admin.user-passkeys.wipe');
     Route::post('user-delete', [AdminUserController::class, 'destroy'])->name('admin.user-delete');
@@ -413,7 +414,7 @@ Route::middleware(['role:Admin', '2fa'])->prefix('admin')->group(function () {
     Route::get('group-list-inactive', [AdminGroupController::class, 'inactive'])->name('admin.group-list-inactive');
 
     // Deleted Users Management Routes
-    Route::get('deleted-users', [DeletedUsersController::class, 'index'])->name('admin.deleted.users.index');
+    Route::get('deleted-users', [AdminUserController::class, 'index'])->name('admin.deleted.users.index');
     Route::post('deleted-users/bulk', [DeletedUsersController::class, 'bulkAction'])->name('admin.deleted.users.bulk');
     Route::post('deleted-users/restore/{id}', [DeletedUsersController::class, 'restore'])->name('admin.deleted.users.restore');
     Route::post('deleted-users/permanent-delete/{id}', [DeletedUsersController::class, 'permanentDelete'])->name('admin.deleted.users.permanent-delete');

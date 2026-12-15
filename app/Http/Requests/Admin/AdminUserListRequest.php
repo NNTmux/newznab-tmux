@@ -16,51 +16,85 @@ class AdminUserListRequest extends FormRequest
         return $user instanceof User && $user->hasRole('Admin');
     }
 
-    /**
-     * @return array<string, list<string>>
-     */
+    public function deletedOnly(): bool
+    {
+        return $this->routeIs('admin.deleted.users.index');
+    }
+
+    protected function prepareForValidation(): void
+    {
+        // Old deleted-user links allowed field aliases and omitted the descending direction.
+        $order = $this->input('ob');
+        if ($this->deletedOnly() && is_string($order) && $order !== '') {
+            $order = strtolower(trim($order));
+            if (! str_ends_with($order, '_asc') && ! str_ends_with($order, '_desc')) {
+                $order .= '_desc';
+            }
+            $this->merge(['ob' => str_replace(['created_at_', 'deleted_at_', 'rolename_'], ['createdat_', 'deletedat_', 'role_'], $order)]);
+        }
+    }
+
+    /** @return array<string, list<string>> */
     public function rules(): array
     {
-        return [
+        return self::listRules($this->all(), $this->deletedOnly());
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array<string, list<string>>
+     */
+    public static function listRules(array $input, bool $deletedOnly = false): array
+    {
+        $orders = getUserBrowseOrdering();
+        if ($deletedOnly) {
+            $orders = array_merge($orders, ['deletedat_desc', 'deletedat_asc']);
+        }
+
+        $rules = [
+            'q' => ['nullable', 'string', 'max:255'],
             'username' => ['nullable', 'string', 'max:255'],
             'email' => ['nullable', 'string', 'max:255'],
             'host' => ['nullable', 'string', 'max:255'],
             'role' => ['nullable', 'integer', 'exists:roles,id'],
             'verified' => ['nullable', 'in:0,1'],
-            'created_from' => ['nullable', 'date_format:Y-m-d'],
-            'created_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:created_from'],
-            'ob' => ['nullable', 'string', 'in:'.implode(',', getUserBrowseOrdering())],
+            'status' => ['nullable', 'string', 'in:active,unverified,disabled,deleted'],
+            'per_page' => ['nullable', 'integer', 'in:25,50,100'],
+            'ob' => ['nullable', 'string', 'in:'.implode(',', $orders)],
             'page' => ['nullable', 'integer', 'min:1'],
         ];
+        foreach ($deletedOnly ? ['created', 'deleted'] : ['created'] as $date) {
+            $rules[$date.'_from'] = ['nullable', 'date_format:Y-m-d'];
+            $rules[$date.'_to'] = ['nullable', 'date_format:Y-m-d'];
+            if (! empty($input[$date.'_from'])) {
+                $rules[$date.'_to'][] = 'after_or_equal:'.$date.'_from';
+            }
+        }
+
+        return $rules;
     }
 
-    /**
-     * @return array{username: string, email: string, host: string, role: string, verified: string, created_from: string, created_to: string}
-     */
+    /** @return array<string, string> */
     public function filters(): array
     {
-        return [
-            'username' => $this->scalarInput('username'),
-            'email' => $this->scalarInput('email'),
-            'host' => $this->scalarInput('host'),
-            'role' => $this->scalarInput('role'),
-            'verified' => $this->scalarInput('verified'),
-            'created_from' => $this->scalarInput('created_from'),
-            'created_to' => $this->scalarInput('created_to'),
-        ];
+        $filters = array_filter($this->validated(), static fn ($value) => $value !== null && $value !== '');
+        unset($filters['page'], $filters['ob'], $filters['per_page']);
+        if ($this->deletedOnly()) {
+            unset($filters['status']);
+        }
+
+        return array_map('strval', $filters);
     }
 
     public function orderBy(): string
     {
-        $orderBy = $this->scalarInput('ob');
-
-        return \in_array($orderBy, getUserBrowseOrdering(), true) ? $orderBy : '';
+        return $this->validated('ob') ?? ($this->deletedOnly() ? 'deletedat_desc' : 'username_desc');
     }
 
-    private function scalarInput(string $key): string
+    public function perPage(): int
     {
-        $value = $this->input($key, '');
+        $default = $this->deletedOnly() ? 25 : (int) config('nntmux.items_per_page');
 
-        return is_scalar($value) ? trim((string) $value) : '';
+        return (int) ($this->validated('per_page') ?? (in_array($default, [25, 50, 100], true) ? $default : 50));
     }
 }

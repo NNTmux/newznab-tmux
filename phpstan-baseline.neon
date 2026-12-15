@@ -247,12 +247,6 @@ parameters:
 			path: app/Http/Controllers/Admin/AdminUserController.php
 
 		-
-			message: '#^Offset 1 does not exist on array\<string, mixed\>\.$#'
-			identifier: offsetAccess.notFound
-			count: 1
-			path: app/Http/Controllers/Admin/DeletedUsersController.php
-
-		-
 			message: '#^Call to function is_array\(\) with bool\|int\|string will always evaluate to false\.$#'
 			identifier: function.impossibleType
 			count: 1
