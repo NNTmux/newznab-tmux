@@ -989,7 +989,6 @@ dialog.app-modal::backdrop {
 }
 
 .release-inspection-actions,
-.release-detail-actions,
 .movie-release-row .release-row-actions {
     @apply inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border p-0.5;
     border-color: var(--ui-border);
@@ -1041,9 +1040,7 @@ dialog.app-modal::backdrop {
 }
 
 .release-row-actions > a,
-.release-row-actions > button,
-.release-detail-actions > a,
-.release-detail-actions > button {
+.release-row-actions > button {
     @apply inline-flex min-h-9 min-w-9 items-center justify-center gap-1.5 rounded-md border border-transparent bg-transparent px-2 py-1 text-xs font-medium transition-colors;
 }
 
@@ -1069,26 +1066,25 @@ dialog.app-modal::backdrop {
     @apply text-primary-300 hover:bg-primary-400/10;
 }
 
-.release-row-actions > button.release-row-actions__basket,
-.release-detail-actions > .filelist-badge {
+.release-row-actions > button.release-row-actions__basket {
     @apply text-gray-600 hover:bg-gray-100;
 }
 
-.dark .release-row-actions > button.release-row-actions__basket,
-.dark .release-detail-actions > .filelist-badge {
+.dark .release-row-actions > button.release-row-actions__basket {
     @apply text-gray-300 hover:bg-white/5;
 }
 
-.release-row-actions > a.release-row-actions__movies {
+.release-row-actions > a.release-row-actions__movies,
+.release-detail-actions > .filelist-badge {
     @apply text-purple-700 hover:bg-purple-50;
 }
 
-.dark .release-row-actions > a.release-row-actions__movies {
+.dark .release-row-actions > a.release-row-actions__movies,
+.dark .release-detail-actions > .filelist-badge {
     @apply text-purple-400 hover:bg-purple-400/10;
 }
 
-.release-row-actions > .report-trigger:hover,
-.release-detail-actions > .report-trigger:hover {
+.release-row-actions > .report-trigger:hover {
     background-color: color-mix(in srgb, currentColor 10%, transparent);
 }
 
@@ -1153,10 +1149,36 @@ dialog.app-modal::backdrop {
     outline-offset: 3px;
 }
 
-.release-detail-actions > a,
-.release-detail-actions > button {
-    min-height: 2rem;
-    min-width: 2rem;
+.release-detail-actions {
+    @apply flex flex-wrap items-center gap-2;
+}
+
+.release-detail-actions > :is(a, button) {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold transition-colors;
+    background: color-mix(in srgb, currentColor 8%, var(--ui-surface));
+    border-color: color-mix(in srgb, currentColor 24%, var(--ui-surface));
+}
+
+.release-detail-actions > :is(a, button):hover {
+    background: color-mix(in srgb, currentColor 16%, var(--ui-surface));
+    border-color: currentColor;
+}
+
+@container (width < 44rem) {
+    .release-detail-actions > :is(a, button) {
+        @apply gap-1.5 px-1.5 text-xs;
+    }
+}
+
+@container (width < 36rem) {
+    .release-detail-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .release-detail-actions > :last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
 }
 
 .release-detail-actions > .report-trigger i,

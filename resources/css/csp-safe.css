@@ -822,44 +822,85 @@
 /* Detail pages: shared card and image shadows                        */
 /* ------------------------------------------------------------------ */
 
-.release-detail-page {
-    @apply shadow-md;
+.release-detail-page,
+.detail-main {
+    container-type: inline-size;
+    overflow-wrap: anywhere;
+    color: var(--ui-fg);
 }
 
-.release-detail-page .surface-panel-alt,
-.release-detail-page .detail-password-card,
-.release-detail-page .detail-info-sidebar,
-.release-detail-page .detail-comment-card {
-    @apply shadow-sm hover:shadow-md transition-shadow duration-300;
+.release-detail-page .workspace-hero {
+    margin-bottom: 1rem;
+    padding: 1rem;
 }
 
-.release-detail-page .detail-cover-image {
-    @apply rounded-xl shadow-xl;
+.release-detail-page .workspace-hero__stat {
+    gap: 0.4rem;
+    padding: 0.35rem 0.65rem;
+    font-size: 0.8125rem;
 }
 
-.release-detail-page .detail-gallery-image {
-    @apply shadow-md hover:shadow-lg transition-shadow duration-300;
+.release-detail-page .workspace-hero__stat i {
+    color: var(--color-primary-200);
 }
 
-/* Release details: metadata panels side by side on wide screens */
+.detail-layout,
+.detail-main,
 .detail-info-grid {
     display: grid;
-    gap: 1.5rem;
-    align-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 1rem;
 }
 
 .detail-info-grid:not(:has(> *)) {
     display: none;
 }
 
-@media (min-width: 1280px) {
+.detail-info-grid > *,
+.release-detail-page .similar-releases {
+    padding: 1rem;
+    border-radius: 0.75rem;
+}
+
+.detail-feature {
+    display: flow-root;
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--ui-border);
+}
+
+.detail-cover-image {
+    float: left;
+    width: 6rem;
+    aspect-ratio: 2 / 3;
+    object-fit: cover;
+    margin: 0 0.875rem 0.5rem 0;
+    border-radius: 0.65rem;
+}
+
+.detail-movie > * + * { margin-top: 0.5rem; }
+.detail-movie-copy { clear: both; }
+.detail-movie-copy a { color: var(--ui-link); }
+.detail-movie-copy a:hover { text-decoration: underline; }
+
+@container (min-width: 36rem) {
+    .detail-cover-image { width: 9rem; margin: 0 1rem 0 0; }
+    .detail-movie { display: flow-root; }
+}
+
+@container (min-width: 50rem) {
     .detail-info-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
     }
 
-    .detail-info-grid > :only-child {
-        grid-column: 1 / -1;
-    }
+    .detail-info-grid > :only-child { grid-column: 1 / -1; }
+}
+
+@container (min-width: 60rem) {
+    .detail-layout { grid-template-columns: minmax(0, 1fr) clamp(19rem, 27%, 24rem); }
+    .detail-sidebar { grid-area: 1 / 2 / span 2; }
 }
 
 .movie-detail-page .movie-detail-poster {

@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\Category;
 use App\Models\MovieInfo;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Bootstrap\LoadConfiguration;
+use Mockery;
 use PDO;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -79,6 +82,45 @@ class ReleaseDetailsViewTest extends TestCase
     }
 
     #[Test]
+    public function movie_releases_link_to_the_local_movie_page_with_the_original_imdb_digits(): void
+    {
+        $viewer = Mockery::mock(Authenticatable::class);
+        $viewer->shouldReceive('hasDirectPermission')->with('view movies')->andReturn(true);
+        $viewer->shouldReceive('hasRole')->andReturn(false);
+        $this->actingAs($viewer);
+
+        foreach (['2120120', '0001234', '26657236'] as $imdbId) {
+            $release = $this->release([
+                'category' => (object) ['root_categories_id' => Category::MOVIE_ROOT],
+                'imdbid' => $imdbId,
+            ]);
+            $movie = (new MovieInfo)->forceFill(['title' => 'Example', 'imdbid' => $imdbId]);
+            $html = view('details.partials.cover-actions', compact('release', 'movie'))->render();
+
+            $this->assertStringContainsString('href="'.url('/movie/'.$imdbId).'"', $html);
+            $this->assertStringContainsString('All movie releases', $html);
+        }
+
+        $release->category->root_categories_id = Category::TV_ROOT;
+        $this->assertStringNotContainsString('All movie releases', view('details.partials.movie-info', compact('release', 'movie'))->render());
+    }
+
+    #[Test]
+    public function the_movie_link_requires_an_available_movie_and_movie_access(): void
+    {
+        $release = $this->release(['category' => (object) ['root_categories_id' => Category::MOVIE_ROOT], 'imdbid' => '2120120']);
+        $movie = ['title' => 'Pixels', 'imdbid' => '2120120'];
+        $viewer = Mockery::mock(Authenticatable::class);
+        $viewer->shouldReceive('hasDirectPermission')->with('view movies')->once()->andReturn(false);
+        $this->actingAs($viewer);
+
+        foreach ([$movie, null, ['imdbid' => '0000000'], ['imdbid' => 'invalid/123']] as $metadata) {
+            $html = view('details.partials.movie-info', ['release' => $release, 'movie' => $metadata])->render();
+            $this->assertStringNotContainsString('All movie releases', $html);
+        }
+    }
+
+    #[Test]
     public function similar_releases_are_listed_with_download_buttons(): void
     {
         $similars = [];
@@ -106,6 +148,14 @@ class ReleaseDetailsViewTest extends TestCase
         $page = (string) file_get_contents(resource_path('views/details/index.blade.php'));
         $this->assertStringContainsString(':title="$release->searchname"', $page);
         $this->assertStringContainsString("@include('details.partials.similar-releases')", $page);
+    }
+
+    #[Test]
+    public function missing_thumbnails_do_not_open_placeholder_images(): void
+    {
+        $release = $this->release(['guid' => 'missing-thumbnail-fixture', 'haspreview' => 1, 'jpgstatus' => 1]);
+
+        $this->assertSame('', trim(view('details.partials.preview-images', compact('release'))->render()));
     }
 
     #[Test]

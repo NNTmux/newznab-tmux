@@ -1,36 +1,28 @@
-{{-- Preview / sample thumbnails, shown next to the cover; click opens the full image (image modal). --}}
+{{-- Only offer previews with an available image. --}}
 @php
-    $hasPreviewImage = isset($release->haspreview) && $release->haspreview == 1;
-    $hasSampleImage = isset($release->jpgstatus) && $release->jpgstatus == 1;
-    $previewImageUrl = $hasPreviewImage
-        ? getImageAssetUrl('preview', $release->guid . '_thumb', asset('assets/images/no-cover.png'))
-        : null;
-    $sampleImageUrl = $hasSampleImage
-        ? getImageAssetUrl('sample', $release->guid . '_thumb', asset('assets/images/no-cover.png'))
-        : null;
-    $galleryImages = array_values(array_filter([
-        $hasPreviewImage ? ['url' => $previewImageUrl, 'label' => 'Preview'] : null,
-        $hasSampleImage ? ['url' => $sampleImageUrl, 'label' => 'Sample'] : null,
-    ]));
+    $galleryImages = array_filter([
+        'Preview' => (int) ($release->haspreview ?? 0) === 1 ? getImageAssetUrl('preview', $release->guid.'_thumb') : null,
+        'Sample' => (int) ($release->jpgstatus ?? 0) === 1 ? getImageAssetUrl('sample', $release->guid.'_thumb') : null,
+    ]);
 @endphp
 
 @if($galleryImages !== [])
     <section class="detail-gallery mt-4" aria-label="Preview and sample images">
-        <div class="flex flex-wrap gap-3">
-            @foreach($galleryImages as $image)
-                <figure class="m-0">
+        <div class="flex gap-3">
+            @foreach($galleryImages as $label => $imageUrl)
+                <figure class="m-0 min-w-0 max-w-56 flex-1">
                     <button type="button"
-                            class="image-modal-trigger block overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-                            data-image-url="{{ $image['url'] }}"
-                            data-image-title="{{ $image['label'] }} Image"
-                            aria-label="Open {{ strtolower($image['label']) }} image">
-                        <img width="224" height="112" src="{{ $image['url'] }}"
-                             alt="{{ $image['label'] }}"
-                             class="detail-gallery-image h-24 w-48 object-cover transition hover:opacity-90 sm:h-28 sm:w-56"
+                            class="image-modal-trigger block w-full overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+                            data-image-url="{{ $imageUrl }}"
+                            data-image-title="{{ $label }} Image"
+                            aria-label="Open {{ strtolower($label) }} image">
+                        <img width="224" height="126" src="{{ $imageUrl }}"
+                             alt="{{ $label }}"
+                             class="detail-gallery-image aspect-video w-full object-cover transition hover:opacity-90"
                              loading="lazy"
                              decoding="async">
                     </button>
-                    <figcaption class="mt-1 text-xs text-gray-600 dark:text-gray-400">{{ $image['label'] }}</figcaption>
+                    <figcaption class="mt-1 text-xs text-gray-600 dark:text-gray-400">{{ $label }}</figcaption>
                 </figure>
             @endforeach
         </div>
