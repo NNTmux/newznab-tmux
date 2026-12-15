@@ -92,12 +92,15 @@ class AdminNavigationTest extends TestCase
     }
 
     #[Test]
-    public function the_admin_shell_uses_monochrome_icons_flat_headers_and_a_remembered_rail(): void
+    public function the_admin_shell_uses_themed_icons_flat_headers_and_a_remembered_rail(): void
     {
         $menu = (string) file_get_contents(resource_path('views/partials/admin-menu.blade.php'));
         $layout = (string) file_get_contents(resource_path('views/layouts/admin.blade.php'));
+        $styles = (string) file_get_contents(resource_path('css/app.css'));
 
         $this->assertDoesNotMatchRegularExpression('/text-[a-z]+-400/', $menu);
+        $this->assertStringContainsString('layout-sidebar layout-sidebar--admin', $layout);
+        $this->assertMatchesRegularExpression('/\.layout-sidebar \.nav-link \.fa-fw[^{]*\{\s*color: var\(--nav-icon, var\(--color-primary-400\)\)/', $styles);
         $this->assertStringContainsString('<x-nav-link', $menu);
         $this->assertStringContainsString("@include('partials.theme-init', ['adminRail' => true])", $layout);
         $this->assertStringContainsString('x-data="adminSidebarRail"', $layout);

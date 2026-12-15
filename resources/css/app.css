@@ -754,13 +754,14 @@ dialog.app-modal::backdrop {
 }
 
 /* Both navigation surfaces stay dark in light mode. Keep chevrons and button labels neutral. */
-.user-sidebar-menu .nav-link .fa-fw,
+.layout-sidebar .nav-link .fa-fw,
 .layout-primary-nav :is(.fa-fw, .fa-shopping-basket),
-:is(#mobile-sidebar-toggle, #mobile-sidebar-close, #mobile-menu-toggle, #mobile-search-toggle) > i {
+:is(#admin-sidebar-collapse, #mobile-sidebar-toggle, #mobile-sidebar-close, #mobile-menu-toggle, #mobile-search-toggle) > i {
     color: var(--nav-icon, var(--color-primary-400));
 }
 
-:is(.layout-topbar, .layout-sidebar) :is(a, button):is(:hover, :focus-visible, [aria-current="page"], [data-current-section="true"], [aria-expanded="true"]) {
+:is(.layout-topbar, .layout-sidebar) :is(a, button):is(:hover, :focus-visible, [aria-current="page"], [data-current-section="true"], [aria-expanded="true"]),
+.admin-nav-group__toggle--current {
     --nav-icon: var(--color-primary-300);
 }
 
