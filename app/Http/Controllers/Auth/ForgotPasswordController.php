@@ -51,7 +51,7 @@ class ForgotPasswordController extends Controller
             return redirect()
                 ->route('forgottenpassword')
                 ->withErrors(['email' => 'Please enter your email address to send a password reset link.'])
-                ->withInput($request->except(CaptchaHelper::getResponseFieldName()));
+                ->withInput($request->only('email'));
         }
 
         if (CaptchaHelper::isEnabled()) {
@@ -60,7 +60,7 @@ class ForgotPasswordController extends Controller
                 return redirect()
                     ->route('forgottenpassword')
                     ->withErrors(['error' => 'Captcha validation failed.'])
-                    ->withInput($request->except(CaptchaHelper::getResponseFieldName()));
+                    ->withInput($request->only('email'));
             }
         }
 

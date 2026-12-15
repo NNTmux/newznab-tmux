@@ -8,7 +8,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Middleware\Google2FAMiddleware;
 use App\Models\User;
 use App\Notifications\VerifyEmailBranded;
-use Illuminate\Contracts\Auth\Authenticatable;
+use App\Rules\ValidEmailDomain;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
@@ -22,10 +22,13 @@ use PDO;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 final class ProfileControllerTest extends TestCase
 {
+    use CreatesContentTable;
+
     private string $databasePath = '';
 
     /**
@@ -82,7 +85,16 @@ final class ProfileControllerTest extends TestCase
         DB::reconnect();
         Cache::flush();
 
+        $this->app->bind(ValidEmailDomain::class, fn () => new class extends ValidEmailDomain
+        {
+            protected function validateDnsRecords(string $domain): bool
+            {
+                return true;
+            }
+        });
+
         $this->createSchema();
+        $this->createContentTable();
         $this->seedSettings();
         $this->seedPermissions();
 
@@ -108,10 +120,8 @@ final class ProfileControllerTest extends TestCase
         Notification::fake();
 
         $user = $this->createUserWithRole('User');
-        /** @var Authenticatable $authenticatedUser */
-        $authenticatedUser = $user;
 
-        $response = $this->actingAs($authenticatedUser)->post(route('profileedit'), [
+        $response = $this->actingAs($user)->post(route('profileedit'), [
             'action' => 'submit',
             'email' => 'changed@example.com',
             'current_password' => 'password',
@@ -145,10 +155,8 @@ final class ProfileControllerTest extends TestCase
         Notification::fake();
         $user = $this->createUserWithRole('User');
         $originalEmail = $user->email;
-        /** @var Authenticatable $authenticatedUser */
-        $authenticatedUser = $user;
 
-        $this->actingAs($authenticatedUser)->post(route('profileedit'), [
+        $this->actingAs($user)->post(route('profileedit'), [
             'action' => 'submit',
             'email' => 'attacker@example.com',
         ]);
@@ -199,9 +207,7 @@ final class ProfileControllerTest extends TestCase
     private function profileViewData(User $viewer, array $query): array
     {
         $this->createProfileActivitySchema();
-        /** @var Authenticatable $authenticatedViewer */
-        $authenticatedViewer = $viewer;
-        $this->actingAs($authenticatedViewer);
+        $this->actingAs($viewer);
 
         $controller = app(ProfileController::class);
         $controller->userdata = $viewer;
@@ -302,6 +308,7 @@ final class ProfileControllerTest extends TestCase
             $table->string('password');
             $table->unsignedInteger('roles_id')->default(1);
             $table->string('host')->nullable();
+            $table->timestamp('lastlogin')->nullable();
             $table->integer('grabs')->default(0);
             $table->string('api_token')->nullable();
             $table->integer('invites')->default(0);
@@ -328,6 +335,10 @@ final class ProfileControllerTest extends TestCase
             $table->rememberToken();
             $table->timestamps();
             $table->softDeletes();
+        });
+
+        Schema::create('users_releases', function (Blueprint $table): void {
+            $table->unsignedInteger('users_id');
         });
 
         Schema::create('password_securities', function (Blueprint $table): void {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Exceptions\InvitationException;
 use App\Mail\InvitationMail;
 use App\Models\Invitation;
 use App\Models\User;
@@ -27,7 +28,7 @@ class InvitationService
         // Get the user sending the invitation
         $user = User::find($invitedBy);
         if (! $user) {
-            throw new \Exception('User not found.');
+            throw new InvitationException('User not found.');
         }
 
         // Calculate how many invites are currently "in use" (pending/active)
@@ -40,7 +41,7 @@ class InvitationService
         // Check if user has invites available (total invites - active pending invitations)
         $availableInvites = $user->invites - $activeInvitations;
         if ($availableInvites <= 0) {
-            throw new \Exception('You have no invitations available. You have '.$activeInvitations.' pending invitation(s). Contact an administrator if you need more invitations.');
+            throw new InvitationException('You have no invitations available. You have '.$activeInvitations.' pending invitation(s). Contact an administrator if you need more invitations.');
         }
 
         // Validate email
@@ -58,7 +59,7 @@ class InvitationService
             ->first();
 
         if ($existingInvitation) {
-            throw new \Exception('A valid invitation already exists for this email address.');
+            throw new InvitationException('A valid invitation already exists for this email address.');
         }
 
         // Create the invitation (don't decrement invites here - only when used)
@@ -86,7 +87,7 @@ class InvitationService
         $invitation = Invitation::findOrFail($invitationId);
 
         if (! $invitation->isValid()) {
-            throw new \Exception('Cannot resend an invalid invitation.');
+            throw new InvitationException('Cannot resend an invalid invitation.');
         }
 
         $this->sendInvitationEmail($invitation);
@@ -102,7 +103,7 @@ class InvitationService
         $invitation = Invitation::findOrFail($invitationId);
 
         if ($invitation->isUsed()) {
-            throw new \Exception('Cannot cancel a used invitation.');
+            throw new InvitationException('Cannot cancel a used invitation.');
         }
 
         $invitation->is_active = false;

@@ -1,6 +1,18 @@
+# Keep tokens out of access logs, including URL paths, query strings and referrers.
+map $request_uri $nntmux_area {
+    default web;
+    ~^/api/ api;
+    ~^/rss/ rss;
+    ~^/admin/ admin;
+    ~^/getnzb/ download;
+}
+log_format nntmux_safe '$remote_addr [$time_local] "$request_method $nntmux_area $server_protocol" '
+                       '$status $body_bytes_sent $request_time';
+
 server {
     listen 80;
     listen [::]:80;
+    access_log /var/log/nginx/nntmux-access.log nntmux_safe;
     server_name {{ nntmux_hostname }};
     location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }
     location / { return 301 https://$host$request_uri; }
@@ -30,6 +42,6 @@ server {
     }
     location ~ \.php$ { return 404; }
     location ~ /\.(?!well-known).* { deny all; }
-    access_log /var/log/nginx/nntmux-access.log;
+    access_log /var/log/nginx/nntmux-access.log nntmux_safe;
     error_log /var/log/nginx/nntmux-error.log;
 }

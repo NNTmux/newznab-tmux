@@ -243,7 +243,7 @@ class BlockAbusiveServicesTest extends TestCase
 
     public function test_block_logs_redact_sensitive_query_parameters(): void
     {
-        Log::spy();
+        $log = Log::spy();
         config()->set('nntmux.block_proxy_indexer_apps', true);
         config()->set('nntmux.block_proxy_indexer_app_user_agents', 'Prowlarr/,NZBHydra2');
 
@@ -253,7 +253,7 @@ class BlockAbusiveServicesTest extends TestCase
         );
 
         $this->assertSame(Response::HTTP_FORBIDDEN, $response->getStatusCode());
-        Log::shouldHaveReceived('warning')
+        $log->shouldHaveReceived('warning')
             ->with('Blocked proxied NZB download from indexer app', \Mockery::on(function (mixed $context): bool {
                 if (! is_array($context)) {
                     return false;
@@ -270,6 +270,20 @@ class BlockAbusiveServicesTest extends TestCase
                     && ! str_contains($uri, 'secret-passkey');
             }))
             ->once();
+    }
+
+    public function test_block_logs_omit_guest_credentials_in_paths_and_query_strings(): void
+    {
+        $log = Log::spy();
+        foreach (['/password/reset/private-code?email=person@example.test', '/invitation/private-code', '/resetpassword?guid=private-code', '/email/verify/1/private-code?signature=private-code'] as $uri) {
+            $this->assertSame(403, $this->handleRequest($uri, 'AIOStreams')->getStatusCode());
+        }
+
+        $log->shouldHaveReceived('warning')
+            ->with('Blocked abusive User-Agent', \Mockery::on(static fn (array $context): bool => in_array(
+                $context['uri'], ['/password', '/invitation', '/resetpassword', '/email'], true
+            )))
+            ->times(4);
     }
 
     private function setEnvironmentValue(string $key, ?string $value): void

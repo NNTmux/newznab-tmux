@@ -142,6 +142,9 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
      * @var list<string>
      */
     protected $hidden = [
+        'api_token',
+        'resetguid',
+        'verification_token',
         'remember_token',
         'session_token',
         'password',
@@ -1245,30 +1248,27 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
         // Only update pending_roles_id if there's no existing pending role
         // The first pending role should remain as the "next to activate"
         // Subsequent stacked roles are tracked in history only
-        if (! $hadExistingPendingRole) {
-            $user->update([
-                'pending_roles_id' => $roleModel->id,
-                'pending_role_start_date' => $stackingStartDate,
-            ]);
+        if (! $hadExistingPendingRole && ! $user->update([
+            'pending_roles_id' => $roleModel->id,
+            'pending_role_start_date' => $stackingStartDate,
+        ])) {
+            return false;
         }
 
-        try {
-            UserRoleHistory::recordRoleChange(
-                userId: $user->id,
-                oldRoleId: $currentRoleId,
-                newRoleId: $roleModel->id,
-                oldExpiryDate: $stackingStartDate,
-                newExpiryDate: $newExpiryDate,
-                effectiveDate: $stackingStartDate,
-                isStacked: true,
-                changeReason: 'stacked_role_change',
-                changedBy: $changedBy
-            );
-        } catch (\Exception $e) {
-            Log::error('Failed to record role history', ['error' => $e->getMessage()]);
-        }
+        // A stacked purchase lives in its history row. Propagate failures to the settlement transaction.
+        $purchase = UserRoleHistory::recordRoleChange(
+            userId: $user->id,
+            oldRoleId: $currentRoleId,
+            newRoleId: $roleModel->id,
+            oldExpiryDate: $stackingStartDate,
+            newExpiryDate: $newExpiryDate,
+            effectiveDate: $stackingStartDate,
+            isStacked: true,
+            changeReason: 'stacked_role_change',
+            changedBy: $changedBy
+        );
 
-        return true;
+        return $purchase->exists;
     }
 
     /**

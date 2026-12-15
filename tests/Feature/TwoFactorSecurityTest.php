@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\PasswordSecurityController;
 use App\Http\Requests\Disable2faPasswordSecurityRequest;
+use App\Models\PasswordSecurity;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
@@ -30,7 +31,7 @@ final class TwoFactorSecurityTest extends TestCase
     {
         parent::setUp();
 
-        config(['cache.default' => 'array']);
+        config(['cache.default' => 'array', 'app.key' => 'base64:'.base64_encode(random_bytes(32))]);
         $this->createSchema();
 
         $this->secret = (new Google2FA)->generateSecretKey();
@@ -40,7 +41,7 @@ final class TwoFactorSecurityTest extends TestCase
             'password' => Hash::make(self::PASSWORD),
             'roles_id' => 1,
         ]);
-        DB::table('password_securities')->insert(['user_id' => $userId, 'google2fa_enable' => 1, 'google2fa_secret' => $this->secret]);
+        PasswordSecurity::query()->create(['user_id' => $userId, 'google2fa_enable' => 1, 'google2fa_secret' => $this->secret]);
         DB::table('trusted_devices')->insert(['user_id' => $userId, 'token_hash' => str_repeat('a', 64), 'expires_at' => now()->addDays(30)]);
         $this->user = User::query()->findOrFail($userId);
         RateLimiter::clear('2fa-otp:'.$userId);
@@ -103,7 +104,8 @@ final class TwoFactorSecurityTest extends TestCase
 
         $this->controller()->generate2faSecret($request);
 
-        $this->assertSame([$this->secret], DB::table('password_securities')->pluck('google2fa_secret')->all());
+        $this->assertSame($this->secret, PasswordSecurity::query()->sole()->google2fa_secret);
+        $this->assertNotSame($this->secret, DB::table('password_securities')->value('google2fa_secret'));
     }
 
     #[Test]
@@ -158,7 +160,7 @@ final class TwoFactorSecurityTest extends TestCase
             $table->increments('id');
             $table->unsignedInteger('user_id');
             $table->boolean('google2fa_enable')->default(false);
-            $table->string('google2fa_secret')->nullable();
+            $table->text('google2fa_secret')->nullable();
             $table->timestamps();
         });
         Schema::create('trusted_devices', function (Blueprint $table): void {

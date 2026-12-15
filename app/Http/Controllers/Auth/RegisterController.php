@@ -124,7 +124,7 @@ class RegisterController extends Controller
 
             return redirect()->back()
                 ->withErrors($validator)
-                ->withInput($request->except('password', 'password_confirmation'));
+                ->withInput($request->only('username', 'email'));
         }
 
         $action = $request->input('action') ?? 'view';
@@ -344,7 +344,7 @@ class RegisterController extends Controller
         return redirect()
             ->back()
             ->withErrors(['registration' => $message])
-            ->withInput($request->except('password', 'password_confirmation'));
+            ->withInput($request->only('username', 'email'));
     }
 
     /**

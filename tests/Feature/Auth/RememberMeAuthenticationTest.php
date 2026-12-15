@@ -132,7 +132,7 @@ class RememberMeAuthenticationTest extends TestCase
     {
         $this->enableTurnstile();
         Event::fake([UserLoggedIn::class]);
-        Log::spy();
+        $log = Log::spy();
         $user = $this->createUser('captcha-failure@example.test');
         Http::fake(['challenges.cloudflare.com/*' => Http::response([
             'success' => false,
@@ -150,7 +150,7 @@ class RememberMeAuthenticationTest extends TestCase
         $response->assertSessionHasErrors(['cf-turnstile-response' => $message]);
         $this->assertGuest();
         Event::assertNotDispatched(UserLoggedIn::class);
-        Log::shouldHaveReceived('warning')->once()->with('Turnstile verification failed.', \Mockery::on(
+        $log->shouldHaveReceived('warning')->once()->with('Turnstile verification failed.', \Mockery::on(
             fn (array $context): bool => $context['route'] === 'login.post'
                 && $context['cf_ray'] === 'login-ray'
                 && $context['error_codes'] === ['timeout-or-duplicate']
@@ -385,6 +385,21 @@ class RememberMeAuthenticationTest extends TestCase
 
         Event::assertNotDispatched(UserLoggedIn::class);
         $this->assertSame($lastLogin->toDateTimeString(), $user->fresh()?->lastlogin?->toDateTimeString());
+    }
+
+    public function test_unreadable_enabled_secret_ends_password_login_without_remembering_device(): void
+    {
+        Event::fake([UserLoggedIn::class]);
+        $user = $this->createUser('damaged-2fa@example.test');
+        DB::table('password_securities')->insert([
+            'user_id' => $user->id, 'google2fa_enable' => true, 'google2fa_secret' => 'damaged',
+        ]);
+
+        $this->post(route('login'), [
+            'username' => $user->email, 'password' => 'password', 'rememberme' => 'on',
+        ])->assertRedirect(route('login'))->assertSessionHas('error')->assertSessionMissing('2fa:user:id');
+        $this->assertGuest();
+        $this->assertTrue((bool) DB::table('password_securities')->value('google2fa_enable'));
     }
 
     public function test_two_factor_login_preserves_remember_me_until_otp_success(): void

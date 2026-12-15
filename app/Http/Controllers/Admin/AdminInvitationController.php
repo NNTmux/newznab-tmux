@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Exceptions\InvitationException;
 use App\Http\Controllers\BasePageController;
 use App\Models\Invitation;
 use App\Models\User;
@@ -12,6 +13,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
+use Throwable;
 
 class AdminInvitationController extends BasePageController
 {
@@ -183,8 +185,8 @@ class AdminInvitationController extends BasePageController
             $this->invitationService->cancelInvitation($id);
 
             return redirect()->back()->with('success', 'Invitation cancelled successfully');
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', 'Failed to cancel invitation: '.$e->getMessage());
+        } catch (Throwable $e) {
+            return redirect()->back()->with('error', InvitationException::userMessage($e));
         }
     }
 
@@ -198,8 +200,8 @@ class AdminInvitationController extends BasePageController
             $this->invitationService->resendInvitation($id);
 
             return redirect()->back()->with('success', 'Invitation resent successfully');
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', 'Failed to resend invitation: '.$e->getMessage());
+        } catch (Throwable $e) {
+            return redirect()->back()->with('error', InvitationException::userMessage($e));
         }
     }
 
@@ -212,8 +214,8 @@ class AdminInvitationController extends BasePageController
             $cleanedCount = $this->invitationService->cleanupExpiredInvitations();
 
             return redirect()->back()->with('success', "Cleaned up {$cleanedCount} expired invitations");
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', 'Failed to cleanup invitations: '.$e->getMessage());
+        } catch (Throwable $e) {
+            return redirect()->back()->with('error', InvitationException::userMessage($e));
         }
     }
 
@@ -272,8 +274,8 @@ class AdminInvitationController extends BasePageController
                 default:
                     return redirect()->back()->with('error', 'Invalid bulk action');
             }
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', 'Bulk action failed: '.$e->getMessage());
+        } catch (Throwable $e) {
+            return redirect()->back()->with('error', InvitationException::userMessage($e));
         }
     }
 }

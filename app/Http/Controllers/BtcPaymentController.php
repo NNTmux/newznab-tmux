@@ -11,113 +11,153 @@ use App\Services\AdminDashboardSnapshotService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
+use RuntimeException;
 use Spatie\Permission\Models\Role;
 
 class BtcPaymentController extends BasePageController
 {
-    /**
-     * BtcPay callback.
-     */
     public function btcPayCallback(Request $request): Response
     {
-        $hashCheck = 'sha256='.hash_hmac('sha256', $request->getContent(), config('nntmux.btcpay_webhook_secret'));
-        if (! hash_equals($hashCheck, (string) $request->header('btcpay-sig'))) {
-            Log::channel('btc_payment')->error('BTCPay webhook hash check failed: '.$request->header('btcpay-sig'));
+        $secret = config('nntmux.btcpay_webhook_secret');
+        if (! is_string($secret) || trim($secret) === '') {
+            Log::channel('btc_payment')->error('BTCPay webhook secret is not configured.');
 
             return response('Not Found', 404);
         }
-        $payload = json_decode($request->getContent(), true);
-        // We have received a payment for an invoice and user should be upgraded to a paid plan based on order
+
+        $body = $request->getContent();
+        $signature = 'sha256='.hash_hmac('sha256', $body, $secret);
+        if (! hash_equals($signature, (string) $request->header('btcpay-sig'))) {
+            Log::channel('btc_payment')->warning('BTCPay webhook signature rejected.');
+
+            return response('Not Found', 404);
+        }
+
+        // Only use the signed body. Webhook failures must never redirect with flashed input.
+        $payload = json_decode($body, true);
+        if (! is_array($payload) || ! is_string($payload['type'] ?? null) || trim($payload['type']) === '') {
+            return response('Invalid event', 400);
+        }
+
+        if (! in_array($payload['type'], ['InvoicePaymentSettled', 'InvoiceSettled'], true)) {
+            return response('OK', 200);
+        }
+
+        $identifier = 'required|string|max:255';
+        $rules = ['invoiceId' => $identifier];
         if ($payload['type'] === 'InvoicePaymentSettled') {
-            $user = User::query()->where('email', '=', $payload['metadata']['buyerEmail'])->first();
-            if ($user) {
-                $checkOrder = Payment::query()->where('invoice_id', '=', $payload['invoiceId'])->where('payment_status', '=', Payment::PAYMENT_STATUS_SETTLED)->first();
-                if ($checkOrder !== null) {
-                    Log::channel('btc_payment')->error('Duplicate BTCPay webhook: '.$payload['webhookId']);
+            $rules += [
+                'webhookId' => $identifier,
+                'paymentMethodId' => $identifier,
+                'metadata.buyerEmail' => 'required|string|email|max:255',
+                'metadata.itemDesc' => $identifier,
+                'metadata.orderId' => $identifier,
+                'metadata.invoice_amount' => 'required|numeric|gt:0',
+                'payment.id' => $identifier,
+                'payment.status' => 'required|string|in:'.Payment::PAYMENT_STATUS_SETTLED,
+                'payment.value' => 'required|numeric|gt:0',
+            ];
+        }
 
-                    return response('OK', 200);
+        if (Validator::make($payload, $rules)->fails()) {
+            return response('Invalid event', 400);
+        }
+
+        if ($payload['type'] === 'InvoicePaymentSettled') {
+            return $this->recordPayment($payload);
+        }
+
+        return DB::transaction(fn (): Response => $this->settleInvoice($payload['invoiceId']), 3);
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function recordPayment(array $payload): Response
+    {
+        if (Payment::query()->where('invoice_id', $payload['invoiceId'])->exists()) {
+            return response('OK', 200);
+        }
+
+        $metadata = $payload['metadata'];
+        $user = User::query()->where('email', $metadata['buyerEmail'])->first();
+        if (! $user) {
+            return response('Not Found', 404);
+        }
+
+        // The unique invoice index also protects simultaneous first deliveries.
+        $payment = Payment::query()->createOrFirst(['invoice_id' => $payload['invoiceId']], [
+            'email' => $metadata['buyerEmail'],
+            'username' => $user->username,
+            'item_description' => $metadata['itemDesc'],
+            'order_id' => $metadata['orderId'],
+            'payment_id' => $payload['payment']['id'],
+            'payment_status' => $payload['payment']['status'],
+            'invoice_amount' => $metadata['invoice_amount'],
+            'payment_method' => $payload['paymentMethodId'],
+            'payment_value' => $payload['payment']['value'],
+            'webhook_id' => $payload['webhookId'],
+        ]);
+
+        if ($payment->wasRecentlyCreated) {
+            Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
+        }
+
+        return response('OK', 200);
+    }
+
+    private function settleInvoice(string $invoiceId): Response
+    {
+        $payment = Payment::query()->where('invoice_id', $invoiceId)->lockForUpdate()->first();
+        if (! $payment || $payment->payment_status !== Payment::PAYMENT_STATUS_SETTLED) {
+            return response('Not Found', 404);
+        }
+        if ($payment->invoice_status === Payment::INVOICE_STATUS_SETTLED) {
+            return response('OK', 200);
+        }
+        if (! in_array($payment->invoice_status, [null, Payment::INVOICE_STATUS_PENDING], true)) {
+            return response('Not Found', 404);
+        }
+
+        // Serialize distinct purchases for the same user as well as retries of this invoice.
+        $user = User::query()->where('email', $payment->email)->lockForUpdate()->first();
+        if (! $user && str_ends_with($payment->email, '@pm.me')) {
+            $local = substr($payment->email, 0, -6);
+            foreach (['@proton.me', '@protonmail.com'] as $domain) {
+                $user = User::query()->where('email', $local.$domain)->lockForUpdate()->first();
+                if ($user) {
+                    break;
                 }
-
-                Payment::create([
-                    'email' => $payload['metadata']['buyerEmail'],
-                    'username' => $user->username,
-                    'item_description' => $payload['metadata']['itemDesc'],
-                    'order_id' => $payload['metadata']['orderId'],
-                    'payment_id' => $payload['payment']['id'],
-                    'payment_status' => $payload['payment']['status'],
-                    'invoice_amount' => $payload['metadata']['invoice_amount'],
-                    'payment_method' => $payload['paymentMethodId'],
-                    'payment_value' => $payload['payment']['value'],
-                    'webhook_id' => $payload['webhookId'],
-                    'invoice_id' => $payload['invoiceId'],
-                ]);
-
-                Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
-
-                return response('OK', 200);
             }
+        }
+        if (! $user) {
+            return response('Not Found', 404);
+        }
 
-            Log::channel('btc_payment')->error('User not found for BTCPay webhook: '.$payload['metadata']['buyerEmail']);
+        $roleName = $payment->item_description;
+        $addYears = null;
+        if (preg_match('/(?P<role>\w+(\s\+\+)?)[\s]+(?P<addYears>\d+)/i', $roleName, $matches)) {
+            $roleName = $matches['role'];
+            $addYears = (int) $matches['addYears'];
+        }
+
+        $role = $this->purchasableRole($roleName);
+        if ($role === null) {
+            Log::channel('btc_payment')->warning('Unpurchasable BTCPay role.', ['payment_id' => $payment->id]);
 
             return response('Not Found', 404);
         }
 
-        if ($payload['type'] === 'InvoiceSettled') {
-            // Check if we have the invoice_id in payments table and if we do, update the user account
-            $checkOrder = Payment::query()->where('invoice_id', '=', $payload['invoiceId'])->where('payment_status', '=', Payment::PAYMENT_STATUS_SETTLED)->where(function ($query) {
-                return $query->where('invoice_status', Payment::INVOICE_STATUS_PENDING)->orWhereNull('invoice_status');
-            })->first();
-            if ($checkOrder !== null) {
-                $user = User::query()->where('email', '=', $checkOrder->email)->first();
-
-                // If user not found and email ends with pm.me, try proton.me and protonmail.com
-                if (! $user && str_ends_with($checkOrder->email, '@pm.me')) {
-                    $emailLocalPart = substr($checkOrder->email, 0, -6); // Remove @pm.me
-                    $user = User::query()->where('email', '=', $emailLocalPart.'@proton.me')->first();
-                    if (! $user) {
-                        $user = User::query()->where('email', '=', $emailLocalPart.'@protonmail.com')->first();
-                    }
-                }
-                if ($user) {
-                    // Extract role name and addYears from item_description using regex
-                    // Matches patterns like "User 1", "Admin ++ 2", "Friend 3"
-                    if (preg_match('/(?P<role>\w+(\s\+\+)?)[\s]+(?P<addYears>\d+)/i', $checkOrder->item_description, $matches)) {
-                        $roleName = $matches['role'];
-                        $addYears = (int) $matches['addYears'];
-                    } else {
-                        $roleName = $checkOrder->item_description;
-                        $addYears = null;
-                    }
-
-                    if (! $this->isPurchasableRole($roleName)) {
-                        Log::channel('btc_payment')->error('BTCPay webhook asked for a role that cannot be bought: '.$roleName.' (webhook: '.$checkOrder->webhook_id.')');
-
-                        return response('Not Found', 404);
-                    }
-
-                    User::updateUserRole($user->id, $roleName, addYears: $addYears);
-                    $checkOrder->update(['invoice_status' => Payment::INVOICE_STATUS_SETTLED]);
-                    Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
-                    Log::channel('btc_payment')->info('User: '.$user->username.' upgraded to '.$roleName.' (+'.$addYears.' years) for BTCPay webhook: '.$checkOrder->webhook_id);
-
-                    return response('OK', 200);
-                }
-
-                Log::channel('btc_payment')->error('User not found for BTCPay webhook: '.$checkOrder->webhook_id);
-
-                return response('Not Found', 404);
-            }
-
-            $existingPayment = Payment::query()->where('invoice_id', '=', $payload['invoiceId'])->first();
-            if ($existingPayment === null) {
-                Log::channel('btc_payment')->error('InvoiceSettled webhook received but no payment recorded for invoice: '.$payload['invoiceId'].' (webhook: '.($payload['webhookId'] ?? 'unknown').', buyer: '.($payload['metadata']['buyerEmail'] ?? 'unknown').')');
-
-                return response('Not Found', 404);
-            }
-
-            Log::channel('btc_payment')->info('Duplicate InvoiceSettled webhook for already settled invoice: '.$payload['invoiceId']);
+        if (! User::updateUserRole($user->id, $role->id, addYears: $addYears)
+            || ! $payment->update(['invoice_status' => Payment::INVOICE_STATUS_SETTLED])) {
+            throw new RuntimeException('BTCPay settlement could not be saved.');
         }
+
+        DB::afterCommit(static function () use ($payment): void {
+            Cache::forget(AdminDashboardSnapshotService::CACHE_KEY);
+            Log::channel('btc_payment')->info('BTCPay invoice settled.', ['payment_id' => $payment->id]);
+        });
 
         return response('OK', 200);
     }
@@ -125,19 +165,19 @@ class BtcPaymentController extends BasePageController
     /**
      * Only an existing role without staff or disabled status can be bought.
      */
-    private function isPurchasableRole(string $roleName): bool
+    private function purchasableRole(string $roleName): ?Role
     {
         $role = Role::query()->where('name', $roleName)->where('guard_name', 'web')->first();
         if ($role === null) {
-            return false;
+            return null;
         }
 
         foreach ([UserRole::ADMIN, UserRole::MODERATOR, UserRole::DISABLED] as $blockedRole) {
             if (strcasecmp((string) $role->name, $blockedRole->label()) === 0) {
-                return false;
+                return null;
             }
         }
 
-        return true;
+        return $role;
     }
 }

@@ -14,6 +14,7 @@ use Illuminate\Testing\TestResponse;
 use PDO;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
 final class RoleUpgradeTest extends TestCase
@@ -296,7 +297,6 @@ final class RoleUpgradeTest extends TestCase
         $user->username = 'testuser_'.Str::random(8);
         $user->email = Str::random(8).'@test.com';
         $user->roles_id = $roleId;
-        $user->rolechangedate = $roleChangeDate;
         $user->api_token = md5(Str::random(32));
 
         // Insert directly to avoid hashed cast issue
@@ -694,7 +694,85 @@ final class RoleUpgradeTest extends TestCase
         $this->assertSame($this->userRole->id, $this->user->fresh()?->roles_id);
     }
 
-    private function createSettledPayment(string $itemDescription): void
+    public function test_btcpay_rejects_missing_configuration_and_invalid_signed_events(): void
+    {
+        $this->createSettledPayment('Supporter 1');
+        foreach ([null, '', '  '] as $secret) {
+            $this->postSignedBtcPayWebhook((string) $secret, configuredSecret: $secret)->assertNotFound();
+        }
+        foreach (['{', '{}', '{"type":"InvoiceSettled","invoiceId":[]}', '{"type":"InvoicePaymentSettled","invoiceId":"x"}'] as $body) {
+            $this->postSignedBtcPayWebhook(body: $body)->assertStatus(400);
+        }
+        $this->postSignedBtcPayWebhook(body: '{"type":"InvoiceProcessing"}')->assertOk();
+        $this->assertSame('Pending', DB::table('payments')->value('invoice_status'));
+        $this->assertSame($this->userRole->id, $this->user->fresh()?->roles_id);
+    }
+
+    public function test_btcpay_repeated_payment_and_settlement_only_grant_one_purchase(): void
+    {
+        $this->createPaymentTable();
+        $migration = require database_path('migrations/2026_12_15_082325_enforce_unique_payment_invoice_ids.php');
+        $migration->up();
+        $body = json_encode([
+            'type' => 'InvoicePaymentSettled', 'invoiceId' => 'invoice-1', 'webhookId' => 'delivery-1',
+            'paymentMethodId' => 'BTC', 'payment' => ['id' => 'p1', 'status' => 'Settled', 'value' => 0.0005],
+            'metadata' => [
+                'buyerEmail' => $this->user->email, 'itemDesc' => 'Supporter 2',
+                'orderId' => 'order-1', 'invoice_amount' => '10.00',
+            ],
+        ], JSON_THROW_ON_ERROR);
+
+        $this->postSignedBtcPayWebhook()->assertNotFound();
+        $this->postSignedBtcPayWebhook(body: $body)->assertOk();
+        $this->postSignedBtcPayWebhook(body: $body)->assertOk();
+        $this->postSignedBtcPayWebhook()->assertOk();
+        $expiry = $this->user->fresh()?->rolechangedate;
+        $this->assertSame(now()->addDays(730)->toDateString(), $expiry?->toDateString());
+        $this->postSignedBtcPayWebhook(body: $body)->assertOk();
+        $this->postSignedBtcPayWebhook()->assertOk();
+        $this->assertEquals($expiry, $this->user->fresh()?->rolechangedate);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('user_role_history', 1);
+    }
+
+    public function test_duplicate_invoice_migration_leaves_both_records_for_review(): void
+    {
+        $this->createSettledPayment('Supporter 1');
+        $this->createSettledPayment('Supporter 2');
+        $migration = require database_path('migrations/2026_12_15_082325_enforce_unique_payment_invoice_ids.php');
+        try {
+            $migration->up();
+            $this->fail('Ambiguous invoices must stop the migration.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('manual reconciliation', $exception->getMessage());
+        }
+        $this->assertDatabaseCount('payments', 2);
+    }
+
+    public function test_settlement_write_failure_rolls_back_role_and_history(): void
+    {
+        $this->createSettledPayment('Supporter 1');
+        DB::statement("CREATE TRIGGER fail_settlement BEFORE UPDATE ON payments BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+        $this->postSignedBtcPayWebhook()->assertServerError();
+        $this->assertSame($this->userRole->id, $this->user->fresh()?->roles_id);
+        $this->assertSame('Pending', DB::table('payments')->value('invoice_status'));
+        $this->assertDatabaseCount('user_role_history', 0);
+        DB::statement('DROP TRIGGER fail_settlement');
+        $this->postSignedBtcPayWebhook()->assertOk();
+        $this->assertSame($this->supporterRole->id, $this->user->fresh()?->roles_id);
+    }
+
+    public function test_stacked_purchase_cannot_settle_without_its_history_row(): void
+    {
+        $this->createSettledPayment('Supporter 2');
+        DB::table('users')->where('id', $this->user->id)->update(['rolechangedate' => now()->addDays(3)]);
+        DB::statement("CREATE TRIGGER fail_history BEFORE INSERT ON user_role_history BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+        $this->postSignedBtcPayWebhook()->assertServerError();
+        $this->assertSame('Pending', DB::table('payments')->value('invoice_status'));
+        $this->assertNull($this->user->fresh()?->pending_roles_id);
+    }
+
+    private function createPaymentTable(): void
     {
         DB::statement('CREATE TABLE IF NOT EXISTS payments (
             id INTEGER PRIMARY KEY AUTOINCREMENT, created_at DATETIME NULL, updated_at DATETIME NULL,
@@ -703,6 +781,11 @@ final class RoleUpgradeTest extends TestCase
             invoice_status VARCHAR DEFAULT \'Pending\', invoice_amount VARCHAR NOT NULL, payment_method VARCHAR NOT NULL,
             payment_value VARCHAR NOT NULL, webhook_id VARCHAR NOT NULL, invoice_id VARCHAR NOT NULL
         )');
+    }
+
+    private function createSettledPayment(string $itemDescription): void
+    {
+        $this->createPaymentTable();
         DB::table('payments')->insert([
             'email' => $this->user->email,
             'username' => $this->user->username,
@@ -719,10 +802,11 @@ final class RoleUpgradeTest extends TestCase
         ]);
     }
 
-    private function postSignedBtcPayWebhook(string $signingSecret = 'webhook-secret'): TestResponse
+    /** @return TestResponse<Response> */
+    private function postSignedBtcPayWebhook(string $signingSecret = 'webhook-secret', ?string $body = null, ?string $configuredSecret = 'webhook-secret'): TestResponse
     {
-        config(['nntmux.btcpay_webhook_secret' => 'webhook-secret', 'app.key' => 'base64:'.base64_encode(random_bytes(32))]);
-        $body = (string) json_encode(['type' => 'InvoiceSettled', 'invoiceId' => 'invoice-1']);
+        config(['nntmux.btcpay_webhook_secret' => $configuredSecret, 'app.key' => 'base64:'.base64_encode(random_bytes(32))]);
+        $body ??= (string) json_encode(['type' => 'InvoiceSettled', 'invoiceId' => 'invoice-1']);
 
         return $this->call('POST', route('btcpay.webhook'), [], [], [], [
             'CONTENT_TYPE' => 'application/json',
@@ -966,7 +1050,7 @@ final class RoleUpgradeTest extends TestCase
             'The first queued purchase must stay the next one to activate'
         );
         $this->assertSame($firstPurchaseEnd->toDateTimeString(), $secondPurchase?->effective_date);
-        $this->assertSame($firstPurchaseEnd->copy()->addDays(365)->toDateTimeString(), $secondPurchase?->new_expiry_date);
+        $this->assertSame($firstPurchaseEnd->copy()->addDays(365)->toDateTimeString(), $secondPurchase->new_expiry_date);
     }
 
     public function test_activation_hands_over_to_the_next_queued_purchase(): void
@@ -987,14 +1071,14 @@ final class RoleUpgradeTest extends TestCase
         $afterSecondActivation = $this->user->fresh();
 
         $this->assertSame($firstPurchaseEnd->toDateTimeString(), $afterFirstActivation?->rolechangedate?->toDateTimeString());
-        $this->assertSame($firstPurchaseEnd->toDateTimeString(), $afterFirstActivation?->pending_role_start_date?->toDateTimeString());
+        $this->assertSame($firstPurchaseEnd->toDateTimeString(), $afterFirstActivation->pending_role_start_date?->toDateTimeString());
         $this->assertSame($this->supporterRole->id, $afterSecondActivation?->roles_id);
         $this->assertSame(
             $firstPurchaseEnd->copy()->addDays(365)->toDateTimeString(),
-            $afterSecondActivation?->rolechangedate?->toDateTimeString(),
+            $afterSecondActivation->rolechangedate?->toDateTimeString(),
             'Both queued purchases must be served in full, one after the other'
         );
-        $this->assertNull($afterSecondActivation?->pending_roles_id);
+        $this->assertNull($afterSecondActivation->pending_roles_id);
     }
 
     public function test_queued_purchase_keeps_its_duration_when_the_current_role_is_extended(): void
@@ -1029,13 +1113,13 @@ final class RoleUpgradeTest extends TestCase
         $this->assertSame($renewedExpiry->toDateTimeString(), $user?->rolechangedate?->toDateTimeString());
         $this->assertSame(
             $renewedExpiry->toDateTimeString(),
-            $user?->pending_role_start_date?->toDateTimeString(),
+            $user->pending_role_start_date?->toDateTimeString(),
             'The pending role must start when the renewed role ends'
         );
         $this->assertSame($renewedExpiry->toDateTimeString(), $purchase?->effective_date);
         $this->assertSame(
             $renewedExpiry->copy()->addDays(2 * 365)->toDateTimeString(),
-            $purchase?->new_expiry_date,
+            $purchase->new_expiry_date,
             'The queued purchase must keep its 2 years'
         );
     }
@@ -1080,7 +1164,7 @@ final class RoleUpgradeTest extends TestCase
         $this->assertSame($this->supporterRole->id, $user?->roles_id, 'The pending role must not be lost to a downgrade');
         $this->assertSame(
             $shortenedExpiry->copy()->addDays(2 * 365)->toDateTimeString(),
-            $user?->rolechangedate?->toDateTimeString()
+            $user->rolechangedate?->toDateTimeString()
         );
     }
 
@@ -1094,7 +1178,7 @@ final class RoleUpgradeTest extends TestCase
 
         $user = $this->user->fresh();
         $this->assertSame($this->supporterRole->id, $user?->pending_roles_id);
-        $this->assertSame($currentExpiry->toDateTimeString(), $user?->pending_role_start_date?->toDateTimeString());
+        $this->assertSame($currentExpiry->toDateTimeString(), $user->pending_role_start_date?->toDateTimeString());
     }
 
     public function test_sync_command_moves_a_pending_role_left_behind_by_an_earlier_extension(): void
@@ -1115,7 +1199,7 @@ final class RoleUpgradeTest extends TestCase
             $this->user->fresh()?->pending_role_start_date?->toDateTimeString()
         );
         $this->assertSame($extendedExpiry->toDateTimeString(), $purchase?->effective_date);
-        $this->assertSame($extendedExpiry->copy()->addDays(2 * 365)->toDateTimeString(), $purchase?->new_expiry_date);
+        $this->assertSame($extendedExpiry->copy()->addDays(2 * 365)->toDateTimeString(), $purchase->new_expiry_date);
     }
 
     public function test_cancelling_a_pending_role_voids_the_purchases_queued_behind_it(): void
@@ -1149,8 +1233,8 @@ final class RoleUpgradeTest extends TestCase
 
         $user = $this->user->fresh();
         $this->assertSame($this->supporterRole->id, $user?->roles_id);
-        $this->assertSame($currentExpiry->copy()->addDays(2 * 365)->toDateTimeString(), $user?->rolechangedate?->toDateTimeString());
-        $this->assertNull($user?->pending_roles_id);
+        $this->assertSame($currentExpiry->copy()->addDays(2 * 365)->toDateTimeString(), $user->rolechangedate?->toDateTimeString());
+        $this->assertNull($user->pending_roles_id);
     }
 
     /**

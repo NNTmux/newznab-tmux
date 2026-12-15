@@ -353,7 +353,7 @@ class ProfileController extends BasePageController
     protected function profileValidationRules(int $userId, bool $emailChanging): array
     {
         return [
-            'email' => ['nullable', 'string', 'email', 'max:255', 'unique:users,email,'.$userId, new ValidEmailDomain],
+            'email' => ['nullable', 'string', 'email', 'max:255', 'unique:users,email,'.$userId, app(ValidEmailDomain::class)],
             // A stolen session must not be able to move the account to another inbox or set a new password.
             'current_password' => ['nullable', 'required_with:password', Rule::requiredIf($emailChanging), 'current_password'],
             'password' => ['nullable', 'string', 'min:8', 'confirmed', 'regex:/^(?=.*?[A-Z])(?=.*?[a-z])(?=.*?[0-9])(?=.*?[#?!@$%^&*-]).{8,}$/'],

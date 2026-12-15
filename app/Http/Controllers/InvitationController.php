@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\InvitationException;
 use App\Models\Invitation;
 use App\Models\User;
 use App\Services\InvitationService;
@@ -13,6 +14,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
+use Throwable;
 
 class InvitationController extends BasePageController
 {
@@ -156,7 +158,7 @@ class InvitationController extends BasePageController
                 $metadata['role'] = $request->get('role');
             }
 
-            $invitation = $this->invitationService->createAndSendInvitation(
+            $this->invitationService->createAndSendInvitation(
                 $request->email,
                 (int) Auth::id(),
                 $expiryDays,
@@ -166,10 +168,8 @@ class InvitationController extends BasePageController
             return redirect()->route('invitations.index')
                 ->with('success', 'Invitation sent successfully to '.$request->email);
 
-        } catch (\Exception $e) {
-            return redirect()->back()
-                ->withInput()
-                ->with('error', $e->getMessage());
+        } catch (Throwable $exception) {
+            return back()->with('error', InvitationException::userMessage($exception))->withInput($request->only('email', 'expiry_days', 'role'));
         }
     }
 
@@ -213,22 +213,17 @@ class InvitationController extends BasePageController
             return redirect()->route('invitations.index')->with('error', 'Invitations are currently disabled.');
         }
 
+        $invitation = Invitation::findOrFail($id);
+        abort_unless($invitation->invited_by === (int) Auth::id(), 403);
+
         try {
-            $invitation = Invitation::findOrFail($id);
-
-            // Check if user owns this invitation
-            if ($invitation->invited_by !== (int) Auth::id()) {
-                abort(403, 'Unauthorized');
-            }
-
             $this->invitationService->resendInvitation($id);
 
             return redirect()->route('invitations.index')
                 ->with('success', 'Invitation resent successfully');
 
-        } catch (\Exception $e) {
-            return redirect()->back()
-                ->with('error', $e->getMessage());
+        } catch (Throwable $exception) {
+            return back()->with('error', InvitationException::userMessage($exception));
         }
     }
 
@@ -241,22 +236,17 @@ class InvitationController extends BasePageController
             return redirect()->route('invitations.index')->with('error', 'Invitations are currently disabled.');
         }
 
+        $invitation = Invitation::findOrFail($id);
+        abort_unless($invitation->invited_by === (int) Auth::id(), 403);
+
         try {
-            $invitation = Invitation::findOrFail($id);
-
-            // Check if user owns this invitation
-            if ($invitation->invited_by !== (int) Auth::id()) {
-                abort(403, 'Unauthorized');
-            }
-
             $this->invitationService->cancelInvitation($id);
 
             return redirect()->route('invitations.index')
                 ->with('success', 'Invitation cancelled successfully');
 
-        } catch (\Exception $e) {
-            return redirect()->back()
-                ->with('error', $e->getMessage());
+        } catch (Throwable $exception) {
+            return back()->with('error', InvitationException::userMessage($exception));
         }
     }
 

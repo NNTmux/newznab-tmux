@@ -39,7 +39,7 @@ class NoCacheForAuthenticatedUsers
      */
     private function shouldPreventCaching(Request $request): bool
     {
-        return Auth::check() || $request->routeIs(
+        return Auth::check() || $request->is('forgottenpassword', 'password/reset') || $request->routeIs(
             'login',
             'login.post',
             'register',
@@ -47,6 +47,13 @@ class NoCacheForAuthenticatedUsers
             'logout',
             'forgottenpassword',
             'password.request',
+            'password.reset',
+            'password.update',
+            'resetpassword',
+            'verification.verify',
+            'invitation.show',
+            'passkeys.authentication_options',
+            'passkeys.login',
             '2fa.verify',
             '2fa.post',
             '2faVerify'

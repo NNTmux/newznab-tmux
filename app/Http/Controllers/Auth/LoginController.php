@@ -14,6 +14,7 @@ use App\Support\Auth\AuthenticatesUsers;
 use App\Support\Google2FAAuthenticator;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Auth\Events\OtherDeviceLogout;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -121,7 +122,18 @@ class LoginController extends Controller
 
             $passwordBreached = $this->isPasswordBreached((string) $request->input('password'));
 
-            if ($this->userRequiresTwoFactor($user)) {
+            try {
+                $requiresTwoFactor = $this->userRequiresTwoFactor($user);
+            } catch (DecryptException) {
+                Auth::logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+                Log::error('Cannot read enabled two-factor secret.', ['user_id' => $user->id]);
+
+                return redirect()->route('login')->with('error', self::GENERIC_LOGIN_FAILURE);
+            }
+
+            if ($requiresTwoFactor) {
                 if ($this->trustedDeviceCookieIsValid($request, $user)) {
                     $authenticator = app(Google2FAAuthenticator::class);
                     $authenticator->boot($request);
@@ -263,10 +275,15 @@ class LoginController extends Controller
         $user->unsetRelation('passwordSecurity');
         $passwordSecurity = $user->passwordSecurity()->first();
 
-        return $passwordSecurity !== null
-            && $passwordSecurity->google2fa_enable === true
-            && is_string($passwordSecurity->google2fa_secret)
-            && $passwordSecurity->google2fa_secret !== '';
+        if (! $passwordSecurity?->google2fa_enable) {
+            return false;
+        }
+
+        if (blank($passwordSecurity->google2fa_secret)) {
+            throw new DecryptException('Enabled two-factor secret is missing.');
+        }
+
+        return true;
     }
 
     private function prepareTwoFactorChallenge(Request $request, User $user, bool $rememberMe, bool $passwordBreached): void

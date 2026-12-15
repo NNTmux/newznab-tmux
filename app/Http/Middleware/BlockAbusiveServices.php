@@ -295,44 +295,26 @@ class BlockAbusiveServices
      */
     protected function safeRequestUri(Request $request): string
     {
-        $query = $request->query();
-        if ($query === []) {
-            return $request->getPathInfo();
+        // Global middleware runs before routing. Never log arbitrary path segments,
+        // which can hold password-reset, verification or invitation credentials.
+        $path = $request->getPathInfo();
+        if (! preg_match('#^/api/v[12]/[a-z]+$#iD', $path)) {
+            return match ($request->segment(1)) {
+                'password', 'resetpassword', 'email', 'invitation', 'register', 'login', 'passkeys', 'rss', 'getnzb' => '/'.$request->segment(1),
+                default => '/[redacted]',
+            };
         }
 
-        $queryString = http_build_query(
-            $this->redactSensitiveQueryParameters($query),
-            '',
-            '&',
-            PHP_QUERY_RFC3986
-        );
-
-        return $queryString === ''
-            ? $request->getPathInfo()
-            : $request->getPathInfo().'?'.$queryString;
-    }
-
-    /**
-     * @param  array<string, mixed>  $parameters
-     * @return array<string, mixed>
-     */
-    protected function redactSensitiveQueryParameters(array $parameters): array
-    {
-        $redacted = [];
-
-        foreach ($parameters as $key => $value) {
+        $query = [];
+        foreach ($request->query() as $key => $value) {
             if (in_array(strtolower((string) $key), self::SENSITIVE_QUERY_PARAMETERS, true)) {
-                $redacted[$key] = '[redacted]';
-
-                continue;
+                $query[$key] = '[redacted]';
+            } elseif (in_array($key, ['t', 'id'], true) && is_string($value)) {
+                $query[$key] = $value;
             }
-
-            $redacted[$key] = is_array($value)
-                ? $this->redactSensitiveQueryParameters($value)
-                : $value;
         }
 
-        return $redacted;
+        return $query === [] ? $path : $path.'?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986);
     }
 
     /**

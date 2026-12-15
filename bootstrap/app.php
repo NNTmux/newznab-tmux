@@ -104,5 +104,6 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        $exceptions->dontFlash(['current-password', 'one_time_password', 'verify-code', 'token', 'api_token', 'apikey']);
         Integration::handles($exceptions);
     })->create();

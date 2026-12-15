@@ -17,6 +17,9 @@ class PasswordSecurity extends Model
      */
     protected $guarded = [];
 
+    /** @var list<string> */
+    protected $hidden = ['google2fa_secret'];
+
     /**
      * @return array<string, string>
      */
@@ -24,6 +27,7 @@ class PasswordSecurity extends Model
     {
         return [
             'google2fa_enable' => 'boolean',
+            'google2fa_secret' => 'encrypted',
         ];
     }
 
