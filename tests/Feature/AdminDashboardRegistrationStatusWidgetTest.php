@@ -8,18 +8,21 @@ class AdminDashboardRegistrationStatusWidgetTest extends TestCase
 {
     public function test_dashboard_blade_contains_registration_status_widget(): void
     {
-        $bladePath = resource_path('views/admin/dashboard.blade.php');
+        $html = view('partials.admin-dashboard.registration', ['dashboard' => [
+            'registrationStatus' => [
+                'effective_status_label' => 'Open',
+                'manual_status_label' => 'Closed',
+                'message' => 'Temporarily open',
+            ],
+        ]])->render();
 
-        $this->assertFileExists($bladePath);
-
-        $content = file_get_contents($bladePath);
-
-        $this->assertStringContainsString('Site Registration Status', $content);
-        $this->assertStringContainsString("route('admin.registrations.index')", $content);
-        $this->assertStringContainsString("registrationStatus['effective_status_label']", $content);
-        $this->assertStringContainsString("registrationStatus['manual_status_label']", $content);
-        $this->assertStringContainsString('$nextRegistrationPeriod', $content);
-        $this->assertStringContainsString('Manage Registrations', $content);
+        $this->assertStringContainsString('Site Registration Status', $html);
+        $this->assertStringContainsString(route('admin.registrations.index'), $html);
+        $this->assertStringContainsString('Open', $html);
+        $this->assertStringContainsString('Closed', $html);
+        $this->assertStringContainsString('Temporarily open', $html);
+        $this->assertStringContainsString('registration.periodDates', $html);
+        $this->assertStringContainsString('Manage Registrations', $html);
     }
 
     public function test_dashboard_controller_provides_registration_widget_data(): void
@@ -44,8 +47,7 @@ class AdminDashboardRegistrationStatusWidgetTest extends TestCase
 
         // Controller passes the snapshot fields through to the Blade view
         // and the JSON endpoint consumed by the auto-refresh JS.
-        $this->assertStringContainsString("'registrationStatus' => \$payload['registrationStatus']", $controllerContent);
-        $this->assertStringContainsString("'nextRegistrationPeriod' => \$payload['nextRegistrationPeriod']", $controllerContent);
+        $this->assertStringContainsString("'nextRegistrationPeriod' => \$serializePeriod(\$payload['nextRegistrationPeriod'])", $controllerContent);
         $this->assertStringContainsString("'registrationStatus' => \$registrationPayload", $controllerContent);
     }
 }

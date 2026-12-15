@@ -14,17 +14,12 @@ use App\Models\UserActivity;
 use App\Services\Admin\PaymentStatsReport;
 use Illuminate\Support\Facades\Cache;
 
-/**
- * Builds (and caches) the entire admin dashboard payload in a single
- * Cache::flexible() entry with deferred rebuilding during the stale window.
- *
- * - Fresh window: 900s
- * - Stale grace period: 60s (expires after 960s total)
- * - Warmed every fifteen minutes by `admin:warm-dashboard`.
- */
+/** Health checks invalidate their own caches every minute, independently of statistics. */
 class AdminDashboardSnapshotService
 {
-    public const CACHE_KEY = 'admin:dashboard:snapshot:v3';
+    public const CACHE_KEY = 'admin:dashboard:snapshot:v4';
+
+    private const METRICS_KEY = 'admin:dashboard:metrics:v1';
 
     /**
      * @var array{0: int, 1: int}
@@ -39,34 +34,53 @@ class AdminDashboardSnapshotService
         private readonly PaymentStatsReport $paymentStatsReport,
     ) {}
 
-    /**
-     * Returns the cached dashboard snapshot, building it on first miss.
-     *
-     * @return array<string, mixed>
-     */
-    public function get(): array
+    /** @return array<string, mixed> */
+    public function get(bool $includeMetrics = true): array
     {
-        return Cache::flexible(self::CACHE_KEY, self::CACHE_TTL, fn (): array => $this->build());
+        return $this->statistics($includeMetrics) + $this->health();
     }
 
-    /**
-     * Forcibly rebuild and re-cache the snapshot. Used by the warmer command
-     * and by admin actions that want immediate freshness.
-     *
-     * @return array<string, mixed>
-     */
-    public function warm(): array
+    /** @return array<string, mixed> */
+    public function statistics(bool $includeMetrics = true): array
     {
-        $payload = $this->build();
-        // Re-prime both the value and the SWR control key used by Cache::flexible().
-        Cache::forget(self::CACHE_KEY);
+        $data = Cache::flexible(self::CACHE_KEY, self::CACHE_TTL, $this->build(...));
+        if ($includeMetrics) {
+            $data['systemMetrics'] = Cache::flexible(self::METRICS_KEY, self::CACHE_TTL, $this->buildSystemMetrics(...));
+        }
 
-        return Cache::flexible(self::CACHE_KEY, self::CACHE_TTL, static fn (): array => $payload);
+        return $data;
+    }
+
+    /** @return array<string, mixed> */
+    public function health(): array
+    {
+        return [
+            'serviceStatuses' => $this->siteStatusService->getEnabledServices(),
+            'activeIncidents' => $this->siteStatusService->getActiveIncidents(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function warm(bool $includeMetrics = true): array
+    {
+        // Build before replacing the existing flexible entries so readers can still use them.
+        $data = $this->build();
+        $metrics = $includeMetrics ? $this->buildSystemMetrics() : null;
+        Cache::forget(self::CACHE_KEY);
+        Cache::flexible(self::CACHE_KEY, self::CACHE_TTL, static fn (): array => $data);
+        if ($metrics !== null) {
+            Cache::forget(self::METRICS_KEY);
+            Cache::flexible(self::METRICS_KEY, self::CACHE_TTL, static fn (): array => $metrics);
+            $data['systemMetrics'] = $metrics;
+        }
+
+        return $data;
     }
 
     public function forget(): void
     {
         Cache::forget(self::CACHE_KEY);
+        Cache::forget(self::METRICS_KEY);
     }
 
     /**
@@ -80,16 +94,15 @@ class AdminDashboardSnapshotService
             ? $this->registrationStatusService->getNextUpcomingPeriod($now)
             : null;
 
+        $stats = $this->buildStats();
+
         return [
             'generated_at' => $now->toIso8601String(),
-            'stats' => $this->buildStats(),
-            'userStats' => $this->buildUserStats(),
-            'systemMetrics' => $this->buildSystemMetrics(),
+            'stats' => $stats,
+            'userStats' => $this->buildUserStats($stats['users']),
             'recent_activity' => $this->buildRecentActivity(),
             'recent_payments' => $this->buildRecentPayments(),
             'payment_stats' => $this->paymentStatsReport->dashboardStats($now->toImmutable()),
-            'serviceStatuses' => $this->siteStatusService->getEnabledServices(),
-            'activeIncidents' => $this->siteStatusService->getActiveIncidents(),
             'registrationStatus' => $registrationStatus,
             'nextRegistrationPeriod' => $nextRegistrationPeriod,
         ];
@@ -146,15 +159,12 @@ class AdminDashboardSnapshotService
     /**
      * @return array<string, mixed>
      */
-    private function buildUserStats(): array
+    private function buildUserStats(int $activeUsers): array
     {
-        return [
+        return $this->userStatsService->dashboardActivity($activeUsers) + [
             'users_by_role' => $this->userStatsService->getUsersByRole(),
-            'downloads_per_hour' => $this->userStatsService->getDownloadsPerHour(168),
             'downloads_per_minute' => $this->userStatsService->getDownloadsPerMinute(60),
-            'api_hits_per_hour' => $this->userStatsService->getApiHitsPerHour(168),
             'api_hits_per_minute' => $this->userStatsService->getApiHitsPerMinute(60),
-            'summary' => $this->userStatsService->getSummaryStats(),
             'top_downloaders' => $this->userStatsService->getTopDownloaders(5),
         ];
     }

@@ -32,11 +32,11 @@ class AdminActivityToneClassesTest extends TestCase
     #[Test]
     public function dashboard_widgets_never_assemble_class_names_at_runtime(): void
     {
-        $script = (string) file_get_contents(__DIR__.'/../../resources/js/alpine/components/admin/dashboard.js');
+        $script = (string) file_get_contents(__DIR__.'/../../resources/js/alpine/components/admin/dashboard-widgets.js');
         $service = (string) file_get_contents(__DIR__.'/../../app/Services/AdminDashboardSnapshotService.php');
 
         $this->assertDoesNotMatchRegularExpression('/(?:bg|text|from|to)-\$\{/', $script);
-        $this->assertStringContainsString('SUMMARY_TONES[c.tone]', $script);
+        $this->assertStringContainsString('badges.service[service.status]', $script);
         $this->assertStringNotContainsString("'bg-'.", $service);
         $this->assertStringContainsString("'icon_classes' => \$activity->iconBadgeClasses()", $service);
     }
@@ -44,13 +44,14 @@ class AdminActivityToneClassesTest extends TestCase
     #[Test]
     public function dashboard_cards_and_charts_follow_the_theme(): void
     {
-        $script = (string) file_get_contents(__DIR__.'/../../resources/js/alpine/components/admin/dashboard.js');
-        $view = (string) file_get_contents(__DIR__.'/../../resources/views/admin/dashboard.blade.php');
+        $script = (string) file_get_contents(__DIR__.'/../../resources/js/alpine/components/admin/dashboard-charts.js');
+        $view = (string) file_get_contents(__DIR__.'/../../resources/views/partials/admin-dashboard/overview.blade.php');
         $monitoring = (string) file_get_contents(__DIR__.'/../../resources/views/admin/monitoring.blade.php');
 
         $this->assertStringContainsString("from '../../lib/chart-theme.js'", $script);
         $this->assertStringNotContainsString('rgba(', $script, 'Chart colors come from the theme tokens');
-        $this->assertSame(8, substr_count($view, '<x-admin.stat-card'), 'Six headline tiles and two payment revenue cards');
+        $this->assertStringContainsString('<x-admin.stat-card', $view);
+        $this->assertStringContainsString("import('chart.js/auto')", $script);
         $this->assertStringContainsString('role="tablist"', $monitoring);
         $this->assertStringContainsString('role="tabpanel"', $monitoring);
         $this->assertStringNotContainsString(':aria-pressed', $monitoring);

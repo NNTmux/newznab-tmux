@@ -235,18 +235,6 @@ parameters:
 			path: app/Facades/Search.php
 
 		-
-			message: '#^Unable to resolve the template type TKey in call to function collect$#'
-			identifier: argument.templateType
-			count: 2
-			path: app/Http/Controllers/Admin/AdminPageController.php
-
-		-
-			message: '#^Unable to resolve the template type TValue in call to function collect$#'
-			identifier: argument.templateType
-			count: 2
-			path: app/Http/Controllers/Admin/AdminPageController.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
 			count: 1
@@ -398,12 +386,6 @@ parameters:
 
 		-
 			message: '#^Method App\\Models\\UserActivityStat\:\:getDownloadsPerDay\(\) should return array\<string, mixed\> but returns list\<array\<string, int\|string\>\>\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Models/UserActivityStat.php
-
-		-
-			message: '#^Method App\\Models\\UserActivityStat\:\:getDownloadsPerHour\(\) should return array\<string, mixed\> but returns list\<array\<string, mixed\>\>\.$#'
 			identifier: return.type
 			count: 1
 			path: app/Models/UserActivityStat.php
@@ -882,30 +864,6 @@ parameters:
 			identifier: return.phpDocType
 			count: 1
 			path: app/Services/SteamService.php
-
-		-
-			message: '#^Method App\\Services\\SystemMetricsService\:\:fillMissingHours\(\) should return list\<array\<string, float\|string\>\> but returns non\-empty\-array\<string, mixed\>\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Services/SystemMetricsService.php
-
-		-
-			message: '#^Method App\\Services\\SystemMetricsService\:\:getHourlyMetrics\(\) should return array\<string, mixed\> but returns list\<array\<string, float\|string\>\>\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Services/SystemMetricsService.php
-
-		-
-			message: '#^Method App\\Services\\UserStatsService\:\:getApiHitsPerMinute\(\) should return array\<string, mixed\> but returns list\<array\<string, int\|string\>\>\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Services/UserStatsService.php
-
-		-
-			message: '#^Method App\\Services\\UserStatsService\:\:getDownloadsPerMinute\(\) should return array\<string, mixed\> but returns list\<array\<string, int\|string\>\>\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Services/UserStatsService.php
 
 		-
 			message: '#^Method App\\Services\\XrefService\:\:extractTokens\(\) should return array\<string, mixed\> but returns list\<string\>\.$#'

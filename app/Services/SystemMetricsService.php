@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\SystemMetric;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class SystemMetricsService
@@ -34,112 +35,50 @@ class SystemMetricsService
         ]);
     }
 
-    /**
-     * Get historical metrics grouped by hour for the last N hours
-     *
-     * @return array<string, mixed>
-     */
+    /** @return list<array{time: string, value: float}> */
     public function getHourlyMetrics(string $type, int $hours = 24): array
     {
-        $startDate = now()->subHours($hours);
-
-        $metrics = SystemMetric::where('metric_type', $type)
-            ->where('recorded_at', '>=', $startDate)
-            ->orderBy('recorded_at')
-            ->get();
-
-        // Group by hour and calculate average
-        $hourlyData = [];
-        foreach ($metrics as $metric) {
-            $hourKey = $metric->recorded_at->format('Y-m-d H:00');
-            $hourLabel = $metric->recorded_at->format('H:i');
-
-            if (! isset($hourlyData[$hourKey])) {
-                $hourlyData[$hourKey] = [
-                    'time' => $hourLabel,
-                    'values' => [],
-                ];
+        $series = $this->averages($type, now()->subHours($hours), true);
+        if ($series === []) {
+            for ($i = $hours - 1; $i >= 0; $i--) {
+                $series[] = ['time' => now()->subHours($i)->format('H:i'), 'value' => 0.0];
             }
-            $hourlyData[$hourKey]['values'][] = $metric->value;
         }
 
-        // Calculate averages
-        $result = [];
-        foreach ($hourlyData as $data) {
-            $result[] = [
-                'time' => $data['time'],
-                'value' => round(array_sum($data['values']) / count($data['values']), 2),
-            ];
-        }
-
-        // Fill missing hours with null or last known value
-        return $this->fillMissingHours($result, $hours); // @phpstan-ignore argument.type
+        return $series;
     }
 
-    /**
-     * Get historical metrics grouped by day for the last N days
-     *
-     * @return list<array<string, float|string>>
-     */
+    /** @return list<array{time: string, value: float}> */
     public function getDailyMetrics(string $type, int $days = 30): array
     {
-        $startDate = now()->subDays($days);
-
-        $metrics = SystemMetric::where('metric_type', $type)
-            ->where('recorded_at', '>=', $startDate)
-            ->orderBy('recorded_at')
-            ->get();
-
-        // Group by day and calculate average
-        $dailyData = [];
-        foreach ($metrics as $metric) {
-            $dayKey = $metric->recorded_at->format('Y-m-d');
-            $dayLabel = $metric->recorded_at->format('M d');
-
-            if (! isset($dailyData[$dayKey])) {
-                $dailyData[$dayKey] = [
-                    'time' => $dayLabel,
-                    'values' => [],
-                ];
-            }
-            $dailyData[$dayKey]['values'][] = $metric->value;
-        }
-
-        // Calculate averages
-        $result = [];
-        foreach ($dailyData as $data) {
-            $result[] = [
-                'time' => $data['time'],
-                'value' => round(array_sum($data['values']) / count($data['values']), 2),
-            ];
-        }
-
-        return $result;
+        return $this->averages($type, now()->subDays($days), false);
     }
 
     /**
-     * Fill missing hours with previous value or 0
+     * Return one row per bucket instead of hydrating every five-minute sample.
+     * The first sample still determines the label of a partially filled hour.
      *
-     * @param  array<string, mixed>  $data
-     * @return list<array<string, float|string>>
+     * @return list<array{time: string, value: float}>
      */
-    protected function fillMissingHours(array $data, int $hours): array
+    private function averages(string $type, \DateTimeInterface $since, bool $hourly): array
     {
-        if (empty($data)) {
-            // Generate empty data points for all hours
-            $result = [];
-            for ($i = $hours - 1; $i >= 0; $i--) {
-                $time = now()->subHours($i);
-                $result[] = [
-                    'time' => $time->format('H:i'),
-                    'value' => 0,
-                ];
-            }
+        $bucket = $hourly
+            ? (DB::connection()->getDriverName() === 'sqlite'
+                ? "strftime('%Y-%m-%d %H', recorded_at)"
+                : "DATE_FORMAT(recorded_at, '%Y-%m-%d %H')")
+            : 'DATE(recorded_at)';
 
-            return $result;
-        }
-
-        return $data;
+        return SystemMetric::query()
+            ->where('metric_type', $type)
+            ->where('recorded_at', '>=', $since)
+            ->selectRaw('MIN(recorded_at) AS recorded_at, AVG(value) AS value')
+            ->groupByRaw($bucket)
+            ->orderByRaw('MIN(recorded_at)')
+            ->get()
+            ->map(static fn (SystemMetric $metric): array => [
+                'time' => $metric->recorded_at->format($hourly ? 'H:i' : 'M d'),
+                'value' => round($metric->value, 2),
+            ])->all();
     }
 
     /**

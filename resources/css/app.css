@@ -1203,39 +1203,130 @@ dialog.app-modal::backdrop {
     background-image: linear-gradient(180deg, color-mix(in srgb, var(--ui-popover) 94%, white), var(--ui-popover));
 }
 
-.admin-dashboard-page__hero {
+/* Dashboard grids follow the available space when the navigation rail changes width. */
+.admin-dashboard-page {
+    container-type: inline-size;
+    color: var(--ui-fg);
+}
+
+.dashboard-panel {
+    @apply min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-sm sm:p-5;
+    container-type: inline-size;
+}
+
+.dashboard-heading {
+    @apply mb-3 flex flex-wrap items-center gap-x-3 gap-y-2;
+}
+
+.dashboard-heading h2 {
+    @apply flex items-center gap-2 text-base font-semibold tracking-tight;
+}
+
+.dashboard-heading h2 i {
+    @apply text-link;
+}
+
+.dashboard-link {
+    @apply inline-flex items-center gap-2 rounded text-sm font-semibold text-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2;
+}
+
+.dashboard-services {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+
+@container (42rem <= width < 87rem) {
+    .dashboard-services:has(> li:nth-of-type(6):last-child) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.dashboard-badge {
+    @apply inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold;
+}
+
+.dashboard-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dashboard-overview .admin-stat-card {
+    @apply h-full p-3 sm:p-4;
+    background-image: none;
+}
+
+.dashboard-overview [data-stat] {
+    @apply wrap-anywhere text-xl font-semibold;
+}
+
+.dashboard-overview .admin-stat-card > div:first-child {
+    gap: 0.5rem;
+}
+
+.dashboard-overview .admin-stat-card > div:first-child > div:last-child {
+    @apply hidden size-9 shrink-0;
+}
+
+.dashboard-overview i.text-xl {
+    font-size: 1rem;
+}
+
+@container (width < 20rem) {
+    .dashboard-overview { grid-template-columns: 1fr; }
+}
+
+@container (width >= 36rem) {
+    .dashboard-overview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dashboard-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (width >= 44rem) {
+    .dashboard-overview [data-stat] { font-size: 1.5rem; }
+    .dashboard-overview .admin-stat-card > div:first-child > div:last-child { display: flex; }
+}
+
+@container (width >= 54rem) {
+    .dashboard-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dashboard-resources { grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr); }
+}
+
+@container (width >= 88rem) {
+    .dashboard-overview { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+.dashboard-switch {
+    @apply inline-flex rounded-xl bg-surface-sunken p-1;
+}
+
+.dashboard-switch button {
+    @apply min-h-8 rounded-lg px-3 text-xs font-semibold text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1;
+}
+
+.dashboard-switch button[aria-pressed="true"] {
+    @apply bg-surface text-link shadow-sm;
+}
+
+.dashboard-chart {
     position: relative;
-    overflow: hidden;
-    background-image:
-        radial-gradient(circle at 92% 20%, color-mix(in srgb, var(--color-primary-400) 18%, transparent), transparent 16rem),
-        linear-gradient(125deg, color-mix(in srgb, var(--color-primary-50) 78%, white), var(--ui-surface) 62%);
+    height: 12rem;
 }
 
-.dark .admin-dashboard-page__hero {
-    background-image:
-        radial-gradient(circle at 92% 20%, color-mix(in srgb, var(--color-primary-500) 16%, transparent), transparent 18rem),
-        linear-gradient(125deg, color-mix(in srgb, var(--color-primary-950) 38%, var(--ui-surface)), var(--ui-surface) 62%);
+.dashboard-panel table {
+    @apply w-full text-left text-sm tabular-nums;
 }
 
-.admin-dashboard-page__stats-grid > div,
-.admin-dashboard-page [data-widget] {
-    border-color: var(--ui-border);
-    border-radius: 1rem;
-    background-color: var(--ui-surface) !important;
-    box-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 10px 30px rgb(15 23 42 / 0.04);
+.dashboard-panel table :is(th, td) {
+    @apply px-2 py-2.5;
 }
 
-.dark .admin-dashboard-page__stats-grid > div,
-.dark .admin-dashboard-page [data-widget] {
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.18), 0 12px 32px rgb(0 0 0 / 0.12);
+.dashboard-panel thead {
+    @apply bg-surface-sunken;
 }
 
-.admin-dashboard-page__stats-grid > div {
-    background-image: linear-gradient(145deg, color-mix(in srgb, var(--color-primary-50) 36%, transparent), transparent 58%);
+.dashboard-panel tbody tr {
+    @apply border-b border-line last:border-0 hover:bg-surface-hover;
 }
 
-.dark .admin-dashboard-page__stats-grid > div {
-    background-image: linear-gradient(145deg, color-mix(in srgb, var(--color-primary-950) 20%, transparent), transparent 58%);
+.dashboard-empty {
+    @apply py-6 text-center text-sm text-fg-muted;
 }
 
 /* Sidebar navigation links (x-nav-link); the active state is the aria-current rule below. */

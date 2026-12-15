@@ -191,88 +191,51 @@ class UserActivityStat extends Model
         );
     }
 
-    /**
-     * Get download stats per hour for the last N hours
-     *
-     * @return array<string, mixed>
-     */
+    /** @return list<array{time: string, count: int}> */
     public static function getDownloadsPerHour(int $hours = 168): array
     {
-        $startHour = Carbon::now()->subHours($hours - 1)->startOfHour()->format('Y-m-d H:00:00');
-
-        $stats = DB::table('user_activity_stats_hourly')
-            ->select('stat_hour', 'downloads_count')
-            ->where('stat_hour', '>=', $startHour)
-            ->orderBy('stat_hour', 'asc')
-            ->get()
-            ->keyBy('stat_hour');
-
-        // Fill in missing hours with zero counts
-        $result = [];
-        for ($i = $hours - 1; $i >= 0; $i--) {
-            $time = Carbon::now()->subHours($i)->startOfHour();
-            $hourKey = $time->format('Y-m-d H:00:00');
-            $stat = $stats->get($hourKey);
-
-            // Format label based on how recent the hour is
-            $now = Carbon::now();
-            if ($time->isToday()) {
-                $label = $time->format('H:i');
-            } elseif ($time->isYesterday()) {
-                $label = 'Yesterday '.$time->format('H:i');
-            } elseif ($time->diffInDays($now) < 7) {
-                $label = $time->format('D H:i');
-            } else {
-                $label = $time->format('M d H:i');
-            }
-
-            $result[] = [
-                'time' => $label,
-                'count' => $stat ? $stat->downloads_count : 0,
-            ];
-        }
-
-        return $result;
+        return array_map(static fn (array $row): array => [
+            'time' => $row['time'], 'count' => $row['downloads'],
+        ], self::hourlySeries(Carbon::now()->startOfHour(), $hours));
     }
 
-    /**
-     * Get API hits stats per hour for the last N hours
-     *
-     * @return list<array<string, mixed>>
-     */
+    /** @return list<array{time: string, count: int}> */
     public static function getApiHitsPerHour(int $hours = 168): array
     {
-        $startHour = Carbon::now()->subHours($hours - 1)->startOfHour()->format('Y-m-d H:00:00');
+        return array_map(static fn (array $row): array => [
+            'time' => $row['time'], 'count' => $row['api_hits'],
+        ], self::hourlySeries(Carbon::now()->startOfHour(), $hours));
+    }
 
+    /** @return list<array{hour: string, time: string, downloads: int, api_hits: int}> */
+    public static function hourlySeries(Carbon $currentHour, int $hours): array
+    {
+        // stat_hour is a local DATETIME with one row per wall-clock hour. Stepping a
+        // zoned clock across the autumn transition would count the same row twice.
+        $currentHour = $currentHour->copy()->shiftTimezone('UTC');
+        $yesterday = $currentHour->copy()->subDay();
         $stats = DB::table('user_activity_stats_hourly')
-            ->select('stat_hour', 'api_hits_count')
-            ->where('stat_hour', '>=', $startHour)
-            ->orderBy('stat_hour', 'asc')
+            ->select('stat_hour', 'downloads_count', 'api_hits_count')
+            ->whereBetween('stat_hour', [$currentHour->copy()->subHours($hours - 1), $currentHour])
             ->get()
             ->keyBy('stat_hour');
 
-        // Fill in missing hours with zero counts
         $result = [];
         for ($i = $hours - 1; $i >= 0; $i--) {
-            $time = Carbon::now()->subHours($i)->startOfHour();
-            $hourKey = $time->format('Y-m-d H:00:00');
-            $stat = $stats->get($hourKey);
-
-            // Format label based on how recent the hour is
-            $now = Carbon::now();
-            if ($time->isToday()) {
-                $label = $time->format('H:i');
-            } elseif ($time->isYesterday()) {
-                $label = 'Yesterday '.$time->format('H:i');
-            } elseif ($time->diffInDays($now) < 7) {
-                $label = $time->format('D H:i');
-            } else {
-                $label = $time->format('M d H:i');
-            }
-
+            $time = $currentHour->copy()->subHours($i);
+            $hour = $time->format('Y-m-d H:00:00');
+            $stat = $stats->get($hour);
+            $label = match (true) {
+                $time->isSameDay($currentHour) => $time->format('H:i'),
+                $time->isSameDay($yesterday) => 'Yesterday '.$time->format('H:i'),
+                $time->diffInDays($currentHour) < 7 => $time->format('D H:i'),
+                default => $time->format('M d H:i'),
+            };
             $result[] = [
+                'hour' => $hour,
                 'time' => $label,
-                'count' => $stat ? $stat->api_hits_count : 0,
+                'downloads' => (int) ($stat->downloads_count ?? 0),
+                'api_hits' => (int) ($stat->api_hits_count ?? 0),
             ];
         }
 

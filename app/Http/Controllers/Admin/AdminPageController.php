@@ -7,77 +7,60 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\BasePageController;
 use App\Services\AdminDashboardSnapshotService;
 use App\Services\Monitoring\GrafanaEmbedService;
-use App\Services\RegistrationStatusService;
-use App\Services\SiteStatusService;
 use App\Services\SystemMetricsService;
 use App\Services\UserStatsService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
+use Illuminate\View\View;
 
 class AdminPageController extends BasePageController
 {
-    protected UserStatsService $userStatsService;
-
-    protected SystemMetricsService $systemMetricsService;
-
-    protected RegistrationStatusService $registrationStatusService;
-
-    protected SiteStatusService $siteStatusService;
-
-    protected AdminDashboardSnapshotService $snapshot;
-
     public function __construct(
-        UserStatsService $userStatsService,
-        SystemMetricsService $systemMetricsService,
-        RegistrationStatusService $registrationStatusService,
-        SiteStatusService $siteStatusService,
-        AdminDashboardSnapshotService $snapshot,
+        private readonly UserStatsService $userStatsService,
+        private readonly SystemMetricsService $systemMetricsService,
+        private readonly AdminDashboardSnapshotService $snapshot,
     ) {
         parent::__construct();
-        $this->userStatsService = $userStatsService;
-        $this->systemMetricsService = $systemMetricsService;
-        $this->registrationStatusService = $registrationStatusService;
-        $this->siteStatusService = $siteStatusService;
-        $this->snapshot = $snapshot;
     }
 
-    /**
-     * @throws \Exception
-     */
-    public function index(GrafanaEmbedService $grafana): mixed
+    public function index(GrafanaEmbedService $grafana): View
     {
         $this->setAdminPrefs();
 
-        $payload = $this->snapshot->get();
+        $panels = $grafana->dashboardPanels();
+        $dashboard = $this->dashboardPayload($this->snapshot->get($panels === []), true);
 
         return view('admin.dashboard', array_merge($this->viewData, [
-            'meta_title' => 'Admin Home',
-            'meta_description' => 'Admin home page',
-            // Lightweight data is rendered server-side; heavy widgets fetch on mount.
-            'stats' => $payload['stats'],
-            'dashboardLastRefreshedAt' => Carbon::parse($payload['generated_at'])->format('H:i:s'),
-            'registrationStatus' => $payload['registrationStatus'],
-            'nextRegistrationPeriod' => $payload['nextRegistrationPeriod'],
-            'hasRecentPayments' => ! empty($payload['recent_payments']),
-            'paymentStats' => $payload['payment_stats'] ?? null,
-            // Grafana panels replace the Chart.js CPU/RAM history when monitoring is set up.
-            'grafanaPanels' => $grafana->dashboardPanels(),
+            'meta_title' => 'Admin Dashboard',
+            'meta_description' => 'Index health, users, releases and site activity',
+            'dashboard' => $dashboard,
+            'grafanaPanels' => $panels,
             'grafanaTokenUrl' => $grafana->tokenUrl(),
         ]));
     }
 
-    /**
-     * JSON payload consumed by the dashboard's deferred widgets (User Statistics,
-     * System Resources history, Recent Activity, Site Status) and by the
-     * client-side auto-refresh which also re-renders the headline stat tiles
-     * and the registration status panel from this payload. Reads from the
-     * same snapshot cache the index uses, so the warmer keeps it hot.
-     */
+    /** Keep the original full response for callers that do not request a section. */
     public function getDashboardData(): JsonResponse
     {
-        $payload = $this->snapshot->get();
+        $section = request()->query('section');
+        if ($section === 'health') {
+            return response()->json(['success' => true] + $this->healthPayload($this->snapshot->health()));
+        }
 
-        $serviceStatuses = collect($payload['serviceStatuses'])->map(static fn ($svc) => [
+        $compact = $section === 'dashboard';
+        $includeMetrics = ! $compact || app(GrafanaEmbedService::class)->dashboardPanels() === [];
+
+        return response()->json($this->dashboardPayload($this->snapshot->get($includeMetrics), $compact));
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function healthPayload(array $payload): array
+    {
+        $serviceStatuses = $payload['serviceStatuses']->map(static fn ($svc) => [
             'name' => $svc->name,
             'slug' => $svc->slug,
             'check_type' => $svc->check_type,
@@ -86,7 +69,7 @@ class AdminPageController extends BasePageController
             'uptime_percentage' => (float) $svc->uptime_percentage,
         ])->values();
 
-        $activeIncidents = collect($payload['activeIncidents'])->map(static fn ($incident) => [
+        $activeIncidents = $payload['activeIncidents']->map(static fn ($incident) => [
             'id' => $incident->id,
             'title' => $incident->title,
             'impact' => $incident->impact->value,
@@ -97,6 +80,20 @@ class AdminPageController extends BasePageController
             'services' => $incident->services->pluck('name')->all(),
         ])->values();
 
+        return [
+            'serviceStatuses' => $serviceStatuses->all(),
+            'activeIncidents' => $activeIncidents->all(),
+        ];
+    }
+
+    /**
+     * Share the same presentation data across the initial HTML and subsequent refreshes.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function dashboardPayload(array $payload, bool $compact): array
+    {
         $recentActivity = array_map(static fn ($activity): array => [
             'type' => $activity->type,
             'message' => $activity->message,
@@ -107,6 +104,20 @@ class AdminPageController extends BasePageController
             'username' => $activity->username,
             'metadata' => $activity->metadata,
         ], $payload['recent_activity']);
+
+        $payments = $payload['recent_payments'] ?? [];
+        if ($compact) {
+            $payments = array_map(static fn (array $payment): array => Arr::only($payment, [
+                'id', 'username', 'item_description', 'invoice_amount', 'coin', 'invoice_state', 'created_at_formatted',
+            ]), $payments);
+            $recentActivity = array_map(static fn (array $activity): array => Arr::only($activity, [
+                'type', 'message', 'icon', 'icon_classes', 'created_at_human',
+            ]) + [
+                'metadata' => $activity['type'] === 'deleted'
+                    ? Arr::only((array) $activity['metadata'], ['deleted_by', 'permanent'])
+                    : [],
+            ], $recentActivity);
+        }
 
         $registrationStatus = $payload['registrationStatus'];
         $serializePeriod = static fn ($period): ?array => $period === null ? null : [
@@ -129,7 +140,7 @@ class AdminPageController extends BasePageController
         $generatedAt = $payload['generated_at'] ?? now()->toIso8601String();
         $generatedAtCarbon = Carbon::parse($generatedAt);
 
-        return response()->json([
+        return $this->healthPayload($payload) + [
             'success' => true,
             'generated_at' => $generatedAt,
             'generated_at_time' => $generatedAtCarbon->format('H:i:s'),
@@ -137,18 +148,16 @@ class AdminPageController extends BasePageController
             'registrationStatus' => $registrationPayload,
             'nextRegistrationPeriod' => $serializePeriod($payload['nextRegistrationPeriod']),
             'userStats' => $payload['userStats'],
-            'systemMetrics' => $payload['systemMetrics'],
+            'systemMetrics' => $payload['systemMetrics'] ?? null,
             'recent_activity' => $recentActivity,
-            'recent_payments' => $payload['recent_payments'] ?? [],
+            'recent_payments' => $payments,
             'payment_stats' => $payload['payment_stats'] ?? null,
-            'serviceStatuses' => $serviceStatuses,
-            'activeIncidents' => $activeIncidents,
-        ]);
+        ];
     }
 
     public function getRecentActivity(): JsonResponse
     {
-        $payload = $this->snapshot->get();
+        $payload = $this->snapshot->statistics(false);
 
         $activities = array_map(static fn ($activity): array => [
             'type' => $activity->type,

@@ -62,7 +62,7 @@ class DeletedUsersByColumnTest extends TestCase
      */
     public function test_dashboard_activity_log_shows_deleted_by(): void
     {
-        $scriptPath = __DIR__.'/../../../resources/js/alpine/components/admin/dashboard.js';
+        $scriptPath = __DIR__.'/../../../resources/js/alpine/components/admin/dashboard-widgets.js';
 
         $this->assertFileExists($scriptPath);
 

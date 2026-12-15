@@ -11,17 +11,15 @@ class AdminDashboardReportedReleasesTest extends TestCase
      */
     public function test_dashboard_blade_contains_reported_releases_widget(): void
     {
-        $bladePath = resource_path('views/admin/dashboard.blade.php');
-
-        $this->assertFileExists($bladePath);
-
-        $content = file_get_contents($bladePath);
-
-        // Check that the blade file contains the reported releases widget
+        $content = view('partials.admin-dashboard.overview', ['dashboard' => ['stats' => [
+            'releases' => 100, 'releases_today' => 2, 'users' => 10, 'users_today' => 1, 'active_groups' => 1,
+            'groups' => 2, 'failed' => 0, 'reported' => 1234, 'soft_deleted_users' => 3, 'permanently_deleted_users' => 5,
+        ]]])->render();
         $this->assertStringContainsString('Reported Releases', $content);
-        $this->assertStringContainsString("stats['reported']", $content);
-        $this->assertStringContainsString('/admin/release-reports', $content);
+        $this->assertStringContainsString('1,234', $content);
+        $this->assertStringContainsString(route('admin.release-reports'), $content);
         $this->assertStringContainsString('View reports', $content);
+        $this->assertSame(6, substr_count($content, 'data-stat='));
     }
 
     /**

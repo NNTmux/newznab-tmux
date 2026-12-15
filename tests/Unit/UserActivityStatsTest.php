@@ -107,6 +107,36 @@ final class UserActivityStatsTest extends TestCase
         $this->assertSame(2, $perMinute[59]['count']);
     }
 
+    public function test_dashboard_reads_closed_hours_once_and_replaces_the_live_hour_for_both_windows(): void
+    {
+        $this->insertHourly('2026-07-13 23:00:00', 100, 200);
+        $this->insertHourly('2026-07-14 00:00:00', 3, 6);
+        $this->insertHourly('2026-07-20 00:00:00', 2, 4);
+        $this->insertHourly('2026-07-20 14:00:00', 999, 999);
+        DB::table('user_downloads')->insert(['users_id' => 1, 'timestamp' => '2026-07-20 14:00:00']);
+        DB::enableQueryLog();
+        $data = (new UserStatsService)->dashboardActivity(42);
+        $this->assertCount(3, DB::getQueryLog());
+        $this->assertSame([
+            'total_users' => 42, 'downloads_today' => 3, 'downloads_week' => 6,
+            'api_hits_today' => 4, 'api_hits_week' => 10,
+        ], $data['summary']);
+        $this->assertCount(168, $data['downloads_per_hour']);
+        $this->assertSame(106, array_sum(array_column($data['downloads_per_hour'], 'count')));
+        $this->assertSame(0, $data['api_hits_per_hour'][167]['count']);
+        $this->assertSame(1, $data['downloads_per_hour'][167]['count']);
+    }
+
+    public function test_hourly_rollup_is_not_counted_twice_when_clocks_go_back(): void
+    {
+        $this->insertHourly('2026-10-25 02:00:00', 7, 13);
+        $hours = UserActivityStat::hourlySeries(Carbon::parse('2026-10-25 04:00', 'Europe/Belgrade'), 5);
+
+        $this->assertSame(['00:00', '01:00', '02:00', '03:00', '04:00'], array_column($hours, 'time'));
+        $this->assertSame(7, array_sum(array_column($hours, 'downloads')));
+        $this->assertSame(13, array_sum(array_column($hours, 'api_hits')));
+    }
+
     public function test_daily_rollup_remains_stable_after_raw_rows_are_pruned(): void
     {
         $this->insertHourly('2026-07-19 01:00:00', 2, 3);

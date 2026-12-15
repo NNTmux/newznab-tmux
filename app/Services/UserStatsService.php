@@ -9,6 +9,7 @@ use App\Models\UserActivityStat;
 use App\Models\UserDownload;
 use App\Models\UserRequest;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 class UserStatsService
@@ -73,37 +74,10 @@ class UserStatsService
         return $result;
     }
 
-    /**
-     * Get downloads per minute for the last N minutes
-     *
-     * @return array<string, mixed>
-     */
+    /** @return list<array{time: string, count: int}> */
     public function getDownloadsPerMinute(int $minutes = 60): array
     {
-        $startTime = Carbon::now()->subMinutes($minutes);
-        $minuteExpression = $this->minuteBucketExpression();
-
-        $downloads = UserDownload::query()
-            ->selectRaw($minuteExpression.' as minute, COUNT(*) as count')
-            ->where('timestamp', '>=', $startTime)
-            ->groupByRaw($minuteExpression)
-            ->orderBy('minute', 'asc')
-            ->get()
-            ->keyBy('minute');
-
-        // Fill in missing minutes with zero counts (O(n) instead of firstWhere O(n^2))
-        $result = [];
-        for ($i = $minutes - 1; $i >= 0; $i--) {
-            $time = Carbon::now()->subMinutes($i);
-            $minuteKey = $time->format('Y-m-d H:i:00');
-            $found = $downloads->get($minuteKey);
-            $result[] = [
-                'time' => $time->format('H:i'),
-                'count' => $found ? (int) $found->count : 0,
-            ];
-        }
-
-        return $result;
+        return $this->minuteSeries(UserDownload::query(), $minutes);
     }
 
     /**
@@ -144,34 +118,32 @@ class UserStatsService
         return $result;
     }
 
-    /**
-     * Get API hits per minute for the last N minutes
-     *
-     * @return array<string, mixed>
-     */
+    /** @return list<array{time: string, count: int}> */
     public function getApiHitsPerMinute(int $minutes = 60): array
     {
-        $startTime = Carbon::now()->subMinutes($minutes);
-        $minuteExpression = $this->minuteBucketExpression();
+        return $this->minuteSeries(UserRequest::query(), $minutes);
+    }
 
-        // Track actual API requests from user_requests table
-        $apiHits = UserRequest::query()
-            ->selectRaw($minuteExpression.' as minute, COUNT(*) as count')
-            ->where('timestamp', '>=', $startTime)
-            ->groupByRaw($minuteExpression)
-            ->orderBy('minute', 'asc')
-            ->get()
-            ->keyBy('minute');
+    /**
+     * @param  Builder<UserDownload>|Builder<UserRequest>  $query
+     * @return list<array{time: string, count: int}>
+     */
+    private function minuteSeries(Builder $query, int $minutes): array
+    {
+        $now = Carbon::now()->startOfMinute();
+        $bucket = $this->minuteBucketExpression();
+        $counts = $query->toBase()
+            ->selectRaw($bucket.' as minute, COUNT(*) as count')
+            ->where('timestamp', '>=', $now->copy()->subMinutes($minutes - 1))
+            ->groupByRaw($bucket)
+            ->pluck('count', 'minute');
 
-        // Fill in missing minutes with zero counts (O(n) instead of firstWhere O(n^2))
         $result = [];
         for ($i = $minutes - 1; $i >= 0; $i--) {
-            $time = Carbon::now()->subMinutes($i);
-            $minuteKey = $time->format('Y-m-d H:i:00');
-            $found = $apiHits->get($minuteKey);
+            $time = $now->copy()->subMinutes($i);
             $result[] = [
                 'time' => $time->format('H:i'),
-                'count' => $found ? (int) $found->count : 0,
+                'count' => (int) $counts->get($time->format('Y-m-d H:i:00'), 0),
             ];
         }
 
@@ -190,40 +162,51 @@ class UserStatsService
      */
     public function getSummaryStats(): array
     {
-        $today = Carbon::now()->startOfDay();
-        $weekStart = Carbon::now()->subDays(6)->startOfDay();
-        $currentHourStart = Carbon::now()->startOfHour();
+        return $this->dashboardActivity(User::query()->count())['summary'];
+    }
 
-        $weekClosed = DB::table('user_activity_stats_hourly')
-            ->where('stat_hour', '>=', $weekStart->format('Y-m-d H:00:00'))
-            ->where('stat_hour', '<', $currentHourStart->format('Y-m-d H:00:00'))
-            ->selectRaw('COALESCE(SUM(downloads_count), 0) as downloads, COALESCE(SUM(api_hits_count), 0) as api_hits')
-            ->first();
+    /**
+     * Share one 168-hour series between both charts and both calendar windows.
+     * The current hour is still in progress, so its stored rollup is ignored.
+     *
+     * @return array{downloads_per_hour: list<array{time: string, count: int}>, api_hits_per_hour: list<array{time: string, count: int}>, summary: array{total_users: int, downloads_today: int, downloads_week: int, api_hits_today: int, api_hits_week: int}}
+     */
+    public function dashboardActivity(int $activeUsers): array
+    {
+        $currentHour = Carbon::now()->startOfHour();
+        $today = $currentHour->copy()->startOfDay();
+        $weekStart = $today->copy()->subDays(6)->toDateTimeString();
+        $todayStart = $today->toDateTimeString();
+        $hours = UserActivityStat::hourlySeries($currentHour, 168);
+        $last = array_key_last($hours);
+        $hours[$last]['downloads'] = UserDownload::query()->where('timestamp', '>=', $currentHour)->count();
+        $hours[$last]['api_hits'] = UserRequest::query()->where('timestamp', '>=', $currentHour)->count();
 
-        // Today: closed hours from hourly aggregate.
-        $todayClosed = DB::table('user_activity_stats_hourly')
-            ->where('stat_hour', '>=', $today->format('Y-m-d H:00:00'))
-            ->where('stat_hour', '<', $currentHourStart->format('Y-m-d H:00:00'))
-            ->selectRaw('COALESCE(SUM(downloads_count), 0) as downloads, COALESCE(SUM(api_hits_count), 0) as api_hits')
-            ->first();
-
-        // Current in-progress hour from live tables.
-        $downloadsCurrentHour = UserDownload::query()
-            ->where('timestamp', '>=', $currentHourStart)
-            ->count();
-        $apiHitsCurrentHour = UserRequest::query()
-            ->where('timestamp', '>=', $currentHourStart)
-            ->count();
-
-        $downloadsToday = (int) ($todayClosed->downloads ?? 0) + $downloadsCurrentHour;
-        $apiHitsToday = (int) ($todayClosed->api_hits ?? 0) + $apiHitsCurrentHour;
+        $downloads = $hits = [];
+        $downloadsToday = $downloadsWeek = $hitsToday = $hitsWeek = 0;
+        foreach ($hours as $row) {
+            $downloads[] = ['time' => $row['time'], 'count' => $row['downloads']];
+            $hits[] = ['time' => $row['time'], 'count' => $row['api_hits']];
+            if ($row['hour'] >= $weekStart) {
+                $downloadsWeek += $row['downloads'];
+                $hitsWeek += $row['api_hits'];
+            }
+            if ($row['hour'] >= $todayStart) {
+                $downloadsToday += $row['downloads'];
+                $hitsToday += $row['api_hits'];
+            }
+        }
 
         return [
-            'total_users' => User::whereNull('deleted_at')->count(),
-            'downloads_today' => $downloadsToday,
-            'downloads_week' => (int) ($weekClosed->downloads ?? 0) + $downloadsCurrentHour,
-            'api_hits_today' => $apiHitsToday,
-            'api_hits_week' => (int) ($weekClosed->api_hits ?? 0) + $apiHitsCurrentHour,
+            'downloads_per_hour' => $downloads,
+            'api_hits_per_hour' => $hits,
+            'summary' => [
+                'total_users' => $activeUsers,
+                'downloads_today' => $downloadsToday,
+                'downloads_week' => $downloadsWeek,
+                'api_hits_today' => $hitsToday,
+                'api_hits_week' => $hitsWeek,
+            ],
         ];
     }
 
@@ -295,6 +278,6 @@ class UserStatsService
     {
         return DB::connection()->getDriverName() === 'sqlite'
             ? "strftime('%Y-%m-%d %H:%M:00', timestamp)"
-            : 'DATE_FORMAT(timestamp, "%Y-%m-%d %H:%i:00")';
+            : "DATE_FORMAT(timestamp, '%Y-%m-%d %H:%i:00')";
     }
 }

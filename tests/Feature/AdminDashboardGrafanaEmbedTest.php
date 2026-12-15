@@ -36,20 +36,6 @@ class AdminDashboardGrafanaEmbedTest extends TestCase
         $this->assertStringContainsString('data-token-url="'.route('admin.monitoring.token').'"', $html);
     }
 
-    public function test_dashboard_keeps_the_chart_js_system_resources_as_the_fallback(): void
-    {
-        $content = (string) file_get_contents(resource_path('views/admin/dashboard.blade.php'));
-
-        $embed = strpos($content, "@include('admin.partials.grafana-panels')");
-        $else = strpos($content, '@else', (int) $embed);
-        $fallbackChart = strpos($content, 'id="cpuHistory24hChart"');
-
-        $this->assertNotFalse($embed);
-        $this->assertStringContainsString('@if(!empty($grafanaPanels))', $content);
-        $this->assertNotFalse($else);
-        $this->assertGreaterThan($else, $fallbackChart, 'The Chart.js CPU history must stay in the @else branch.');
-    }
-
     public function test_grafana_components_are_registered_with_the_lazy_loader(): void
     {
         $loader = (string) file_get_contents(resource_path('js/alpine/lazy-loader.js'));

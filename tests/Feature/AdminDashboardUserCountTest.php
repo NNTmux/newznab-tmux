@@ -236,8 +236,6 @@ class AdminDashboardUserCountTest extends TestCase
         $controller = Mockery::mock(AdminPageController::class.'[setAdminPrefs]', [
             app(UserStatsService::class),
             app(SystemMetricsService::class),
-            app(RegistrationStatusService::class),
-            app(SiteStatusService::class),
             $this->snapshot,
         ]);
         $controller->shouldReceive('setAdminPrefs')->once();
@@ -245,10 +243,87 @@ class AdminDashboardUserCountTest extends TestCase
         $view = $controller->index(app(GrafanaEmbedService::class));
         $data = $controller->getDashboardData()->getData(true);
 
-        $this->assertSame($snapshotTime, $view->getData()['dashboardLastRefreshedAt']);
+        $this->assertSame($snapshotTime, $view->getData()['dashboard']['generated_at_time']);
         $this->assertSame($snapshotTime, $data['generated_at_time']);
-        $this->assertSame($snapshot['stats'], $view->getData()['stats']);
+        $this->assertSame($snapshot['stats'], $view->getData()['dashboard']['stats']);
         $this->assertSame($snapshot['stats'], $data['stats']);
+    }
+
+    public function test_health_changes_do_not_evict_statistics_and_health_reads_skip_the_snapshot(): void
+    {
+        $this->snapshot->statistics();
+        $health = $this->app->make(SiteStatusService::class);
+        $this->app->forgetInstance(SiteStatusService::class);
+        app(SiteStatusService::class)->forgetDashboardCaches();
+        $this->assertTrue(Cache::has(AdminDashboardSnapshotService::CACHE_KEY));
+
+        DB::enableQueryLog();
+        $this->snapshot->statistics();
+        $this->assertSame([], DB::getQueryLog());
+
+        $this->snapshot->forget();
+        $health->expects($this->once())->method('getEnabledServices');
+        request()->query->set('section', 'health');
+        $data = app(AdminPageController::class)->getDashboardData()->getData(true);
+
+        $this->assertSame(['success' => true, 'serviceStatuses' => [], 'activeIncidents' => []], $data);
+        $this->assertFalse(Cache::has(AdminDashboardSnapshotService::CACHE_KEY));
+    }
+
+    public function test_compact_response_omits_private_fields_and_skips_fallback_metrics_for_grafana(): void
+    {
+        DB::table('payments')->insert([
+            'username' => 'sample', 'email' => 'private@example.test', 'order_id' => 'internal',
+            'invoice_amount' => '15', 'invoice_status' => 'Settled', 'created_at' => now(),
+        ]);
+        DB::table('user_activities')->insert([
+            'activity_type' => 'deleted', 'is_permanent' => true,
+            'metadata' => json_encode(['deleted_by' => 'admin', 'permanent' => true, 'private' => 'internal']),
+        ]);
+        $grafana = $this->createMock(GrafanaEmbedService::class);
+        $grafana->method('dashboardPanels')->willReturn([['title' => 'CPU', 'url' => '/grafana/']]);
+        $this->app->instance(GrafanaEmbedService::class, $grafana);
+        app(SystemMetricsService::class)->expects($this->once())->method('getCpuUsage');
+        $controller = app(AdminPageController::class);
+
+        request()->query->set('section', 'dashboard');
+        $compact = $controller->getDashboardData()->getData(true);
+        $this->assertNull($compact['systemMetrics']);
+        $this->assertArrayNotHasKey('email', $compact['recent_payments'][0]);
+        $this->assertArrayNotHasKey('order_id', $compact['recent_payments'][0]);
+        $this->assertSame(['deleted_by' => 'admin', 'permanent' => true], $compact['recent_activity'][0]['metadata']);
+
+        request()->query->remove('section');
+        $full = $controller->getDashboardData()->getData(true);
+        $this->assertSame('private@example.test', $full['recent_payments'][0]['email']);
+        $this->assertSame('internal', $full['recent_activity'][0]['metadata']['private']);
+        $this->assertArrayHasKey('history_24h', $full['systemMetrics']['cpu']);
+        $this->assertSame($compact['stats'], $full['stats']);
+    }
+
+    public function test_history_averages_use_the_first_sample_label_and_filter_type_and_range(): void
+    {
+        $this->travelTo('2026-12-10 12:30:00');
+        Schema::create('system_metrics', static function (Blueprint $table): void {
+            $table->string('metric_type');
+            $table->dateTime('recorded_at');
+            $table->float('value');
+        });
+        DB::table('system_metrics')->insert([
+            ['metric_type' => 'cpu', 'recorded_at' => '2026-12-09 12:29:59', 'value' => 50],
+            ['metric_type' => 'cpu', 'recorded_at' => '2026-12-10 11:10:00', 'value' => 26.25],
+            ['metric_type' => 'cpu', 'recorded_at' => '2026-12-10 11:05:00', 'value' => 20],
+            ['metric_type' => 'ram', 'recorded_at' => '2026-12-10 11:10:00', 'value' => 90],
+        ]);
+
+        $service = new SystemMetricsService;
+        $this->assertSame([['time' => '11:05', 'value' => 23.13]], $service->getHourlyMetrics('cpu'));
+        $this->assertSame([
+            ['time' => 'Dec 09', 'value' => 50.0],
+            ['time' => 'Dec 10', 'value' => 23.13],
+        ], $service->getDailyMetrics('cpu'));
+        $this->assertCount(24, $service->getHourlyMetrics('missing'));
+        $this->assertSame([], $service->getDailyMetrics('missing'));
     }
 
     private function insertRelease(int $id, ?string $adddate = null): void
