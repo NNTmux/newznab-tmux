@@ -43,6 +43,7 @@
     </div>
 
     @if($results->count())
+        {{ $results->links() }}
         <form id="nzb_multi_operations_form" x-data="releaseMultiOps" class="release-selection space-y-3">
             <div class="catalog-grid" data-layout="{{ $layout }}" :data-layout="layout">
                 @foreach($results as $result)

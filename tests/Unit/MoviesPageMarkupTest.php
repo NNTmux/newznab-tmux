@@ -26,7 +26,7 @@ class MoviesPageMarkupTest extends TestCase
         $this->assertStringContainsString(':aria-label="layout === 1', $markup);
     }
 
-    public function test_movie_page_uses_the_shared_hero_and_paginates_once(): void
+    public function test_movie_page_uses_the_shared_hero_and_paginates_above_and_below_the_covers(): void
     {
         $markup = $this->resource('views/movies/index.blade.php')
             .$this->resource('views/browse/covers.blade.php')
@@ -35,7 +35,9 @@ class MoviesPageMarkupTest extends TestCase
         $this->assertStringNotContainsString('movies-hero', $markup);
         $this->assertStringContainsString('<x-slot:actions>', $markup);
         $this->assertStringContainsString('workspace-hero__action--accent', $markup);
-        $this->assertSame(1, substr_count($markup, '$results->links()'));
+        $sections = explode('$results->links()', $markup);
+        $this->assertCount(3, $sections);
+        $this->assertStringContainsString('class="catalog-grid"', $sections[1]);
     }
 
     public function test_movie_cards_reserve_poster_space_and_reuse_release_rows(): void
