@@ -1,4 +1,4 @@
-<div class="detail-overview surface-panel rounded-xl border border-line p-4">
+<div class="detail-overview surface-panel rounded-xl border border-line p-4" data-viewer-release="{{ $release->searchname ?? '' }}">
     @if(($totalReportCount ?? 0) > 0 || ($failed ?? 0) > 0)
         <div class="mb-3 flex flex-wrap gap-2">
             @if(!empty($totalReportCount) && $totalReportCount > 0)
@@ -24,8 +24,14 @@
             <i class="icon_cart fas fa-shopping-basket" aria-hidden="true"></i> Add to basket
         </button>
         @if(isset($release->nfostatus) && $release->nfostatus == 1)
-            <button type="button" class="nfo-badge release-inspection-actions__nfo" data-guid="{{ $release->guid }}" title="View NFO file">
+            <button type="button" data-viewer-tool="nfo" aria-haspopup="dialog" class="nfo-badge release-inspection-actions__nfo" data-guid="{{ $release->guid }}" title="View NFO file">
                 <i class="fas fa-file-alt" aria-hidden="true"></i> View NFO
+            </button>
+        @endif
+        @if(!empty($release->id) && (!empty($reVideo) || !empty($reAudio) || !empty($reSubs->subs)))
+            <button type="button" class="mediainfo-badge release-inspection-actions__media" data-viewer-tool="media"
+                    data-release-id="{{ $release->id }}" aria-haspopup="dialog" title="View media info">
+                <i class="fas fa-info-circle" aria-hidden="true"></i> Media Info
             </button>
         @endif
         @if(($release->totalpart ?? 0) > 0)

@@ -979,7 +979,7 @@ dialog.app-modal::backdrop {
     margin-top: 0.5rem;
 }
 
-.movie-inspect .release-badges {
+.catalog-inspect .release-badges {
     margin-top: 0;
 }
 
@@ -989,7 +989,7 @@ dialog.app-modal::backdrop {
 }
 
 .release-inspection-actions,
-.movie-release-row .release-row-actions {
+.catalog-release-row .release-row-actions {
     @apply inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border p-0.5;
     border-color: var(--ui-border);
     background-color: var(--ui-surface-sunken);
@@ -1110,12 +1110,12 @@ dialog.app-modal::backdrop {
     margin: 0;
 }
 
-.movie-release-row .release-row-actions {
+.catalog-release-row .release-row-actions {
     margin-top: 0;
 }
 
-.movie-release-row .release-row-actions > a,
-.movie-release-row .release-row-actions > button {
+.catalog-release-row .release-row-actions > a,
+.catalog-release-row .release-row-actions > button {
     min-height: 2rem;
     min-width: 2rem;
 }
@@ -1126,8 +1126,8 @@ dialog.app-modal::backdrop {
     .release-inspection-actions > .report-trigger,
     .release-row-actions > a,
     .release-row-actions > button,
-    .movie-release-row .release-row-actions > a,
-    .movie-release-row .release-row-actions > button {
+    .catalog-release-row .release-row-actions > a,
+    .catalog-release-row .release-row-actions > button {
         min-height: 2.75rem;
         min-width: 2.75rem;
     }
@@ -1908,18 +1908,6 @@ main tbody tr:hover {
     }
 }
 
-/* Preview Modal CSP-Safe Styles */
-.modal-hidden {
-    display: none;
-}
-
-#previewModal {
-    z-index: 9999;
-}
-
-#previewModal.flex {
-    display: flex;
-}
 /* Search highlight styling */
 .search-highlight,
 mark {

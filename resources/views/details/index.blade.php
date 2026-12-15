@@ -2,7 +2,6 @@
 
 @push('modals')
     @include('partials.release-modals')
-    @include('details.partials.image-modal')
 @endpush
 
 @section('content')

@@ -40,7 +40,7 @@ class BrowserConsoleHygieneTest extends TestCase
         $this->assertSame([], $unbalanced, implode("\n", $unbalanced));
 
         $details = (string) file_get_contents(__DIR__.'/../../resources/views/details/index.blade.php');
-        $this->assertMatchesRegularExpression("/@push\\('modals'\\).*@include\\('details\\.partials\\.image-modal'\\).*@endpush/s", $details);
+        $this->assertMatchesRegularExpression("/@push\\('modals'\\).*@include\\('partials\\.release-modals'\\).*@endpush/s", $details);
     }
 
     #[Test]

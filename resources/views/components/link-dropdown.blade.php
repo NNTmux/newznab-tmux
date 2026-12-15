@@ -27,7 +27,7 @@
         @if($icon)
             <i class="{{ $icon }} text-link dark:text-primary-400" aria-hidden="true"></i>
         @endif
-        <span>{{ $label }}: {{ $activeItem['label'] ?? $placeholder }}</span>
+        <span><span class="link-dropdown-label">{{ $label }}: </span>{{ $activeItem['label'] ?? $placeholder }}</span>
         <i class="fas fa-chevron-down text-xs text-gray-400 transition-transform dark:text-gray-300" :class="chevronClass()" aria-hidden="true"></i>
     </button>
 

@@ -31,7 +31,7 @@ class LayoutShellMarkupTest extends TestCase
 
     public function test_shared_modals_use_native_dialogs_with_accessible_names_and_dismissal(): void
     {
-        foreach (['confirmation', 'nfo', 'image', 'preview', 'filelist', 'mediainfo', 'report'] as $modal) {
+        foreach (['confirmation', 'release-viewer', 'filelist', 'report'] as $modal) {
             $markup = $this->view("partials/{$modal}-modal.blade.php");
             $this->assertMatchesRegularExpression('/<dialog[^>]+x-modal="open"/s', $markup);
             $this->assertMatchesRegularExpression('/aria-labelledby="([^"]+)"/', $markup);
@@ -250,8 +250,8 @@ class LayoutShellMarkupTest extends TestCase
         $this->assertStringContainsString('empty-state__icon', $this->view('components/empty-state.blade.php'));
         $this->assertStringContainsString('min-h-11', $this->view('components/input.blade.php'));
         $this->assertStringContainsString('rounded-control', $this->view('components/select.blade.php'));
-        $this->assertStringContainsString('catalog-results-toolbar', $this->view('components/cover-results-toolbar.blade.php'));
-        $this->assertStringContainsString('catalog-release-row', $this->view('components/cover-release-list.blade.php'));
+        $this->assertStringContainsString('catalog-results-toolbar', $this->view('browse/covers.blade.php'));
+        $this->assertStringContainsString('catalog-release-row', $this->view('browse/partials/release-item.blade.php'));
         $this->assertStringContainsString('aria-label="Result view options"', $this->view('components/view-toggle.blade.php'));
         $this->assertStringContainsString('aria-haspopup="menu"', $this->view('components/sort-dropdown.blade.php'));
         $this->assertStringContainsString('aria-label="Search releases"', $this->view('components/search-autocomplete.blade.php'));
@@ -380,12 +380,12 @@ class LayoutShellMarkupTest extends TestCase
     public function test_catalog_hero_titles_use_category_names_without_a_library_suffix(): void
     {
         foreach ([
-            'books/index.blade.php' => 'title="Books"',
-            'console/index.blade.php' => 'title="Console"',
-            'games/index.blade.php' => 'title="Games"',
-            'movies/index.blade.php' => 'title="Movies"',
-            'music/index.blade.php' => 'title="Music"',
-            'xxx/index.blade.php' => 'title="Adult"',
+            'books/index.blade.php' => "'catalogTitle' => 'Books'",
+            'console/index.blade.php' => "'catalogTitle' => 'Console'",
+            'games/index.blade.php' => "'catalogTitle' => 'PC Games'",
+            'movies/index.blade.php' => "'catalogTitle' => 'Movies'",
+            'music/index.blade.php' => "'catalogTitle' => 'Audio'",
+            'xxx/index.blade.php' => "'title' => 'Adult'",
         ] as $view => $categoryTitle) {
             $markup = $this->view($view);
 

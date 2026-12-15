@@ -24,9 +24,10 @@
             <i aria-hidden="true" class="fas fa-exclamation-triangle mr-1"></i> Failed ({{ $result->failed_count }})
         </span>
     @endif
-    <div class="release-inspection-actions" role="group" aria-label="Release tools">
+    <div class="release-inspection-actions" role="group" aria-label="Release tools" data-viewer-release="{{ $result->searchname ?? '' }}">
         @if(isset($result->haspreview) && $result->haspreview == 1)
             <button type="button"
+                    data-viewer-tool="preview" aria-haspopup="dialog"
                     class="preview-badge release-inspection-actions__button release-inspection-actions__preview"
                     data-guid="{{ $result->guid }}"
                     data-image-url="{{ getImageAssetUrl('preview', $result->guid . '_thumb') }}"
@@ -36,6 +37,7 @@
         @endif
         @if(isset($result->jpgstatus) && $result->jpgstatus == 1)
             <button type="button"
+                    data-viewer-tool="sample" aria-haspopup="dialog"
                     class="sample-badge release-inspection-actions__button release-inspection-actions__sample"
                     data-guid="{{ $result->guid }}"
                     data-image-url="{{ getImageAssetUrl('sample', $result->guid . '_thumb') }}"
@@ -52,14 +54,16 @@
         @endif
         @if(isset($result->reid) && $result->reid != null)
             <button type="button"
+                    data-viewer-tool="media" aria-haspopup="dialog"
                     class="mediainfo-badge release-inspection-actions__button release-inspection-actions__media"
                     data-release-id="{{ $result->id }}"
                     title="View media info">
                 <i aria-hidden="true" class="fas fa-info-circle"></i> Media Info
             </button>
         @endif
-        @if(isset($result->nfostatus) && $result->nfostatus == 1)
+        @if(isset($result->nfostatus) ? (int) $result->nfostatus === 1 : !empty($result->nfoid))
             <button type="button"
+                    data-viewer-tool="nfo" aria-haspopup="dialog"
                     class="nfo-badge release-inspection-actions__button release-inspection-actions__nfo"
                     data-guid="{{ $result->guid }}"
                     title="View NFO file">

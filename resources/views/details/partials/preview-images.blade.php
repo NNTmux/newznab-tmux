@@ -12,9 +12,9 @@
             @foreach($galleryImages as $label => $imageUrl)
                 <figure class="m-0 min-w-0 max-w-56 flex-1">
                     <button type="button"
-                            class="image-modal-trigger block w-full overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+                            class="block w-full overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                             data-image-url="{{ $imageUrl }}"
-                            data-image-title="{{ $label }} Image"
+                            data-viewer-tool="{{ strtolower($label) }}" aria-haspopup="dialog"
                             aria-label="Open {{ strtolower($label) }} image">
                         <img width="224" height="126" src="{{ $imageUrl }}"
                              alt="{{ $label }}"

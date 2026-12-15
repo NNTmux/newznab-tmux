@@ -17,7 +17,7 @@
     </x-page-header>
     <article class="surface-panel rounded-xl border border-line p-4 sm:p-5">
         <div class="movie-detail-summary grid gap-4 sm:grid-cols-[12rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]">
-            <img src="{{ $movie['cover'] }}" alt="{{ $movie['title'] }} poster" class="movie-detail-poster movie-cover"
+            <img src="{{ $movie['cover'] }}" alt="{{ $movie['title'] }} poster" class="movie-detail-poster catalog-cover"
                  @if($srcset) srcset="{{ $srcset }}" sizes="(min-width: 1024px) 240px, (min-width: 640px) 192px, 96px" @endif
                  width="320" height="480" fetchpriority="high" decoding="async">
             <div class="min-w-0">
@@ -32,15 +32,15 @@
             </div>
             <div class="movie-description space-y-3 text-sm leading-relaxed">
                 <div class="flex flex-wrap gap-2">
-                    <a class="movie-button movie-button--primary" href="#releases">View releases ↓</a>
+                    <a class="catalog-button catalog-button--primary" href="#releases">View releases ↓</a>
                     <!-- Trailer -->
                     @if(!empty($movie['trailer_url'] ?? null))
-                        <a href="{{ $site->dereferrerLink }}{{ $movie['trailer_url'] }}" target="_blank" rel="noopener noreferrer" class="movie-button">
+                        <a href="{{ $site->dereferrerLink }}{{ $movie['trailer_url'] }}" target="_blank" rel="noopener noreferrer" class="catalog-button">
                             <i aria-hidden="true" class="fas fa-circle-play"></i> Watch Trailer
                         </a>
                     @endif
                     @auth
-                        <a class="movie-button" href="{{ route('mymovies', ['id' => 'add', 'imdb' => $movie['imdbid'], 'from' => request()->fullUrl()]) }}">
+                        <a class="catalog-button" href="{{ route('mymovies', ['id' => 'add', 'imdb' => $movie['imdbid'], 'from' => request()->fullUrl()]) }}">
                             <i class="fas fa-bookmark" aria-hidden="true"></i> Add to My Movies
                         </a>
                     @endauth
@@ -59,33 +59,33 @@
     <section id="releases" aria-labelledby="release-heading" class="scroll-mt-4">
         <h2 id="release-heading" class="mb-3 text-xl font-semibold text-fg">Releases <span class="text-fg-muted">{{ number_format($releases->total()) }}</span></h2>
         <form class="movie-release-filters mb-3" method="get" action="{{ $movieUrl }}#releases" aria-label="Filter releases">
-            <input class="movie-filter-control" type="search" name="q" value="{{ $releaseFilters->q }}" placeholder="Search release names" maxlength="255" aria-label="Release name">
-            <select class="movie-filter-control" name="resolution" aria-label="Resolution">
+            <input class="catalog-filter-control" type="search" name="q" value="{{ $releaseFilters->q }}" placeholder="Search release names" maxlength="255" aria-label="Release name">
+            <select class="catalog-filter-control" name="resolution" aria-label="Resolution">
                 <option value="">All resolutions</option>
                 @foreach($releaseFilters::RESOLUTIONS as $key => $label)
                     <option value="{{ $key }}" @selected($releaseFilters->resolution === $key)>{{ $label }}</option>
                 @endforeach
             </select>
-            <select class="movie-filter-control" name="source" aria-label="Source">
+            <select class="catalog-filter-control" name="source" aria-label="Source">
                 <option value="">All sources</option>
                 @foreach($releaseFilters::SOURCES as $key => $label)
                     <option value="{{ $key }}" @selected($releaseFilters->source === $key)>{{ $label }}</option>
                 @endforeach
             </select>
-            <select class="movie-filter-control" name="sort" aria-label="Sort releases">
+            <select class="catalog-filter-control" name="sort" aria-label="Sort releases">
                 @foreach($releaseFilters::SORTS as $key => $label)
                     <option value="{{ $key }}" @selected($releaseFilters->sort === $key)>{{ $label }}</option>
                 @endforeach
             </select>
-            <button type="submit" class="movie-button movie-button--primary">Apply</button>
+            <button type="submit" class="catalog-button catalog-button--primary">Apply</button>
             @if($releaseFilters->q !== '' || $releaseFilters->resolution !== '' || $releaseFilters->source !== '' || $releaseFilters->sort !== 'posted_desc')
-                <a href="{{ $movieUrl }}#releases" class="movie-button">Reset</a>
+                <a href="{{ $movieUrl }}#releases" class="catalog-button">Reset</a>
             @endif
         </form>
         @if($releases->isNotEmpty())
             <div class="surface-panel rounded-xl border border-line px-3">
                 @foreach($releases as $release)
-                    @include('movies.partials.release-item')
+                    @include('browse.partials.release-item', ['isMovie' => true, 'selectable' => false])
                 @endforeach
             </div>
             <div class="mt-4">{{ $releases->links() }}</div>

@@ -152,14 +152,16 @@ class SharedComponentKitTest extends TestCase
             ],
         ]);
 
-        $this->assertStringContainsString('<span>Category: HD</span>', $html);
+        $this->assertStringContainsString('Category: HD', strip_tags($html));
         $this->assertStringContainsString('aria-haspopup="menu"', $html);
         $this->assertMatchesRegularExpression('/<a href="\/XXX\/HD\?t=6040"\s+role="menuitem"\s+aria-current="true"/', $html);
         $this->assertStringContainsString('href="/XXX"', $html);
 
         $adult = (string) file_get_contents(resource_path('views/xxx/index.blade.php'));
         $this->assertStringContainsString('<x-link-dropdown label="Category"', $adult);
-        $this->assertStringContainsString('<x-sort-dropdown :ordering="$ordering ?? []" />', $adult);
+        $this->assertStringContainsString("@extends('browse.index'", $adult);
+        $panel = (string) file_get_contents(resource_path('views/components/release-results-panel.blade.php'));
+        $this->assertStringContainsString('<x-sort-dropdown :ordering="$ordering" />', $panel);
         $this->assertStringNotContainsString('Order by:', $adult);
     }
 
@@ -188,7 +190,7 @@ class SharedComponentKitTest extends TestCase
         $this->assertSame('', trim(Blade::render('<x-rotten-tomatoes-score score="N/A" size="chip" />')));
         $this->assertStringContainsString(
             '<x-rotten-tomatoes-score :score="$result->rtrating ?? null" size="chip" />',
-            (string) file_get_contents(resource_path('views/movies/partials/movie-card.blade.php')),
+            (string) file_get_contents(resource_path('views/movies/partials/metadata.blade.php')),
         );
 
         $page = (string) file_get_contents(resource_path('views/movies/viewmoviefull.blade.php'));

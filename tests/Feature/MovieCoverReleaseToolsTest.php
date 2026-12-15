@@ -11,6 +11,7 @@ use App\Support\MovieReleaseFilters;
 use Dom\HTMLDocument;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Mockery;
@@ -193,10 +194,10 @@ class MovieCoverReleaseToolsTest extends TestCase
             $this->assertStringContainsString($part, $link);
         }
         $result = $data['results']->first();
-        $html = view('movies.partials.movie-card', ['result' => $result, 'leading' => true])->render();
+        $html = Blade::render('<x-cover-card type="movies" :result="$result" :leading="true" />', compact('result'));
         $this->assertStringContainsString('fetchpriority="high"', $html);
         $this->assertSame(2, substr_count($html, 'class="download-nzb"'));
-        $this->assertSame(2, substr_count($html, 'class="movie-release-name"'));
+        $this->assertSame(2, substr_count($html, 'class="catalog-release-name"'));
         $rows = (new MovieBrowseService)->getMovieRange(1, [2030], 0, 1, 'title_asc');
         $this->assertSame('Drama', $rows->first()->genre);
     }
@@ -213,12 +214,12 @@ class MovieCoverReleaseToolsTest extends TestCase
      */
     private function assertReleaseTools(object $release, array $availableTools): void
     {
-        $html = view('movies.partials.release-item', compact('release'))->render();
+        $html = view('browse.partials.release-item', ['release' => $release, 'selectable' => false, 'isMovie' => true])->render();
         $document = HTMLDocument::createFromString('<!doctype html><html><head><title>Movie release</title></head><body>'.$html.'</body></html>');
 
-        $this->assertSame(1, $document->querySelectorAll('.movie-release-name')->length);
-        $this->assertStringEndsWith('/details/'.$release->guid, $document->querySelector('.movie-format .movie-release-name')->getAttribute('href'));
-        $this->assertStringNotContainsString($release->searchname, $document->querySelector('.movie-inspect')->textContent);
+        $this->assertSame(1, $document->querySelectorAll('.catalog-release-name')->length);
+        $this->assertStringEndsWith('/details/'.$release->guid, $document->querySelector('.catalog-format .catalog-release-name')->getAttribute('href'));
+        $this->assertStringNotContainsString($release->searchname, $document->querySelector('.catalog-inspect')->textContent);
 
         foreach (['preview-badge', 'sample-badge', 'mediainfo-badge', 'nfo-badge'] as $tool) {
             $control = $document->querySelector('.'.$tool);

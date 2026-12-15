@@ -15,8 +15,8 @@
     // Pages that reuse this view (e.g. My show releases) can replace the heading.
     $heading = array_merge([
         'title' => $browseTitle,
-        'eyebrow' => 'Discover and download',
-        'description' => 'Browse the latest indexed releases, refine the list, and send selections to your download basket.',
+        'eyebrow' => '',
+        'description' => null,
         'icon' => 'fas fa-compass',
     ], $pageHeading ?? []);
     $showsRssUrl = !empty($shows) && auth()->check() ? url('/rss/myshows?dl=1&i='.auth()->id().'&api_token='.auth()->user()->api_token) : null;
@@ -25,13 +25,15 @@
     $activeParent = isset($browseMenu) ? collect($browseMenu)->first(fn ($parent) => strcasecmp((string) $parent['title'], (string) ($parentcat ?? '')) === 0) : null;
     $mainCategoryItems = isset($browseMenu) ? \App\Support\Navigation\ListFilters::mainCategoryItems($browseMenu, $activeParent['title'] ?? null) : [];
     $subCategoryItems = $activeParent ? \App\Support\Navigation\ListFilters::browseSubcategoryItems($activeParent, $currentCategoryLabel !== 'All' ? $currentCategoryLabel : null) : [];
+    $searchPlaceholder = 'Search'.($browseTitle === 'Browse releases' ? '' : ' in '.$browseTitle).($currentCategoryLabel === 'All' ? '' : ' '.$currentCategoryLabel).'…';
 @endphp
-<x-page-header :title="$heading['title']" :current="isset($pageHeading) ? null : $currentCategoryLabel" :eyebrow="$heading['eyebrow']" :description="$heading['description']" :icon="$heading['icon']">
+<div class="release-browser">
+<x-page-header :compact-title="true" :title="$heading['title']" :current="isset($pageHeading) ? null : $currentCategoryLabel" :eyebrow="$heading['eyebrow']" :description="$heading['description']" :icon="$heading['icon']">
     <x-slot:stats>
-        <span class="workspace-hero__stat"><i class="fas fa-layer-group" aria-hidden="true"></i>{{ number_format($results->total()) }} releases</span>
-        @unless(isset($pageHeading))
+        <span class="workspace-hero__stat"><i class="fas fa-layer-group" aria-hidden="true"></i>{{ number_format($results->total()) }} {{ Str::plural('release', $results->total()) }}</span>
+        @if($currentCategoryLabel !== 'All')
             <span class="workspace-hero__stat"><i class="fas fa-folder-open" aria-hidden="true"></i>{{ $currentCategoryLabel }}</span>
-        @endunless
+        @endif
     </x-slot:stats>
     @if($showsRssUrl)
         <x-slot:actions>
@@ -43,54 +45,33 @@
     @endif
 </x-page-header>
 
-<div class="surface-panel rounded-xl shadow-sm transition-colors duration-200">
+@section('browse-controls')
+    @if($mainCategoryItems !== [])
+        <x-link-dropdown label="Main category" icon="fas fa-sitemap" :items="$mainCategoryItems" />
+        @if($subCategoryItems !== [])
+            <x-link-dropdown label="Category" align="right" icon="fas fa-folder-open" :items="$subCategoryItems" />
+        @endif
+    @endif
+    @if(!empty($covgroup) || !empty($shows))
+        <x-view-toggle current-view="list" :covgroup="$covgroup ?? null" :category="$currentCategoryLabel"
+                       :category-id="$category ?? null" :parentcat="$parentcat ?? null" :shows="$shows ?? false" />
+    @endif
+@endsection
 
-    @if($results->count() > 0)
-        @php
-            $searchPlaceholder = 'Search';
-            if (!empty($parentcat) && $parentcat !== 'All') {
-                $searchPlaceholder .= ' in ' . $parentcat;
-                if (!empty($catname) && $catname !== 'All' && $catname !== 'all') {
-                    $searchPlaceholder .= ' ' . $catname;
-                }
-            }
-            $searchPlaceholder .= '...';
-        @endphp
-
-        <x-release-results-panel :results="$results" :show-thumbs="true" date-field="adddate" :show-top-pagination="true">
-            <x-slot:beforeActions>
-                @if($mainCategoryItems !== [])
-                    <div class="flex flex-wrap items-center gap-2">
-                        <x-link-dropdown label="Main category" icon="fas fa-sitemap" :items="$mainCategoryItems" />
-                        @if($subCategoryItems !== [])
-                            <x-link-dropdown label="Category" icon="fas fa-folder-open" :items="$subCategoryItems" />
-                        @endif
-                    </div>
-                @endif
-
-
-                @if(isset($covgroup) && $covgroup != '' || isset($shows) && $shows)
-                    <x-view-toggle
-                        current-view="list"
-                        :covgroup="$covgroup ?? null"
-                        :category="$catname ?? 'All'"
-                        :parentcat="$parentcat ?? null"
-                        :shows="$shows ?? false"
-                    />
-                @endif
-            </x-slot:beforeActions>
-
+<div class="surface-panel rounded-xl border border-line shadow-sm">
+    @if($results->count())
+        <x-release-results-panel :results="$results" :show-thumbs="true" date-field="adddate"
+                                 :show-top-pagination="true" :ordering="$ordering ?? null">
+            <x-slot:beforeActions>@yield('browse-controls')</x-slot:beforeActions>
             <x-slot:toolbarRight>
                 <x-inline-search :placeholder="$searchPlaceholder" :category="$category ?? null" />
             </x-slot:toolbarRight>
         </x-release-results-panel>
     @else
-        @if($mainCategoryItems !== [])
-            <div class="flex flex-wrap items-center gap-2 border-b border-line px-4 py-4 sm:px-6">
-                <x-link-dropdown label="Main category" icon="fas fa-sitemap" :items="$mainCategoryItems" />
-                @if($subCategoryItems !== [])
-                    <x-link-dropdown label="Category" icon="fas fa-folder-open" :items="$subCategoryItems" />
-                @endif
+        @hasSection('browse-controls')
+            <div x-data="releaseMultiOps" class="flex flex-wrap items-center gap-2 border-b border-line p-4">
+                @yield('browse-controls')
+                <x-inline-search :placeholder="$searchPlaceholder" :category="$category ?? null" />
             </div>
         @endif
         @if(isset($pageHeading) && !empty($shows))
@@ -105,7 +86,6 @@
             />
         @endif
     @endif
-
-    {{-- All modals (preview, mediainfo, filelist, NFO) are included globally via layouts.main --}}
+</div>
 </div>
 @endsection

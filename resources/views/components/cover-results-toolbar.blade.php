@@ -1,45 +1,84 @@
-@props([
-    'results',
-    'icon',
-    'title',
-    'covgroup',
-    'category' => 'All',
-    'parentcat',
-    'searchPlaceholder',
-    'searchCategory' => null,
-    'totalLabel' => 'results found',
-    'categoryItems' => [],
-    'ordering' => null,
-])
+@props(['catalogTitle', 'catalogRoute', 'categories', 'category', 'defaultCategory', 'ordering', 'facets', 'advanced', 'values', 'sort'])
 
 @php
-    $totalResults = is_object($results) && method_exists($results, 'total') ? $results->total() : count($results);
+    $sorts = \App\Support\Navigation\ListFilters::sortOptions($ordering);
+    $query = $values;
+    if (isset($categories[$category])) {
+        $query['t'] = $category;
+    }
+    if (is_string($sort) && isset($sorts[$sort])) {
+        $query['ob'] = $sort;
+    }
 @endphp
-
-<div class="catalog-results-toolbar mb-4 flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white px-4 py-3 shadow-sm dark:border-gray-700 dark:bg-gray-800 lg:flex-row lg:items-center lg:justify-between sm:px-5">
-    <div class="flex flex-wrap items-center gap-4">
-        <h2 class="text-xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">
-            <i class="{{ $icon }} mr-2 text-link dark:text-primary-400" aria-hidden="true"></i>
-            {{ $title }}
-        </h2>
-        <x-view-toggle
-            current-view="covers"
-            :covgroup="$covgroup"
-            :category="$category"
-            :parentcat="$parentcat"
-            :shows="false"
-        />
-        @if($categoryItems !== [])
-            <x-link-dropdown label="Category" icon="fas fa-folder-open" :items="$categoryItems" />
+<section class="surface-panel rounded-xl border border-line p-3">
+    <form method="get" action="{{ route($catalogRoute) }}" aria-label="{{ $catalogTitle }} filters" class="catalog-controls">
+        <div class="catalog-title-search relative">
+            <label for="title" class="sr-only">{{ $catalogTitle }} title</label>
+            <span class="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-center text-link">
+                <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+            </span>
+            <input type="search" id="title" name="title" value="{{ $values['title'] ?? '' }}" placeholder="Search {{ Str::lower($catalogTitle) }}" class="catalog-filter-control pl-10">
+        </div>
+        <div class="catalog-facets" data-count="{{ count($facets) }}">
+            @foreach($facets as $key => $field)
+                @php($value = $values[$key] ?? '')
+                <label for="{{ $key }}" class="sr-only">{{ $field[0] }}</label>
+                @isset($field[1])
+                    <select id="{{ $key }}" name="{{ $key }}" class="catalog-filter-control">
+                        <option value="">{{ $field[0] }}</option>
+                        @foreach($field[1] as $id => $label)
+                            <option value="{{ $id }}" @selected((string) $value === (string) $id)>{{ $label }}</option>
+                        @endforeach
+                        @if($value !== '' && !isset($field[1][$value]))
+                            <option value="{{ $value }}" selected>{{ $value }}</option>
+                        @endif
+                    </select>
+                @else
+                    <input id="{{ $key }}" name="{{ $key }}" value="{{ $value }}" placeholder="{{ $field[0] }}" class="catalog-filter-control">
+                @endisset
+            @endforeach
+        </div>
+        <button class="catalog-button catalog-button--primary catalog-submit" type="submit">Search</button>
+        @if($advanced)
+            <details class="catalog-advanced" @if(array_intersect_key($values, $advanced)) open @endif>
+                <summary class="catalog-button"><i class="fas fa-sliders text-link" aria-hidden="true"></i> More filters</summary>
+                <div class="grid gap-2 pt-2 sm:grid-cols-2">
+                    @foreach($advanced as $key => $label)
+                        <label>{{ $label }}<input name="{{ $key }}" class="catalog-filter-control" value="{{ $values[$key] ?? '' }}"></label>
+                    @endforeach
+                </div>
+            </details>
         @endif
-        @if($ordering)
-            <x-sort-dropdown :ordering="$ordering" />
-        @endif
-    </div>
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <x-inline-search :placeholder="$searchPlaceholder" :category="$searchCategory" />
-        <span class="text-sm text-gray-600 dark:text-gray-400">
-            <span class="font-semibold text-gray-800 dark:text-gray-200">{{ number_format($totalResults) }}</span> {{ $totalLabel }}
-        </span>
-    </div>
-</div>
+        <div class="catalog-sort">
+            <select aria-label="{{ $catalogTitle }} category" name="t" class="catalog-filter-control" @change="applyFilters">
+                @unless(isset($categories[$defaultCategory]))
+                    <option value="{{ $defaultCategory }}">All {{ Str::lower($catalogTitle) }}</option>
+                @endunless
+                @foreach($categories as $id => $name)
+                    <option value="{{ $id }}" @selected((int) $category === (int) $id)>{{ $name }}</option>
+                @endforeach
+            </select>
+            <select aria-label="Sort {{ Str::lower($catalogTitle) }}" name="ob" class="catalog-filter-control" @change="applyFilters">
+                <option value="">Recently posted</option>
+                @foreach($sorts as $key => $option)
+                    <option value="{{ $key }}" @selected(($query['ob'] ?? '') === $key)>{{ $option['label'] }}</option>
+                @endforeach
+            </select>
+        </div>
+    </form>
+    <details class="mt-2 text-sm">
+        <summary class="cursor-pointer text-fg-muted">Search individual releases</summary>
+        <x-inline-search placeholder="Search release names…" :category="$category" />
+    </details>
+    @if($values)
+        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            @foreach($values as $key => $value)
+                @php($label = $facets[$key][0] ?? $advanced[$key] ?? 'Title')
+                <a class="catalog-filter-chip break-all" href="{{ route($catalogRoute, array_diff_key($query, [$key => true])) }}" aria-label="Remove {{ $label }} filter">
+                    {{ $label }} · {{ $facets[$key][1][$value] ?? $value }} <i class="fas fa-xmark" aria-hidden="true"></i>
+                </a>
+            @endforeach
+            <a href="{{ route($catalogRoute, array_diff_key($query, $values)) }}" class="text-link">Clear filters</a>
+        </div>
+    @endif
+</section>

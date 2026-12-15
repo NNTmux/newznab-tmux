@@ -215,7 +215,7 @@ class ConsoleService
         }
 
         // Step 2: Get paginated console entity list with only needed columns
-        $consoleSql = 'SELECT con.id, con.title, con.cover, con.publisher, con.releasedate, con.review, con.url, '
+        $consoleSql = 'SELECT con.id, con.title, con.cover, con.platform, con.esrb, con.publisher, con.releasedate, con.review, con.url, '
             .'con.genres_id, genres.title AS genre, '
             .'MAX(r.postdate) AS latest_postdate, '
             .'COUNT(r.id) AS total_releases '
@@ -223,7 +223,7 @@ class ConsoleService
             .'INNER JOIN releases r ON con.id = r.consoleinfo_id '
             .'LEFT JOIN genres ON con.genres_id = genres.id '
             .'WHERE '.$baseWhere.' '
-            .'GROUP BY con.id, con.title, con.cover, con.publisher, con.releasedate, con.review, con.url, con.genres_id, genres.title '
+            .'GROUP BY con.id, con.title, con.cover, con.platform, con.esrb, con.publisher, con.releasedate, con.review, con.url, con.genres_id, genres.title '
             ."ORDER BY {$order[0]} {$order[1]} "
             ."LIMIT {$num} OFFSET {$start}";
 

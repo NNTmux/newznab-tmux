@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\GamesInfo;
 use App\Support\Navigation\ListFilters;
 use Dom\HTMLDocument;
 use Illuminate\Http\Request;
@@ -107,20 +108,16 @@ class ListFiltersTest extends TestCase
         $this->assertStringContainsString('label="Main category"', $browse);
         $this->assertStringContainsString('label="Category"', $browse);
 
-        foreach (['games', 'music', 'books', 'console'] as $page) {
-            $view = (string) file_get_contents(resource_path("views/{$page}/index.blade.php"));
-            $this->assertStringContainsString(':category-items="\\App\\Support\\Navigation\\ListFilters::categoryItems(', $view, $page);
-            $this->assertStringContainsString(':ordering="$ordering ?? null"', $view, $page);
-        }
-
-        $movies = (string) file_get_contents(resource_path('views/movies/index.blade.php'));
-        $this->assertStringContainsString('<select aria-label="Movie category" name="t"', $movies);
-        $this->assertStringContainsString('<select aria-label="Sort movies" name="ob"', $movies);
-        $this->assertStringContainsString('ListFilters::sortOptions($ordering)', $movies);
+        $toolbar = (string) file_get_contents(resource_path('views/components/cover-results-toolbar.blade.php'));
+        $this->assertStringContainsString('name="t"', $toolbar);
+        $this->assertStringContainsString('name="ob"', $toolbar);
+        $this->assertStringContainsString('ListFilters::sortOptions($ordering)', $toolbar);
 
         $adult = (string) file_get_contents(resource_path('views/xxx/index.blade.php'));
         $this->assertStringContainsString('<x-link-dropdown label="Category"', $adult);
-        $this->assertStringContainsString('<x-sort-dropdown :ordering="$ordering ?? []" />', $adult);
+        $this->assertStringContainsString("@extends('browse.index'", $adult);
+        $panel = (string) file_get_contents(resource_path('views/components/release-results-panel.blade.php'));
+        $this->assertStringContainsString('<x-sort-dropdown :ordering="$ordering" />', $panel);
     }
 
     #[Test]
@@ -133,5 +130,69 @@ class ListFiltersTest extends TestCase
         $this->assertStringContainsString('href="'.url('/browse/XXX/HD').'?t=6040&amp;ob=size_desc"', $html);
         $this->assertStringContainsString('>Covers</span>', $html);
         $this->assertStringContainsString('<x-view-toggle current-view="covers" covgroup="xxx"', (string) file_get_contents(resource_path('views/xxx/index.blade.php')));
+    }
+
+    #[Test]
+    public function cover_filters_keep_the_category_and_order_when_removing_one_filter(): void
+    {
+        $html = Blade::render(<<<'BLADE'
+            <x-cover-results-toolbar catalog-title="Audio" catalog-route="Audio"
+                :categories="[3040 => 'FLAC']" :category="3040" :default-category="3000"
+                :ordering="['artist_asc']" sort="artist_asc" :advanced="[]"
+                :facets="['artist' => ['Artist'], 'genre' => ['Genre', [7 => 'Jazz']]]"
+                :values="['artist' => 'Anna', 'genre' => '7']" />
+            BLADE);
+        $document = HTMLDocument::createFromString('<!doctype html><html><head><title>Filters</title></head><body>'.$html.'</body></html>');
+
+        $this->assertSame(route('Audio'), $document->querySelector('form')->getAttribute('action'));
+        $this->assertSame('3040', $document->querySelector('select[name=t] option[selected]')->getAttribute('value'));
+        $this->assertSame('artist_asc', $document->querySelector('select[name=ob] option[selected]')->getAttribute('value'));
+        $this->assertStringContainsString('Genre · Jazz', $html);
+        $this->assertSame(route('Audio', ['artist' => 'Anna', 't' => 3040, 'ob' => 'artist_asc']),
+            $document->querySelector('[aria-label="Remove Genre filter"]')->getAttribute('href'));
+        $this->assertStringContainsString('href="'.e(route('Audio', ['t' => 3040, 'ob' => 'artist_asc'])).'"', $html);
+    }
+
+    #[Test]
+    public function pc_game_cover_switch_uses_the_query_only_route(): void
+    {
+        $html = Blade::render('<x-view-toggle covgroup="games" category="Games" :category-id="4050" parentcat="PC" />');
+        $this->assertStringContainsString('href="'.route('Games', ['t' => 4050]).'"', $html);
+        $this->assertStringNotContainsString('/Games/Games', $html);
+    }
+
+    #[Test]
+    public function all_non_movie_cards_keep_their_metadata_and_release_tools(): void
+    {
+        $release = (object) ['guid' => str_repeat('a', 32), 'searchname' => 'Example.Release', 'size' => 1048576, 'nfoid' => 9];
+        foreach (['music' => 'artist', 'book' => 'author', 'console' => 'platform', 'games' => 'publisher'] as $type => $field) {
+            $result = (object) [
+                'id' => 1234,
+                'title' => 'Sample <script>',
+                $field => 'Example & Co',
+                'genres_id' => 17,
+                'releases' => [$release],
+                'total_releases' => 3,
+                'url' => 'javascript:alert(1)',
+            ];
+            if ($type === 'games') {
+                $result = new GamesInfo((array) $result);
+            }
+            $html = Blade::render('<x-cover-card :type="$type" :result="$result" :genres="[17 => \'Adventure\']" />', compact('type', 'result'));
+            $this->assertStringContainsString('Example &amp; Co', $html);
+            if ($result instanceof GamesInfo) {
+                $this->assertFalse($result->relationLoaded('genre'));
+                $this->assertStringContainsString('Adventure', $html);
+            }
+            $this->assertStringContainsString('Sample &lt;script&gt;', $html);
+            $this->assertStringNotContainsString('javascript:', $html);
+            $this->assertStringContainsString('href="'.url('/details/'.$release->guid).'"', $html);
+            $this->assertStringContainsString('Showing 1 of 3', $html);
+            $this->assertStringContainsString('1 MB', $html);
+            $this->assertStringContainsString('height="'.($type === 'music' ? '320' : '480').'"', $html);
+            foreach (['download-nzb', 'add-to-cart', 'chkRelease', 'nfo-badge'] as $control) {
+                $this->assertStringContainsString($control, $html);
+            }
+        }
     }
 }

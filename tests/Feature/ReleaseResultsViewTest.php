@@ -90,6 +90,11 @@ class ReleaseResultsViewTest extends TestCase
                 $this->assertSame($result->guid, $tool->getAttribute('data-guid'));
                 $this->assertSame('button', $tool->getAttribute('type'));
             }
+            $this->assertSame($result->searchname, $tools->getAttribute('data-viewer-release'));
+            $this->assertSame(4, $tools->querySelectorAll('[data-viewer-tool][aria-haspopup="dialog"]')->length);
+            foreach (['nfo', 'preview', 'sample', 'media'] as $type) {
+                $this->assertNotNull($tools->querySelector('[data-viewer-tool="'.$type.'"]'));
+            }
             $this->assertSame('17', $view->querySelector('.mediainfo-badge')->getAttribute('data-release-id'));
             $this->assertStringContainsString('Reported (2)', $view->textContent);
             $this->assertStringContainsString('Response', $view->textContent);
@@ -105,6 +110,7 @@ class ReleaseResultsViewTest extends TestCase
         $document = HTMLDocument::createFromString('<!doctype html><html><head><title>Releases</title></head><body>'.$html.'</body></html>');
 
         $this->assertSame(2, $document->querySelectorAll('.download-nzb')->length);
+        $this->assertSame(0, $document->querySelectorAll('[data-viewer-tool]')->length);
         $this->assertSame(0, $document->querySelectorAll('.report-trigger, .nfo-badge, .preview-badge, .sample-badge, .mediainfo-badge')->length);
         $this->assertSame(0, $document->querySelectorAll('a[title="Add to My Movies"]')->length);
         $this->assertStringContainsString('Unknown', $html);
@@ -120,7 +126,10 @@ class ReleaseResultsViewTest extends TestCase
             'nfostatus' => 1,
             'totalpart' => 12,
         ];
-        $html = view('details.partials.cover-actions', compact('release'))->render();
+        $html = view('details.partials.cover-actions', [
+            'release' => $release,
+            'reAudio' => [['audioformat' => 'AAC']],
+        ])->render();
         $document = HTMLDocument::createFromString('<!doctype html><html><head><title>Release</title></head><body>'.$html.'</body></html>');
 
         // The long name is the page heading (compact, wrapping header), not repeated next to the actions.
@@ -129,6 +138,8 @@ class ReleaseResultsViewTest extends TestCase
         $actions = $document->querySelector('.release-detail-actions');
         $this->assertSame('group', $actions->getAttribute('role'));
         $this->assertSame('Release actions', $actions->getAttribute('aria-label'));
+        $this->assertSame('19', $actions->querySelector('[data-viewer-tool="media"]')->getAttribute('data-release-id'));
+        $this->assertSame('nfo', $actions->querySelector('.nfo-badge')->getAttribute('data-viewer-tool'));
         $this->assertStringEndsWith('/getnzb/'.$release->guid, $document->querySelector('.download-nzb')->getAttribute('href'));
         foreach (['nfo-badge', 'filelist-badge', 'add-to-cart'] as $action) {
             $button = $actions->querySelector('.'.$action);
@@ -136,5 +147,16 @@ class ReleaseResultsViewTest extends TestCase
             $this->assertSame('button', $button->getAttribute('type'));
         }
         $this->assertSame(0, $document->querySelectorAll('.report-trigger')->length);
+    }
+
+    public function test_release_pages_render_one_shared_viewer_with_text_only_metadata(): void
+    {
+        $html = view('partials.release-modals')->render();
+        $this->assertSame(1, substr_count($html, 'x-data="releaseViewer"'));
+        $this->assertStringContainsString('x-text="nfo"', $html);
+        $this->assertStringContainsString('x-text="field.value"', $html);
+        $this->assertStringContainsString('x-text="language"', $html);
+        $this->assertStringContainsString('aria-label="Close viewer"', $html);
+        $this->assertStringContainsString('aria-label="Zoom in"', $html);
     }
 }

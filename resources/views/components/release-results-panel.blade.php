@@ -4,50 +4,44 @@
     'dateField' => 'adddate',
     'showTopPagination' => false,
     'showBottomPagination' => true,
-    'showSort' => true,
+    'ordering' => null,
 ])
 
 @php
-    $hasPaginatorLinks = is_object($results) && method_exists($results, 'links');
+    $hasPaginatorLinks = is_object($results) && method_exists($results, 'links') && $results->hasPages();
     $shouldShowThumbs = filter_var($showThumbs, FILTER_VALIDATE_BOOL);
 @endphp
 
 <form
     id="nzb_multi_operations_form"
+    class="release-selection"
     method="get"
     x-data="releaseMultiOps"
     @if($shouldShowThumbs) data-show-thumbs="{{ request()->query('thumbs', '0') === '1' ? '1' : '0' }}" @endif
 >
-    <div class="release-results-toolbar surface-panel-alt border-b px-4 py-4 sm:px-6">
-        <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-            <div class="min-w-0 text-sm text-gray-600 dark:text-gray-400">
+    <div class="release-results-toolbar surface-panel-alt flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-line p-3">
+        @if(isset($summary) || $hasPaginatorLinks)
+            <div class="min-w-0 text-sm text-fg-muted">
                 @isset($summary)
                     {{ $summary }}
                 @else
-                    Showing <span class="font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ number_format($results->firstItem() ?? 0) }}–{{ number_format($results->lastItem() ?? 0) }}</span>
-                    of <span class="font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ number_format($results->total()) }}</span> releases
+                    Showing <span class="font-semibold tabular-nums text-fg">{{ number_format($results->firstItem()) }}–{{ number_format($results->lastItem()) }}</span>
+                    of <span class="font-semibold tabular-nums text-fg">{{ number_format($results->total()) }}</span> releases
                 @endisset
             </div>
+        @endif
 
-            @isset($beforeActions)
-                <div class="flex min-w-0 flex-wrap items-center gap-3">
-                    {{ $beforeActions }}
-                </div>
+        @isset($beforeActions)
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+                {{ $beforeActions }}
+            </div>
+        @endisset
+
+        <div class="release-results-toolbar__filters ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+            @isset($toolbarRight)
+                {{ $toolbarRight }}
             @endisset
-        </div>
-
-        <div class="mt-4 flex flex-wrap items-center justify-between gap-4">
-            <x-release-bulk-actions />
-
-            <div class="release-results-toolbar__filters flex min-w-0 flex-wrap items-center gap-3">
-                @isset($toolbarRight)
-                    {{ $toolbarRight }}
-                @endisset
-
-                @if($showSort)
-                    <x-sort-dropdown />
-                @endif
-            </div>
+            <x-sort-dropdown :ordering="$ordering" />
         </div>
     </div>
 
@@ -64,4 +58,5 @@
             {{ $results->appends(request()->query())->links() }}
         </div>
     @endif
+    <x-release-bulk-actions />
 </form>

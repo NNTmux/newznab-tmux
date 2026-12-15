@@ -272,14 +272,14 @@ class GamesService
         }
 
         // Step 2: Get paginated games entity list with only needed columns
-        $gamesSql = 'SELECT gi.id, gi.title, gi.cover, gi.publisher, gi.releasedate, gi.review, gi.url, '
+        $gamesSql = 'SELECT gi.id, gi.title, gi.cover, gi.genres_id, gi.esrb, gi.publisher, gi.releasedate, gi.review, gi.url, '
             .'YEAR(gi.releasedate) AS year, '
             .'MAX(r.postdate) AS latest_postdate, '
             .'COUNT(r.id) AS total_releases '
             .'FROM gamesinfo gi '
             .'INNER JOIN releases r ON gi.id = r.gamesinfo_id '
             .'WHERE '.$baseWhere.' '
-            .'GROUP BY gi.id, gi.title, gi.cover, gi.publisher, gi.releasedate, gi.review, gi.url '
+            .'GROUP BY gi.id, gi.title, gi.cover, gi.genres_id, gi.esrb, gi.publisher, gi.releasedate, gi.review, gi.url '
             ."ORDER BY {$order[0]} {$order[1]} "
             ."LIMIT {$num} OFFSET {$start}";
 

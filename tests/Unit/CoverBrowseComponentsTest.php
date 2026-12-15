@@ -6,44 +6,27 @@ use PHPUnit\Framework\TestCase;
 
 class CoverBrowseComponentsTest extends TestCase
 {
-    public function test_cover_browse_pages_use_shared_toolbar_component(): void
+    public function test_all_cover_pages_share_one_layout_card_and_release_list(): void
     {
-        $books = (string) file_get_contents(__DIR__.'/../../resources/views/books/index.blade.php');
-        $music = (string) file_get_contents(__DIR__.'/../../resources/views/music/index.blade.php');
-        $games = (string) file_get_contents(__DIR__.'/../../resources/views/games/index.blade.php');
+        $views = __DIR__.'/../../resources/views/';
+        foreach (['movies', 'books', 'music', 'console', 'games'] as $page) {
+            $view = (string) file_get_contents($views.$page.'/index.blade.php');
+            $this->assertStringContainsString("@extends('browse.covers'", $view, $page);
+            $this->assertStringNotContainsString('@foreach', $view, $page);
+        }
 
-        $this->assertStringContainsString('<x-cover-results-toolbar', $books);
-        $this->assertStringContainsString('<x-cover-results-toolbar', $music);
-        $this->assertStringContainsString('<x-cover-results-toolbar', $games);
+        $catalog = (string) file_get_contents($views.'browse/covers.blade.php');
+        $this->assertStringContainsString('<x-cover-results-toolbar', $catalog);
+        $this->assertStringContainsString('<x-cover-card', $catalog);
+        $this->assertStringContainsString('<x-release-bulk-actions />', $catalog);
+        $this->assertStringContainsString('<x-cover-release-list', (string) file_get_contents($views.'components/cover-card.blade.php'));
+        $this->assertStringContainsString("@include('browse.partials.release-item'", (string) file_get_contents($views.'components/cover-release-list.blade.php'));
     }
 
-    public function test_cover_browse_release_cards_use_shared_release_list_component(): void
+    public function test_basket_keeps_its_specific_bulk_actions(): void
     {
-        $console = (string) file_get_contents(__DIR__.'/../../resources/views/console/index.blade.php');
-        $music = (string) file_get_contents(__DIR__.'/../../resources/views/music/index.blade.php');
-        $games = (string) file_get_contents(__DIR__.'/../../resources/views/games/index.blade.php');
-        $component = (string) file_get_contents(__DIR__.'/../../resources/views/components/cover-release-list.blade.php');
-
-        $this->assertStringContainsString('<x-cover-release-list', $console);
-        $this->assertStringContainsString('<x-cover-release-list', $music);
-        $this->assertStringContainsString('<x-cover-release-list', $games);
-        $this->assertStringNotContainsString('$displayReleases = array_slice', $console);
-        $this->assertStringNotContainsString('$displayReleases = array_slice', $music);
-        $this->assertStringNotContainsString('$displayReleases = array_slice', $games);
-
-        $this->assertStringContainsString('nfo-badge', $component);
-        $this->assertStringContainsString('add-to-cart', $component);
-        $this->assertStringContainsString('chkRelease', $component);
-        $this->assertStringContainsString('Available releases', $component);
-    }
-
-    public function test_console_and_basket_reuse_the_shared_toolbar_and_bulk_actions(): void
-    {
-        $console = file_get_contents(__DIR__.'/../../resources/views/console/index.blade.php');
         $cart = file_get_contents(__DIR__.'/../../resources/views/cart/index.blade.php');
 
-        $this->assertStringContainsString('<x-cover-results-toolbar', $console);
-        $this->assertStringContainsString('<x-release-bulk-actions />', $console);
         $this->assertStringContainsString('release-bulk-actions__button', $cart);
         $this->assertStringContainsString('nzb_multi_operations_download_cart', $cart);
         $this->assertStringNotContainsString('<h5', $cart);

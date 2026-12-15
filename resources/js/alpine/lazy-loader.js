@@ -20,14 +20,11 @@ const lazyComponentMap = {
     'passwordToggle':  () => import('./components/password-toggle.js'),
 
     // --- Modal components (only on release pages) ---
-    'nfoModal':        () => import('./components/nfo-modal.js'),
+    'releaseViewer':   () => import('./components/release-viewer.js'),
     'filelistModal':   () => import('./components/filelist-modal.js'),
-    'previewModal':    () => import('./components/preview-modal.js'),
-    'mediainfoModal':  () => import('./components/mediainfo-modal.js'),
-    'imageModal':      () => import('./components/image-modal.js'),
 
     // --- Page-specific components ---
-    'moviesPage':      () => import('./components/movies-page.js'),
+    'coverCatalog':    () => import('./components/cover-catalog.js'),
     'contentToggle':   () => import('./components/content-toggle.js'),
     'contentEditor':   () => import('./components/content-toggle.js'),  // same file
     'releaseReport':   () => import('./components/release-report.js'),
