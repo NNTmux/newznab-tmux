@@ -181,6 +181,7 @@ class DetailsController extends BasePageController
 
         $this->viewData = array_merge($this->viewData, [
             'release' => $data,
+            'rarFiles' => $this->releaseExtraService->getRarContents($data['id'], (string) $data['name']),
             'reVideo' => $reVideo,
             'reAudio' => $reAudio,
             'reSubs' => $reSubs,

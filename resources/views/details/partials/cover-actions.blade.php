@@ -39,6 +39,12 @@
                 <i class="fas fa-list" aria-hidden="true"></i> View files
             </button>
         @endif
+        @if(!empty($rarFiles))
+            <button type="button" class="release-inspection-actions__rar" data-viewer-tool="rar"
+                    data-summary="{{ number_format(count($rarFiles)) }} {{ Str::plural('file', count($rarFiles)) }}" aria-haspopup="dialog">
+                <i class="fas fa-file-zipper" aria-hidden="true"></i> RAR contents
+            </button>
+        @endif
         @auth
             @if(auth()->user()->hasRole('Admin') || auth()->user()->hasRole('Moderator'))
                 <a href="{{ route('admin.release-edit', ['id' => $release->guid]) }}" class="release-detail-actions__edit" title="Edit release">

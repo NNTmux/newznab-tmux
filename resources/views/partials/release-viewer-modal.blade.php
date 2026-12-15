@@ -16,8 +16,8 @@
                 <i class="fas fa-xmark text-lg" aria-hidden="true"></i>
             </button>
         </header>
-        <div class="viewer-tools" role="group" aria-label="Available release tools" x-show="multiple">
-            @foreach(['preview' => ['fa-image', 'Preview'], 'sample' => ['fa-images', 'Sample'], 'nfo' => ['fa-file-lines', 'NFO'], 'media' => ['fa-circle-info', 'Media Info']] as $tool => [$icon, $label])
+        <div class="viewer-tools flex-wrap" role="group" aria-label="Available release tools" x-show="multiple">
+            @foreach(['preview' => ['fa-image', 'Preview'], 'sample' => ['fa-images', 'Sample'], 'nfo' => ['fa-file-lines', 'NFO'], 'media' => ['fa-circle-info', 'Media Info'], 'rar' => ['fa-file-zipper', 'RAR']] as $tool => [$icon, $label])
                 <button type="button" class="release-inspection-actions__{{ $tool }}" x-show="sources.{{ $tool }}"
                         :aria-pressed="active === '{{ $tool }}'" @click="select('{{ $tool }}')">
                     <i class="fas {{ $icon }}" aria-hidden="true"></i>{{ $label }}
@@ -36,6 +36,27 @@
             </div>
             <div x-show="ready && isImage" x-ref="image" class="viewer-image" :data-zoom="zoom"></div>
             <pre x-show="ready && active === 'nfo'" x-text="nfo" class="viewer-nfo" :class="{ 'viewer-wrap': wrap }"></pre>
+            @if(!empty($rarFiles))
+                <div x-show="ready && active === 'rar'" class="p-4">
+                    <table class="w-full text-left text-sm" aria-label="RAR contents">
+                        <thead class="text-fg-muted">
+                            <tr>
+                                <th scope="col" class="pb-2">File name</th>
+                                <th scope="col" class="pb-2 text-right">Size</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($rarFiles as $file)
+                                <tr class="border-t border-line">
+                                    <td class="py-2 pr-3 wrap-anywhere font-mono">{{ $file->name }}</td>
+                                    <td class="py-2 text-right whitespace-nowrap tabular-nums">{{ formatBytes((int) $file->size) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                    <p class="mt-3 text-xs text-fg-muted">Only files identified during archive inspection are listed.</p>
+                </div>
+            @endif
             <div x-show="ready && active === 'media'" class="viewer-media">
                 <template x-for="section in sections" :key="section.title">
                     <section :class="{ 'viewer-audio': section.audio }">
@@ -61,7 +82,7 @@
             </div>
         </div>
 
-        <div class="viewer-footer" x-show="ready">
+        <div class="viewer-footer" x-show="ready && summary">
             <span class="mr-auto text-xs tabular-nums text-fg-muted" x-text="summary"></span>
             <div x-show="isImage" class="flex items-center gap-1">
                 <button type="button" @click="zoomOut()" :disabled="zoom === 1" aria-label="Zoom out"><i class="fas fa-minus" aria-hidden="true"></i></button>
@@ -73,9 +94,6 @@
             </div>
             <button type="button" x-show="active === 'nfo'" @click="wrap = !wrap" :aria-pressed="wrap">
                 <i class="fas fa-align-left" aria-hidden="true"></i> Wrap
-            </button>
-            <button type="button" x-show="!isImage" @click="copy()">
-                <i class="fas fa-copy" aria-hidden="true"></i><span aria-live="polite" x-text="copyLabel"></span>
             </button>
         </div>
     </section>

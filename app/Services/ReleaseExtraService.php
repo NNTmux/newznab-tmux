@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\AudioData;
+use App\Models\ReleaseFile;
 use App\Models\ReleaseSubtitle;
 use App\Models\VideoData;
 use App\Support\ReleaseSearchIndexSync;
@@ -14,10 +15,51 @@ use Illuminate\Support\Facades\DB;
 use Mhor\MediaInfo\Container\MediaInfoContainer;
 
 /**
- * Service for managing release extra data (video, audio, and subtitles).
+ * Service for managing release media and archive metadata.
  */
 class ReleaseExtraService
 {
+    /**
+     * Raw posts and PAR2 listings share release_files with archive members.
+     * A stored member CRC can identify an archive listing even when the subject
+     * is obfuscated. For members without a CRC, look for a RAR volume instead.
+     *
+     * @return list<ReleaseFile>
+     */
+    public function getRarContents(int $id, string $subject): array
+    {
+        $files = ReleaseFile::query()->where('releases_id', $id)->orderBy('name')
+            ->get(['name', 'size', 'crc32']);
+
+        $hasRar = preg_match('/\.(?:rar|r\d{2,3})\b/i', $subject) === 1;
+        $hasOtherArchive = preg_match('/\.(?:zipx?|7z)\b/i', $subject) === 1;
+        $members = [];
+        foreach ($files as $file) {
+            $name = trim($file->name);
+            if ($name === '' || ! ReleaseFile::isStorableName($file->name)
+                || preg_match('/\.(?:part\d+|rev|par2|sfv|srs|nzb)$/i', $name)) {
+                continue;
+            }
+
+            if (preg_match('/\.(?:rar|r\d{2,3})$/i', $name)) {
+                $hasRar = true;
+            } elseif (preg_match('/\.(?:zipx?|7z|z\d{2,3})(?:\.\d+)?$/i', $name)) {
+                $hasOtherArchive = true;
+            } elseif (! preg_match('/\.\d{3}$/', $name)) {
+                $members[] = $file;
+            }
+        }
+
+        if ($hasRar) {
+            return $members;
+        }
+
+        return $hasOtherArchive ? [] : array_values(array_filter(
+            $members,
+            fn (ReleaseFile $file): bool => trim((string) $file->crc32) !== '',
+        ));
+    }
+
     /**
      * Get video data for a release.
      *

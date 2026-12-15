@@ -6,10 +6,12 @@ namespace Tests\Feature;
 
 use App\Models\Category;
 use App\Models\MovieInfo;
+use App\Services\ReleaseExtraService;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Bootstrap\LoadConfiguration;
+use Illuminate\Support\Facades\DB;
 use Mockery;
 use PDO;
 use PHPUnit\Framework\Attributes\Test;
@@ -62,6 +64,60 @@ class ReleaseDetailsViewTest extends TestCase
             'fromname' => 'poster@example.invalid',
             'imdbid' => null,
         ], $overrides);
+    }
+
+    #[Test]
+    public function rar_contents_are_separate_from_the_posted_file_list(): void
+    {
+        DB::statement('CREATE TABLE release_files (releases_id INTEGER, name TEXT, size INTEGER, crc32 TEXT)');
+        DB::table('release_files')->insert([
+            ['releases_id' => 7, 'name' => 'subtitles/<en>.srt', 'size' => 1024, 'crc32' => ''],
+            ['releases_id' => 7, 'name' => 'Movie.mkv', 'size' => 1048576, 'crc32' => '0123abcd'],
+            ['releases_id' => 7, 'name' => 'Movie.part01.rar', 'size' => 512, 'crc32' => ''],
+            ['releases_id' => 7, 'name' => 'Movie.par2', 'size' => 64, 'crc32' => ''],
+            ['releases_id' => 8, 'name' => 'Other.mkv', 'size' => 128, 'crc32' => 'fedcba98'],
+        ]);
+
+        $release = $this->release();
+        $service = new ReleaseExtraService;
+        $rarFiles = $service->getRarContents($release->id, 'Movie');
+        $this->assertSame(['Movie.mkv', 'subtitles/<en>.srt'], array_column($rarFiles, 'name'));
+        $this->assertSame(['Other.mkv'], array_column($service->getRarContents(8, 'obfuscated'), 'name'));
+        $this->assertSame([], $service->getRarContents(8, '"Other.zip" yEnc'));
+
+        $actions = view('details.partials.cover-actions', compact('release', 'rarFiles'))->render();
+        $this->assertMatchesRegularExpression('/View files\s*<\/button>\s*<button [^>]*data-viewer-tool="rar"/', $actions);
+        $this->assertStringContainsString('data-summary="2 files"', $actions);
+        $viewer = view('partials.release-modals', compact('rarFiles'))->render();
+        $this->assertStringContainsString('subtitles/&lt;en&gt;.srt', $viewer);
+        $this->assertStringContainsString('>1 MB</td>', $viewer);
+        $this->assertStringNotContainsString('Movie.part01.rar', $viewer);
+    }
+
+    #[Test]
+    public function raw_files_volumes_and_missing_listings_do_not_offer_rar_contents(): void
+    {
+        DB::statement('CREATE TABLE release_files (releases_id INTEGER, name TEXT, size INTEGER, crc32 TEXT)');
+        DB::table('release_files')->insert([
+            ['releases_id' => 7, 'name' => 'Plain.mkv', 'size' => 512, 'crc32' => ''],
+            ['releases_id' => 8, 'name' => 'Movie.r00', 'size' => 1024, 'crc32' => ''],
+            ['releases_id' => 8, 'name' => 'Movie.sfv', 'size' => 32, 'crc32' => ''],
+            ['releases_id' => 10, 'name' => 'Movie.7z.001', 'size' => 1024, 'crc32' => ''],
+            ['releases_id' => 10, 'name' => 'Movie.mkv', 'size' => 1024, 'crc32' => '0123abcd'],
+        ]);
+
+        $service = new ReleaseExtraService;
+        $this->assertSame([], $service->getRarContents(8, 'Movie.rar'));
+        $this->assertSame([], $service->getRarContents(9, 'Missing.part01.rar'));
+        $this->assertSame([], $service->getRarContents(10, 'Movie'));
+        $this->assertCount(1, $service->getRarContents(7, '"Movie.part01.RAR" yEnc'));
+
+        $release = $this->release(['rarinnerfilecount' => 1]);
+        $rarFiles = $service->getRarContents($release->id, '"Plain.mkv" yEnc');
+        $actions = view('details.partials.cover-actions', compact('release', 'rarFiles'))->render();
+        $this->assertStringContainsString('View files', $actions);
+        $this->assertStringNotContainsString('data-viewer-tool="rar"', $actions);
+        $this->assertStringNotContainsString('aria-label="RAR contents"', view('partials.release-viewer-modal', compact('rarFiles'))->render());
     }
 
     #[Test]

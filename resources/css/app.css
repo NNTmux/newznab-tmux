@@ -1075,11 +1075,13 @@ dialog.app-modal::backdrop {
 }
 
 .release-row-actions > a.release-row-actions__movies,
+.release-inspection-actions__rar,
 .release-detail-actions > .filelist-badge {
     @apply text-purple-700 hover:bg-purple-50;
 }
 
 .dark .release-row-actions > a.release-row-actions__movies,
+.dark .release-inspection-actions__rar,
 .dark .release-detail-actions > .filelist-badge {
     @apply text-purple-400 hover:bg-purple-400/10;
 }

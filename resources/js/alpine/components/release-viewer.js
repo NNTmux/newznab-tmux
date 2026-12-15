@@ -1,6 +1,6 @@
 import Alpine from '@alpinejs/csp';
 
-const titles = { preview: 'Preview', sample: 'Sample', nfo: 'NFO file', media: 'Media information' };
+const titles = { preview: 'Preview', sample: 'Sample', nfo: 'NFO file', media: 'Media information', rar: 'RAR contents' };
 
 function value(input, suffix = '') {
     const text = String(input ?? '').trim();
@@ -64,7 +64,6 @@ Alpine.data('releaseViewer', () => ({
     loading: false,
     error: '',
     summary: '',
-    copyLabel: 'Copy',
     zoom: 1,
     wrap: false,
     nfo: '',
@@ -91,6 +90,7 @@ Alpine.data('releaseViewer', () => ({
             const { viewerTool: tool, guid, imageUrl, releaseId } = button.dataset;
             if (tool === 'nfo') sources.nfo = base + '/nfo/' + encodeURIComponent(guid) + '?modal=1';
             if (tool === 'media') sources.media = base + '/api/release/' + encodeURIComponent(releaseId) + '/mediainfo';
+            if (tool === 'rar') sources.rar = button.dataset.summary;
             if (tool === 'preview' || tool === 'sample') {
                 sources[tool] = imageUrl || base + '/covers/' + tool + '/' + encodeURIComponent(guid) + '_thumb.webp';
             }
@@ -115,8 +115,7 @@ Alpine.data('releaseViewer', () => ({
         const url = this.sources[this.active];
         this.loading = true;
         this.error = '';
-        this.summary = '';
-        this.copyLabel = 'Copy';
+        this.summary = this.active === 'rar' ? this.sources.rar : '';
         this.zoom = 1;
         this.wrap = false;
         this.$refs.body.scrollTo(0, 0);
@@ -177,20 +176,6 @@ Alpine.data('releaseViewer', () => ({
             body.scrollLeft = x * body.scrollWidth - body.clientWidth / 2;
             body.scrollTop = y * body.scrollHeight - body.clientHeight / 2;
         });
-    },
-
-    async copy() {
-        const { signal } = this.request;
-        const text = this.active === 'nfo' ? this.nfo : this.$refs.body.innerText;
-        try {
-            await navigator.clipboard.writeText(text);
-            if (!signal.aborted) this.copyLabel = 'Copied';
-        } catch {
-            if (!signal.aborted) this.copyLabel = 'Copy failed';
-        }
-        setTimeout(() => {
-            if (!signal.aborted) this.copyLabel = 'Copy';
-        }, 2000);
     },
 
     close() {
