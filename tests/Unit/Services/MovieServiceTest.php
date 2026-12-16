@@ -648,6 +648,13 @@ class MovieServiceTest extends ImdbScraperTestCase
     {
         return [
             'omitted apostrophe' => [self::JUSTICE_LEAGUE_RELEASE, 'Zack Snyders Justice League', '2021', []],
+            'year joined to resolution' => ['Extreme.Job.20191080p.BluRay.DD5.1.x264-BdC', 'Extreme Job', '2019', []],
+            'year joined to source' => ['It.Crawl.Beneath.2022BluRay.1080p.REMUX.AVC.DTS-HD.MA.5.1-LEGi0N', 'It Crawl Beneath', '2022', []],
+            'hyphenated year' => ['Angel.Baby-1961-WAC_morph_DVDRip_Guild55', 'Angel Baby', '1961', []],
+            'hyphenated tags' => ['Daybreakers-German-2009-DVDRip-XviD-ViDEOWELT', 'Daybreakers', '2009', []],
+            'quoted filename after codec' => ['MoBee1 #8>) - x264 - "Lord of the Flies (1990) 1080p NL Subs.par2"', 'Lord of the Flies', '1990', []],
+            'hyphens within title' => ['5-25-77.2022.1080p.AMZN.WEB-DL.DDP5.1.H.264-NPMS', '5-25-77', '2022', []],
+            'season range' => ['Cricket.2021-22.Mens.T20.World.Cup.720p.x264', 'Cricket 2021-22 Mens T20 World Cup', '', []],
             'hyphenated title' => ['Re-Animator.1985.2160p.UHD.BDRip.HEVC.10bit.DV.HDR.DTS-HD.MA.5.1-MUSHR00M', 'Re-Animator', '1985', []],
             'hyphenated multi-word title' => ['Spider-Man.Brand.New.Day.2026.2160p.iT.WEB-DL.DDP5.1.Atmos.H.265-Kitsune', 'Spider-Man Brand New Day', '2026', []],
             'two letter title' => ['Pi.1998.UHD.BluRay.1080p.DD+Atmos.5.1.DoVi.HDR10+.x265-SM737', 'Pi', '1998', []],

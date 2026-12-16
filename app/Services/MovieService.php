@@ -2056,16 +2056,48 @@ class MovieService
     }
 
     /**
-     * Re-verify a release's IMDb match against its searchname and the local movieinfo row.
-     * Returns null when the release cannot be verified (unparseable name or no local info).
+     * Rechecking an existing link needs stronger evidence to remove it than rejecting
+     * a new search result. Return null when the local evidence is inconclusive.
      */
-    public function verifyReleaseMovieMatch(string $searchname, string $imdbId): ?bool
+    public function verifyReleaseMovieMatch(string $searchname, string|MovieInfo $imdbId): ?bool
     {
-        if (! $this->parseMovieSearchName($searchname)) {
+        if (! $this->parseMovieSearchName($searchname) || $this->currentTitle === '') {
             return null;
         }
 
-        return $this->candidateMatchesLocalInfo($imdbId);
+        $movie = $imdbId instanceof MovieInfo ? $imdbId : MovieInfo::query()->where('imdbid', $imdbId)->first(['title', 'year']);
+        if ($movie === null || trim((string) $movie->title) === '') {
+            return null;
+        }
+
+        $similarity = $this->bestTitleSimilarity([$movie->title]);
+        if ($similarity === null) {
+            // A feature and its making-of are distinct even when the year is identical.
+            return false;
+        }
+
+        $difference = $this->yearDifference($movie->year);
+        if ($difference === 0 || ($difference === 1 && $similarity >= 95)) {
+            return true;
+        }
+
+        if ($difference === null || (int) $movie->year === 0) {
+            return $similarity >= self::MATCH_PERCENT ? true : null;
+        }
+
+        // Festival and distribution years can disagree. A translated title may
+        // also be missing from movieinfo, which stores just one title.
+        if ($difference === 1 || $similarity === 100.0) {
+            return null;
+        }
+
+        foreach ($this->alternateTitles as $alternate) {
+            if ($this->normalizeTitleForComparison($alternate) === $this->normalizeTitleForComparison($movie->title)) {
+                return null;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2123,12 +2155,20 @@ class MovieService
      */
     private function splitTitleAndYear(string $name): array
     {
+        // Some Usenet subjects put a codec before the quoted filename.
+        if (preg_match('/ - "([^"]+\((?:19|20)\d{2}\)[^"]*)"/u', $name, $quoted)) {
+            $name = $quoted[1];
+        }
+
         $sourceTagOffset = $this->firstTagOffset($name, self::SOURCE_TAG_PATTERN);
         $latestYear = (int) now()->year + 1;
         $year = '';
         $yearOffset = null;
 
-        if (preg_match_all('/(?<![^\s(\[])((?:19|20)\d{2})(?![^\s)\]])/', $name, $hits, PREG_OFFSET_CAPTURE)) {
+        // Accept "Title-1961-WAC" and "Title 20191080p" without treating
+        // a season range (2021-22) or a calendar date as the release year.
+        $yearPattern = '/(?<![^\s(\[-])((?:19|20)\d{2})(?=$|[\s)\]]|-(?!\d+\b)|'.self::SOURCE_TAG_PATTERN.'(?![^\s-]))/i';
+        if (preg_match_all($yearPattern, $name, $hits, PREG_OFFSET_CAPTURE)) {
             foreach ($hits[1] as [$candidate, $offset]) {
                 if ($sourceTagOffset !== null && $offset > $sourceTagOffset) {
                     break;
@@ -2201,7 +2241,7 @@ class MovieService
         // Tag words can also be the title ("The German" (2008), "French" (2024)): stop
         // stripping before only an article or nothing is left.
         while (true) {
-            $stripped = $this->trimTitle((string) preg_replace('/(?<!\S)'.self::TRAILING_TAG_PATTERN.'$/iu', '', $title));
+            $stripped = $this->trimTitle((string) preg_replace('/(?<![^\s-])'.self::TRAILING_TAG_PATTERN.'$/iu', '', $title));
             if ($stripped === $title || ! $this->hasTitleWords($stripped)) {
                 break;
             }

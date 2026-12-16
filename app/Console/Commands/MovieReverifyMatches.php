@@ -18,6 +18,8 @@ class MovieReverifyMatches extends Command
 {
     protected $signature = 'movie:reverify-matches
                             {--dry-run : Only report mismatches without changing anything}
+                            {--searchname= : Check one movie release by its exact search name}
+                            {--release-id= : Check one movie release by numeric ID}
                             {--limit= : Maximum number of releases to check}
                             {--repair-links : Requeue releases whose IMDb lookup failed but kept an old movieinfo link, and link releases to existing movieinfo rows}';
 
@@ -31,71 +33,124 @@ class MovieReverifyMatches extends Command
         $limit = $this->option('limit');
         $limit = is_numeric($limit) && (int) $limit > 0 ? (int) $limit : null;
 
+        $byId = $this->input->hasParameterOption('--release-id');
+        $byName = $this->input->hasParameterOption('--searchname');
+        $targeted = $byId || $byName;
+
+        if (($byId && $byName) || ($targeted && $this->option('repair-links'))) {
+            $this->error('Use only one of --release-id, --searchname or --repair-links.');
+
+            return self::FAILURE;
+        }
+
         if ($this->option('repair-links')) {
             return $this->repairLinks($dryRun, $limit);
         }
 
-        $query = Release::query()
-            ->select(['id', 'searchname', 'imdbid'])
-            ->whereBetween('categories_id', [Category::MOVIE_ROOT, Category::MOVIE_OTHER])
-            ->whereNotNull('imdbid')
-            ->where('imdbid', '<>', '')
-            ->whereNotIn('imdbid', imdb_id_pending_values());
+        $query = $this->movieReleases()->select(['id', 'searchname', 'imdbid', 'movieinfo_id']);
+        if ($targeted) {
+            $id = filter_var($this->option('release-id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $name = (string) $this->option('searchname');
+            if (($byId && $id === false) || ($byName && trim($name) === '')) {
+                $this->error('Supply a positive --release-id or a non-empty --searchname.');
 
-        $checked = 0;
-        $skipped = 0;
-        $mismatched = [];
+                return self::FAILURE;
+            }
 
-        $process = function ($releases) use (&$checked, &$skipped, &$mismatched, $movieService, $limit): bool {
+            // Resolve the target before applying any limit or IMDb filter. A
+            // duplicate name must never silently select the first matching row.
+            $targets = ($byId ? $query->whereKey($id) : $query->where('searchname', $name))->limit(2)->get();
+            if ($targets->isEmpty()) {
+                $this->error('No movie release matched the supplied selector.');
+
+                return self::FAILURE;
+            }
+            if ($targets->count() > 1) {
+                $this->error('Multiple movie releases matched. Use --release-id to select one. First IDs: '.$targets->pluck('id')->implode(', '));
+
+                return self::FAILURE;
+            }
+        } else {
+            $query->whereNotNull('imdbid')
+                ->where('imdbid', '<>', '')
+                ->whereNotIn('imdbid', imdb_id_pending_values());
+            if ($limit !== null) {
+                $query->limit($limit);
+            }
+        }
+
+        $checked = $skipped = $mismatched = $reset = 0;
+        $process = function (Collection $releases) use (&$checked, &$skipped, &$mismatched, &$reset, $movieService, $dryRun, $targeted): void {
+            $movies = MovieInfo::query()
+                ->whereIn('imdbid', $releases->pluck('imdbid')->uniqueStrict()->all())
+                ->get(['imdbid', 'title', 'year'])
+                ->keyBy('imdbid');
+
             foreach ($releases as $release) {
-                if ($limit !== null && $checked >= $limit) {
-                    return false;
-                }
-
                 $checked++;
-                $result = $movieService->verifyReleaseMovieMatch($release->searchname, (string) $release->imdbid);
+                $movie = $movies->get($release->imdbid);
+                $result = $movie === null ? null : $movieService->verifyReleaseMovieMatch($release->searchname, $movie);
+                $description = "release {$release->id} ({$release->searchname})";
+                if ($movie !== null) {
+                    $description .= " matched to tt{$release->imdbid} — {$movie->title} ({$movie->year})";
+                }
 
                 if ($result === null) {
                     $skipped++;
-
-                    continue;
-                }
-
-                if ($result === false) {
-                    $mismatched[] = (int) $release->id;
-                    $this->warn("Mismatch: release {$release->id} ({$release->searchname}) matched to tt{$release->imdbid}");
+                    if ($targeted || $this->output->isVerbose()) {
+                        $this->line("Unverifiable: {$description}".($movie === null ? ' (no local movie metadata)' : ''));
+                    }
+                } elseif ($result) {
+                    if ($targeted) {
+                        $this->info("Match: {$description}");
+                    }
+                } else {
+                    $mismatched++;
+                    $this->warn("Mismatch: {$description}");
+                    if (! $dryRun && $this->resetMismatch($release)) {
+                        $reset++;
+                    }
                 }
             }
-
-            return true;
         };
 
-        if ($limit !== null) {
-            $process($query->limit($limit)->get());
+        if (isset($targets)) {
+            $process($targets);
         } else {
             $query->chunkById(500, $process);
         }
 
-        $this->info("Checked {$checked} movie releases, skipped {$skipped} unverifiable, found ".count($mismatched).' mismatches.');
-
+        $this->info("Checked {$checked} movie releases, skipped {$skipped} unverifiable, found {$mismatched} mismatches.");
         if ($dryRun) {
-            if ($mismatched !== []) {
-                $this->info('Dry run: no changes made.');
+            $this->info('Dry run: no changes made.');
+        } elseif ($mismatched > 0) {
+            if ($reset > 0) {
+                ReleaseBrowseService::bumpCacheVersion();
             }
-
-            return self::SUCCESS;
-        }
-
-        foreach (array_chunk($mismatched, 100) as $chunk) {
-            Release::query()->whereIn('id', $chunk)->update(['imdbid' => null, 'movieinfo_id' => null]);
-            ReleaseSearchIndexSync::forIds($chunk);
-        }
-
-        if ($mismatched !== []) {
-            $this->info('Reset imdbid/movieinfo_id for '.count($mismatched).' mismatched releases.');
+            $this->info("Reset imdbid/movieinfo_id for {$reset} mismatched releases.");
         }
 
         return self::SUCCESS;
+    }
+
+    private function resetMismatch(Release $release): bool
+    {
+        // A worker or an admin may have corrected the link since we read it.
+        $changed = $this->movieReleases()->whereKey($release->id)
+            ->where('searchname', $release->searchname)
+            ->where('imdbid', $release->imdbid)
+            ->where('movieinfo_id', $release->movieinfo_id)
+            ->update(['imdbid' => null, 'movieinfo_id' => null]);
+
+        if ($changed === 0) {
+            $this->warn("Skipped release {$release->id} because it changed during verification.");
+
+            return false;
+        }
+
+        ReleaseSearchIndexSync::forIds([$release->id]);
+
+        return true;
     }
 
     /**
