@@ -36,6 +36,8 @@ use Tests\Unit\ImdbScraperTestCase;
 
 class MovieServiceTest extends ImdbScraperTestCase
 {
+    private const JUSTICE_LEAGUE_RELEASE = 'Zack.Snyders.Justice.League.2021.REPACK.UHD.BluRay.2160p.DDP.7.1.DV.HDR.x265-BHDStudio';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -645,6 +647,7 @@ class MovieServiceTest extends ImdbScraperTestCase
     public static function releaseNameProvider(): array
     {
         return [
+            'omitted apostrophe' => [self::JUSTICE_LEAGUE_RELEASE, 'Zack Snyders Justice League', '2021', []],
             'hyphenated title' => ['Re-Animator.1985.2160p.UHD.BDRip.HEVC.10bit.DV.HDR.DTS-HD.MA.5.1-MUSHR00M', 'Re-Animator', '1985', []],
             'hyphenated multi-word title' => ['Spider-Man.Brand.New.Day.2026.2160p.iT.WEB-DL.DDP5.1.Atmos.H.265-Kitsune', 'Spider-Man Brand New Day', '2026', []],
             'two letter title' => ['Pi.1998.UHD.BluRay.1080p.DD+Atmos.5.1.DoVi.HDR10+.x265-SM737', 'Pi', '1998', []],
@@ -683,6 +686,97 @@ class MovieServiceTest extends ImdbScraperTestCase
         $this->invokeParse($service, 'Spider-Man.Brand.New.Day.2026.2160p.iT.WEB-DL.DDP5.1.Atmos.H.265-Kitsune');
 
         $this->assertSame('30460310', $this->invokeLocalIMDBSearch($service));
+    }
+
+    #[Test]
+    public function it_requeues_the_feature_and_keeps_the_actual_making_of_release(): void
+    {
+        $documentary = MovieInfo::query()->create(['imdbid' => '1000001', 'title' => "Making of Zack Snyder's Justice League", 'year' => '2021']);
+        $feature = MovieInfo::query()->create(['imdbid' => '12361974', 'title' => "Zack Snyder's Justice League", 'year' => '2021']);
+        Release::query()->insert([
+            ['id' => 1, 'searchname' => self::JUSTICE_LEAGUE_RELEASE, 'categories_id' => 2040, 'imdbid' => $documentary->imdbid, 'movieinfo_id' => $documentary->id],
+            ['id' => 2, 'searchname' => 'The.Making-of.Zack.Snyders.Justice.League.2021.1080p', 'categories_id' => 2040, 'imdbid' => $documentary->imdbid, 'movieinfo_id' => $documentary->id],
+        ]);
+        Search::shouldReceive('updateRelease')->twice()->with(1);
+
+        $this->artisan('movie:reverify-matches')->assertSuccessful();
+
+        $this->assertDatabaseHas('releases', ['id' => 1, 'imdbid' => null, 'movieinfo_id' => null]);
+        $this->assertDatabaseHas('releases', ['id' => 2, 'imdbid' => $documentary->imdbid, 'movieinfo_id' => $documentary->id]);
+
+        $service = new MovieService;
+        $service->echooutput = false;
+        $this->invokeParse($service, self::JUSTICE_LEAGUE_RELEASE);
+        $this->assertSame($feature->imdbid, $this->invokeLocalIMDBSearch($service));
+        $service->processMovieReleases();
+
+        $this->assertSame('Local DB', $service->service);
+        $this->assertDatabaseHas('releases', ['id' => 1, 'imdbid' => $feature->imdbid, 'movieinfo_id' => $feature->id]);
+    }
+
+    #[Test]
+    public function it_skips_a_making_of_search_result_even_when_the_year_matches(): void
+    {
+        $scraper = Mockery::mock(ImdbScraper::class);
+        $scraper->shouldReceive('isScrapingEnabled')->andReturn(true);
+        $scraper->shouldReceive('search')->once()->with('Zack Snyders Justice League')->andReturn([
+            ['imdbid' => '1000001', 'title' => "Making of Zack Snyder's Justice League", 'year' => '2021', 'type' => 'movie', 'cover' => ''],
+        ]);
+        $this->app->instance(ImdbScraper::class, $scraper);
+        $service = new class extends MovieService
+        {
+            public function doMovieUpdate(string $buffer, string $service, int $id, int $processImdb = 1): string
+            {
+                return $buffer;
+            }
+        };
+        $this->invokeParse($service, self::JUSTICE_LEAGUE_RELEASE);
+
+        $this->assertFalse((new \ReflectionMethod($service, 'searchIMDb'))->invoke($service, 1));
+    }
+
+    #[Test]
+    public function it_checks_making_of_titles_even_when_a_cached_alias_matches_the_feature(): void
+    {
+        $tmdb = $this->bindTmdbClient();
+        $tmdb->shouldReceive('getMovie')->once()->andReturn([
+            'id' => 123,
+            'imdb_id' => 'tt1000001',
+            'title' => "Making of Zack Snyder's Justice League",
+            'original_title' => "Zack Snyder's Justice League",
+            'release_date' => '2021-03-18',
+        ]);
+        $service = new MovieService;
+        $service->echooutput = false;
+
+        $this->invokeParse($service, self::JUSTICE_LEAGUE_RELEASE);
+        $this->assertFalse($service->fetchTMDBProperties('1000001'));
+
+        $this->invokeParse($service, 'The.Making-of.Zack.Snyders.Justice.League.2021.1080p');
+        $this->assertIsArray($service->fetchTMDBProperties('1000001'));
+    }
+
+    #[Test]
+    public function it_keeps_features_and_behind_the_scenes_extras_separate_in_local_search(): void
+    {
+        $service = new MovieService;
+        MovieInfo::query()->create(['imdbid' => '1000001', 'title' => 'Zack Snyders Justice League: Behind the Scenes', 'year' => '2021']);
+        $this->invokeParse($service, self::JUSTICE_LEAGUE_RELEASE);
+        $this->assertFalse($this->invokeLocalIMDBSearch($service));
+
+        MovieInfo::query()->create(['imdbid' => '1000002', 'title' => 'Surrogates', 'year' => '2009']);
+        $this->invokeParse($service, 'Surrogates.Behind.the.Scenes.2009.1080p');
+        $this->assertFalse($this->invokeLocalIMDBSearch($service));
+    }
+
+    #[Test]
+    public function it_only_allows_an_apostrophe_before_a_final_s_in_local_search(): void
+    {
+        $service = new MovieService;
+        MovieInfo::query()->create(['imdbid' => '1000001', 'title' => 'Carts', 'year' => '2006']);
+        $this->invokeParse($service, 'Cars.2006.1080p.BluRay');
+
+        $this->assertFalse($this->invokeLocalIMDBSearch($service));
     }
 
     #[Test]

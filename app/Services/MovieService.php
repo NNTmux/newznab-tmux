@@ -1721,7 +1721,7 @@ class MovieService
             return false;
         }
 
-        $cacheKey = 'local_imdb_v2_'.md5($this->currentTitle.'|'.$this->currentYear);
+        $cacheKey = 'local_imdb_v3_'.md5($this->currentTitle.'|'.$this->currentYear);
         $cached = Cache::get($cacheKey);
         if (is_string($cached) || $cached === false) {
             return $cached;
@@ -1756,10 +1756,14 @@ class MovieService
             return null;
         }
 
-        // Wildcards between words so punctuation differences still match ("Spider Man" vs "Spider-Man:").
-        $query = MovieInfo::query()
-            ->select(['imdbid', 'title', 'year'])
-            ->where('title', 'like', '%'.implode('%', $words).'%');
+        // Allow punctuation between words and an omitted possessive apostrophe ("Snyders" vs "Snyder's").
+        $pattern = '%'.implode('%', $words).'%';
+        $query = MovieInfo::query()->select(['imdbid', 'title', 'year']);
+        if (preg_match('/\p{L}s\b/iu', $this->currentTitle)) {
+            $query->whereRaw("REPLACE(title, '''', '') LIKE ?", [$pattern]);
+        } else {
+            $query->where('title', 'like', $pattern);
+        }
 
         if ($this->currentYear !== '') {
             $year = (int) $this->currentYear;
@@ -1769,9 +1773,9 @@ class MovieService
         $candidates = [];
 
         foreach ($query->get() as $match) {
-            $percent = $this->titleSimilarity($this->currentTitle, (string) $match['title']);
+            $percent = $this->bestTitleSimilarity([$match['title']]);
 
-            if ($percent < self::MATCH_PERCENT) {
+            if ($percent === null || $percent < self::MATCH_PERCENT) {
                 continue;
             }
 
@@ -1823,7 +1827,7 @@ class MovieService
             }
 
             $remainder = substr($releaseTitle, strlen($localTitle) + 1);
-            if (preg_match('/^(?:\d+|ii|iii|iv|v|part|teil|chapter|kapitel)\b/', $remainder)) {
+            if ($this->isMakingOfTitle($remainder) || preg_match('/^(?:\d+|ii|iii|iv|v|part|teil|chapter|kapitel)\b/', $remainder)) {
                 continue;
             }
 
@@ -1875,14 +1879,16 @@ class MovieService
         return (string) preg_replace('/^(?:the|a|an) (?=\S)/', '', $title);
     }
 
+    private function isMakingOfTitle(string $normalizedTitle): bool
+    {
+        return (bool) preg_match('/\b(?:making of|behind the scenes)\b/', $normalizedTitle);
+    }
+
     /**
-     * Similarity of two titles in percent, after normalization.
+     * Similarity of two normalized titles in percent.
      */
     private function titleSimilarity(string $left, string $right): float
     {
-        $left = $this->normalizeTitleForComparison($left);
-        $right = $this->normalizeTitleForComparison($right);
-
         if ($left === '' || $right === '') {
             return 0.0;
         }
@@ -1901,20 +1907,25 @@ class MovieService
     }
 
     /**
-     * Best similarity between the current release title and any of a candidate's titles.
+     * A making-of often shares the feature's entire title and year. Return null for
+     * that conflict so neither a translated alias nor an exact year can override it.
      *
      * @param  array<int|string, mixed>  $titles
      */
-    private function bestTitleSimilarity(array $titles): float
+    private function bestTitleSimilarity(array $titles): ?float
     {
+        $releaseTitle = $this->normalizeTitleForComparison($this->currentTitle);
+        $candidateIsMakingOf = false;
         $best = 0.0;
         foreach ($titles as $title) {
             if (is_scalar($title) && (string) $title !== '') {
-                $best = max($best, $this->titleSimilarity($this->currentTitle, (string) $title));
+                $normalized = $this->normalizeTitleForComparison((string) $title);
+                $candidateIsMakingOf = $candidateIsMakingOf || $this->isMakingOfTitle($normalized);
+                $best = max($best, $this->titleSimilarity($releaseTitle, $normalized));
             }
         }
 
-        return $best;
+        return $this->isMakingOfTitle($releaseTitle) === $candidateIsMakingOf ? $best : null;
     }
 
     /**
@@ -1947,6 +1958,10 @@ class MovieService
         }
 
         $titlePercent = $this->bestTitleSimilarity(is_array($titles) ? $titles : [(string) $titles]);
+        if ($titlePercent === null) {
+            return false;
+        }
+
         $nearExactTitle = $titlePercent >= 95;
 
         $yearDifference = $this->yearDifference($year);
@@ -1976,6 +1991,10 @@ class MovieService
     private function isAcceptableSearchCandidate(array $titles, mixed $year): bool
     {
         $titlePercent = $this->bestTitleSimilarity($titles);
+        if ($titlePercent === null) {
+            return false;
+        }
+
         $yearDifference = $this->yearDifference($year);
 
         if ($yearDifference === null) {
@@ -2235,12 +2254,18 @@ class MovieService
      */
     private function filterAlternateTitles(string $title, array $alternates): array
     {
-        $seen = [$this->normalizeTitleForComparison($title) => true];
+        $normalizedTitle = $this->normalizeTitleForComparison($title);
+        $isMakingOf = $this->isMakingOfTitle($normalizedTitle);
+        $seen = [$normalizedTitle => true];
         $filtered = [];
 
         foreach ($alternates as $alternate) {
             $normalized = $this->normalizeTitleForComparison($alternate);
             if (strlen($normalized) < 3 || preg_match('/^\d+$/', $normalized) || isset($seen[$normalized])) {
+                continue;
+            }
+
+            if ($isMakingOf !== $this->isMakingOfTitle($normalized)) {
                 continue;
             }
 
