@@ -13,7 +13,6 @@ use App\Models\Genre;
 use App\Models\Release;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\IGDB\Exceptions\IgdbHttpException;
-use App\Services\Releases\ReleaseBrowseService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -224,118 +223,10 @@ class GamesService
      */
     public function getGamesRange(mixed $page, mixed $cat, mixed $start, mixed $num, array|string $orderBy = '', string $maxAge = '', array $excludedCats = []): mixed
     {
-        $page = max(1, $page);
-        $start = max(0, $start);
-
-        $browseBy = $this->getBrowseBy();
-        $catsrch = '';
-        if (count($cat) > 0 && $cat[0] !== -1) {
-            $catsrch = Category::getCategorySearch($cat);
-        }
-        $whereAge = '';
-        if ($maxAge > 0) {
-            $whereAge = sprintf(' AND r.postdate > NOW() - INTERVAL %d DAY ', $maxAge);
-        }
-        $exccatlist = '';
-        if (count($excludedCats) > 0) {
-            $exccatlist = ' AND r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')';
-        }
-        $order = $this->getGamesOrder($orderBy);
-        $expiresAt = now()->addMinutes(config('nntmux.cache_expiry_medium'));
-        $showPasswords = app(ReleaseBrowseService::class)->showPasswords();
-
-        $baseWhere = "gi.title != '' AND gi.cover = 1 "
-            ."AND r.passwordstatus {$showPasswords} "
-            .$browseBy.' '
-            .$catsrch.' '
-            .$whereAge
-            .$exccatlist;
-
-        $cacheKey = md5('games_range_'.$baseWhere.$order[0].$order[1].$start.$num.$page);
-
-        $cached = Cache::get($cacheKey);
-        if ($cached !== null) {
-            return $cached;
-        }
-
-        // Step 1: Count total distinct games matching filters
-        $countSql = 'SELECT COUNT(DISTINCT gi.id) AS total '
-            .'FROM gamesinfo gi '
-            .'INNER JOIN releases r ON gi.id = r.gamesinfo_id '
-            .'WHERE '.$baseWhere;
-
-        $totalResult = DB::select($countSql);
-        $totalCount = $totalResult[0]->total ?? 0;
-
-        if ($totalCount === 0) {
-            return collect();
-        }
-
-        // Step 2: Get paginated games entity list with only needed columns
-        $gamesSql = 'SELECT gi.id, gi.title, gi.cover, gi.genres_id, gi.esrb, gi.publisher, gi.releasedate, gi.review, gi.url, '
-            .'YEAR(gi.releasedate) AS year, '
-            .'MAX(r.postdate) AS latest_postdate, '
-            .'COUNT(r.id) AS total_releases '
-            .'FROM gamesinfo gi '
-            .'INNER JOIN releases r ON gi.id = r.gamesinfo_id '
-            .'WHERE '.$baseWhere.' '
-            .'GROUP BY gi.id, gi.title, gi.cover, gi.genres_id, gi.esrb, gi.publisher, gi.releasedate, gi.review, gi.url '
-            ."ORDER BY {$order[0]} {$order[1]} "
-            ."LIMIT {$num} OFFSET {$start}";
-
-        $games = GamesInfo::fromQuery($gamesSql);
-
-        if ($games->isEmpty()) {
-            return collect();
-        }
-
-        // Build list of game IDs for release query
-        $gameIds = $games->pluck('id')->toArray();
-        $inGameIds = implode(',', array_map('intval', $gameIds));
-
-        // Step 3: Get top 2 releases per game using ROW_NUMBER()
-        $releasesSql = 'SELECT ranked.id, ranked.gamesinfo_id, ranked.guid, ranked.searchname, '
-            .'ranked.size, ranked.postdate, ranked.adddate, ranked.haspreview, ranked.grabs, '
-            .'ranked.comments, ranked.totalpart, ranked.group_name, ranked.nfoid, ranked.failed_count '
-            .'FROM ( '
-            .'SELECT r.id, r.gamesinfo_id, r.guid, r.searchname, r.size, r.postdate, r.adddate, '
-            .'r.haspreview, r.grabs, r.comments, r.totalpart, g.name AS group_name, '
-            .'rn.releases_id AS nfoid, df.failed AS failed_count, '
-            .'ROW_NUMBER() OVER (PARTITION BY r.gamesinfo_id ORDER BY r.postdate DESC) AS rn '
-            .'FROM releases r '
-            .'LEFT JOIN usenet_groups g ON g.id = r.groups_id '
-            .'LEFT JOIN release_nfos rn ON rn.releases_id = r.id '
-            .'LEFT JOIN dnzb_failures df ON df.release_id = r.id '
-            ."WHERE r.gamesinfo_id IN ({$inGameIds}) "
-            ."AND r.passwordstatus {$showPasswords} "
-            .$catsrch.' '
-            .$whereAge
-            .$exccatlist
-            .') ranked '
-            .'WHERE ranked.rn <= 2 '
-            .'ORDER BY ranked.gamesinfo_id, ranked.postdate DESC';
-
-        $releases = DB::select($releasesSql);
-
-        // Group releases by gamesinfo_id for fast lookup
-        $releasesByGame = [];
-        foreach ($releases as $release) {
-            $releasesByGame[$release->gamesinfo_id][] = $release;
-        }
-
-        // Attach releases to each game entity
-        foreach ($games as $game) {
-            $game->releases = $releasesByGame[$game->id] ?? []; // @phpstan-ignore assign.propertyReadOnly
-        }
-
-        // Set total count on first item
-        if ($games->isNotEmpty()) {
-            $games[0]->_totalcount = $totalCount; // @phpstan-ignore property.notFound
-        }
-
-        Cache::put($cacheKey, $games, $expiresAt);
-
-        return $games;
+        return CoverCatalogQuery::page(
+            GamesInfo::class, $this->getBrowseBy(), $this->getGamesOrder($orderBy),
+            $cat, $excludedCats, max(0, (int) $start), (int) $num, (int) $maxAge,
+        );
     }
 
     /**

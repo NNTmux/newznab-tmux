@@ -103,6 +103,25 @@ class ReleaseResultsViewTest extends TestCase
         }
     }
 
+    public function test_desktop_and_mobile_share_each_thumbnail_and_skip_missing_covers(): void
+    {
+        request()->query->set('thumbs', '1');
+        $results = collect([
+            (object) ['id' => 1, 'guid' => 'first', 'searchname' => 'First', 'cover' => '/covers/first.webp'],
+            (object) ['id' => 2, 'guid' => 'missing', 'searchname' => 'Missing'],
+            (object) ['id' => 3, 'guid' => 'last', 'searchname' => 'Last', 'cover' => '/covers/last.jpg'],
+        ]);
+        $html = Blade::render('<x-release-results :results="$results" :show-thumbs="true" />', compact('results'));
+        $document = HTMLDocument::createFromString('<!doctype html><html><head><title>Releases</title></head><body>'.$html.'</body></html>');
+
+        foreach (['.release-result-row', '.release-result-card'] as $selector) {
+            $images = $document->querySelectorAll($selector.' img[alt="Cover"]');
+            $this->assertSame(2, $images->length);
+            $this->assertSame('/covers/first.webp', $images->item(0)->getAttribute('src'));
+            $this->assertSame('/covers/last.jpg', $images->item(1)->getAttribute('src'));
+        }
+    }
+
     public function test_sparse_releases_omit_unavailable_tools_and_guest_report_controls(): void
     {
         $result = (object) ['id' => 18, 'guid' => str_repeat('b', 32), 'searchname' => 'Minimal release'];

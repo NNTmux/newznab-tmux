@@ -12,9 +12,7 @@ use App\Models\Genre;
 use App\Models\MusicInfo;
 use App\Models\Release;
 use App\Services\Configuration\ConfigurationProvider;
-use App\Services\Releases\ReleaseBrowseService;
 use App\Support\MetadataSearchLookup;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -120,11 +118,8 @@ class MusicService
      */
     public function getMusicRange(int $page, array $cat, int $start, int $num, string $orderBy, array $excludedCats = []): mixed
     {
-        $page = max(1, $page);
-        $start = max(0, $start);
-
-        $useIndexForArtistTitle = Search::isAvailable()
-            && (! empty($_REQUEST['artist']) || ! empty($_REQUEST['title']));
+        $useIndexForArtistTitle = (! empty($_REQUEST['artist']) || ! empty($_REQUEST['title']))
+            && Search::isAvailable();
         $musicIdsFromSearch = null;
         if ($useIndexForArtistTitle) {
             $q = trim(
@@ -146,111 +141,11 @@ class MusicService
         if (is_array($musicIdsFromSearch) && $musicIdsFromSearch !== []) {
             $musicInClause = ' AND m.id IN ('.implode(',', array_map('intval', $musicIdsFromSearch)).')';
         }
-        $catsrch = '';
-        if (\count($cat) > 0 && (int) $cat[0] !== -1) {
-            $catsrch = Category::getCategorySearch($cat);
-        }
-        $exccatlist = '';
-        if (\count($excludedCats) > 0) {
-            $exccatlist = ' AND r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')';
-        }
-        $order = $this->getMusicOrder($orderBy);
-        $expiresAt = now()->addMinutes(config('nntmux.cache_expiry_medium'));
 
-        $releaseBrowseService = new ReleaseBrowseService;
-        $showPasswords = $releaseBrowseService->showPasswords();
-
-        $baseWhere = "m.title != '' AND m.cover = 1 "
-            ."AND r.passwordstatus {$showPasswords} "
-            .$browseby.' '
-            .$musicInClause.' '
-            .$catsrch.' '
-            .$exccatlist;
-
-        $cacheKey = md5('music_range_'.$baseWhere.$order[0].$order[1].$start.$num.$page);
-
-        $cached = Cache::get($cacheKey);
-        if ($cached !== null) {
-            return $cached;
-        }
-
-        // Step 1: Count total distinct music entities matching filters
-        $countSql = 'SELECT COUNT(DISTINCT m.id) AS total '
-            .'FROM musicinfo m '
-            .'INNER JOIN releases r ON r.musicinfo_id = m.id '
-            .'WHERE '.$baseWhere;
-
-        $totalResult = DB::select($countSql);
-        $totalCount = $totalResult[0]->total ?? 0;
-
-        if ($totalCount === 0) {
-            return collect();
-        }
-
-        // Step 2: Get paginated music entity list with only needed columns
-        $musicSql = 'SELECT m.id, m.title, m.artist, m.cover, m.publisher, m.releasedate, m.review, m.url, m.year, '
-            .'m.genres_id, '
-            .'MAX(r.postdate) AS latest_postdate, '
-            .'COUNT(r.id) AS total_releases '
-            .'FROM musicinfo m '
-            .'INNER JOIN releases r ON r.musicinfo_id = m.id '
-            .'WHERE '.$baseWhere.' '
-            .'GROUP BY m.id, m.title, m.artist, m.cover, m.publisher, m.releasedate, m.review, m.url, m.year, m.genres_id '
-            ."ORDER BY {$order[0]} {$order[1]} "
-            ."LIMIT {$num} OFFSET {$start}";
-
-        $musicEntities = MusicInfo::fromQuery($musicSql);
-
-        if ($musicEntities->isEmpty()) {
-            return collect();
-        }
-
-        // Build list of music IDs for release query
-        $musicIds = $musicEntities->pluck('id')->toArray();
-        $inMusicIds = implode(',', array_map('intval', $musicIds));
-
-        // Step 3: Get top 2 releases per music entity using ROW_NUMBER()
-        $releasesSql = 'SELECT ranked.id, ranked.musicinfo_id, ranked.guid, ranked.searchname, '
-            .'ranked.size, ranked.postdate, ranked.adddate, ranked.haspreview, ranked.grabs, '
-            .'ranked.comments, ranked.totalpart, ranked.group_name, ranked.nfoid, ranked.failed_count '
-            .'FROM ( '
-            .'SELECT r.id, r.musicinfo_id, r.guid, r.searchname, r.size, r.postdate, r.adddate, '
-            .'r.haspreview, r.grabs, r.comments, r.totalpart, g.name AS group_name, '
-            .'rn.releases_id AS nfoid, df.failed AS failed_count, '
-            .'ROW_NUMBER() OVER (PARTITION BY r.musicinfo_id ORDER BY r.postdate DESC) AS rn '
-            .'FROM releases r '
-            .'LEFT JOIN usenet_groups g ON g.id = r.groups_id '
-            .'LEFT JOIN release_nfos rn ON rn.releases_id = r.id '
-            .'LEFT JOIN dnzb_failures df ON df.release_id = r.id '
-            ."WHERE r.musicinfo_id IN ({$inMusicIds}) "
-            ."AND r.passwordstatus {$showPasswords} "
-            .$catsrch.' '
-            .$exccatlist
-            .') ranked '
-            .'WHERE ranked.rn <= 2 '
-            .'ORDER BY ranked.musicinfo_id, ranked.postdate DESC';
-
-        $releases = DB::select($releasesSql);
-
-        // Group releases by musicinfo_id for fast lookup
-        $releasesByMusic = [];
-        foreach ($releases as $release) {
-            $releasesByMusic[$release->musicinfo_id][] = $release;
-        }
-
-        // Attach releases to each music entity
-        foreach ($musicEntities as $musicItem) {
-            $musicItem->releases = $releasesByMusic[$musicItem->id] ?? []; // @phpstan-ignore property.notFound
-        }
-
-        // Set total count on first item
-        if ($musicEntities->isNotEmpty()) {
-            $musicEntities[0]->_totalcount = $totalCount;
-        }
-
-        Cache::put($cacheKey, $musicEntities, $expiresAt);
-
-        return $musicEntities;
+        return CoverCatalogQuery::page(
+            MusicInfo::class, $browseby.$musicInClause, $this->getMusicOrder($orderBy),
+            $cat, $excludedCats, max(0, $start), $num,
+        );
     }
 
     /**

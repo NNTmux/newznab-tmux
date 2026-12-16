@@ -15,8 +15,6 @@ use App\Services\Configuration\ConfigurationProvider;
 use App\Services\IGDB\Exceptions\IgdbHttpException;
 use App\Support\MetadataSearchLookup;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 /**
  * ConsoleService - Console/Game processing service.
@@ -149,11 +147,8 @@ class ConsoleService
      */
     public function getConsoleRange(int $page, array $cat, int $start, int $num, string $orderBy, array $excludedCats = []): mixed
     {
-        $page = max(1, $page);
-        $start = max(0, $start);
-
-        $useIndexForTitlePlatform = Search::isAvailable()
-            && (! empty($_REQUEST['title']) || ! empty($_REQUEST['platform']));
+        $useIndexForTitlePlatform = (! empty($_REQUEST['title']) || ! empty($_REQUEST['platform']))
+            && Search::isAvailable();
         $consoleIdsFromSearch = null;
         if ($useIndexForTitlePlatform) {
             $q = trim(
@@ -175,110 +170,11 @@ class ConsoleService
         if (is_array($consoleIdsFromSearch) && $consoleIdsFromSearch !== []) {
             $consoleInClause = ' AND con.id IN ('.implode(',', array_map('intval', $consoleIdsFromSearch)).')';
         }
-        $catsrch = '';
-        if (\count($cat) > 0 && (int) $cat[0] !== -1) {
-            $catsrch = Category::getCategorySearch($cat);
-        }
-        $exccatlist = '';
-        if (\count($excludedCats) > 0) {
-            $exccatlist = ' AND r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')';
-        }
-        $order = $this->getConsoleOrder($orderBy);
-        $expiresAt = now()->addMinutes(config('nntmux.cache_expiry_medium'));
-        $showPasswords = app(Releases\ReleaseBrowseService::class)->showPasswords();
 
-        $baseWhere = "con.title != '' AND con.cover = 1 "
-            ."AND r.passwordstatus {$showPasswords} "
-            .$browseBy.' '
-            .$consoleInClause.' '
-            .$catsrch.' '
-            .$exccatlist;
-
-        $cacheKey = md5('console_range_'.$baseWhere.$order[0].$order[1].$start.$num.$page);
-
-        $cached = Cache::get($cacheKey);
-        if ($cached !== null) {
-            return $cached;
-        }
-
-        // Step 1: Count total distinct consoles matching filters
-        $countSql = 'SELECT COUNT(DISTINCT con.id) AS total '
-            .'FROM consoleinfo con '
-            .'INNER JOIN releases r ON con.id = r.consoleinfo_id '
-            .'WHERE '.$baseWhere;
-
-        $totalResult = DB::select($countSql);
-        $totalCount = $totalResult[0]->total ?? 0;
-
-        if ($totalCount === 0) {
-            return collect();
-        }
-
-        // Step 2: Get paginated console entity list with only needed columns
-        $consoleSql = 'SELECT con.id, con.title, con.cover, con.platform, con.esrb, con.publisher, con.releasedate, con.review, con.url, '
-            .'con.genres_id, genres.title AS genre, '
-            .'MAX(r.postdate) AS latest_postdate, '
-            .'COUNT(r.id) AS total_releases '
-            .'FROM consoleinfo con '
-            .'INNER JOIN releases r ON con.id = r.consoleinfo_id '
-            .'LEFT JOIN genres ON con.genres_id = genres.id '
-            .'WHERE '.$baseWhere.' '
-            .'GROUP BY con.id, con.title, con.cover, con.platform, con.esrb, con.publisher, con.releasedate, con.review, con.url, con.genres_id, genres.title '
-            ."ORDER BY {$order[0]} {$order[1]} "
-            ."LIMIT {$num} OFFSET {$start}";
-
-        $consoles = ConsoleInfo::fromQuery($consoleSql);
-
-        if ($consoles->isEmpty()) {
-            return collect();
-        }
-
-        // Build list of console IDs for release query
-        $consoleIds = $consoles->pluck('id')->toArray();
-        $inConsoleIds = implode(',', array_map('intval', $consoleIds));
-
-        // Step 3: Get top 2 releases per console using ROW_NUMBER()
-        $releasesSql = 'SELECT ranked.id, ranked.consoleinfo_id, ranked.guid, ranked.searchname, '
-            .'ranked.size, ranked.postdate, ranked.adddate, ranked.haspreview, ranked.grabs, '
-            .'ranked.comments, ranked.totalpart, ranked.group_name, ranked.nfoid, ranked.failed_count '
-            .'FROM ( '
-            .'SELECT r.id, r.consoleinfo_id, r.guid, r.searchname, r.size, r.postdate, r.adddate, '
-            .'r.haspreview, r.grabs, r.comments, r.totalpart, g.name AS group_name, '
-            .'rn.releases_id AS nfoid, df.failed AS failed_count, '
-            .'ROW_NUMBER() OVER (PARTITION BY r.consoleinfo_id ORDER BY r.postdate DESC) AS rn '
-            .'FROM releases r '
-            .'LEFT JOIN usenet_groups g ON g.id = r.groups_id '
-            .'LEFT JOIN release_nfos rn ON rn.releases_id = r.id '
-            .'LEFT JOIN dnzb_failures df ON df.release_id = r.id '
-            ."WHERE r.consoleinfo_id IN ({$inConsoleIds}) "
-            ."AND r.passwordstatus {$showPasswords} "
-            .$catsrch.' '
-            .$exccatlist
-            .') ranked '
-            .'WHERE ranked.rn <= 2 '
-            .'ORDER BY ranked.consoleinfo_id, ranked.postdate DESC';
-
-        $releases = DB::select($releasesSql);
-
-        // Group releases by consoleinfo_id for fast lookup
-        $releasesByConsole = [];
-        foreach ($releases as $release) {
-            $releasesByConsole[$release->consoleinfo_id][] = $release;
-        }
-
-        // Attach releases to each console entity
-        foreach ($consoles as $console) {
-            $console->releases = $releasesByConsole[$console->id] ?? []; // @phpstan-ignore assign.propertyReadOnly
-        }
-
-        // Set total count on first item
-        if ($consoles->isNotEmpty()) {
-            $consoles[0]->_totalcount = $totalCount; // @phpstan-ignore property.notFound
-        }
-
-        Cache::put($cacheKey, $consoles, $expiresAt);
-
-        return $consoles;
+        return CoverCatalogQuery::page(
+            ConsoleInfo::class, $browseBy.$consoleInClause, $this->getConsoleOrder($orderBy),
+            $cat, $excludedCats, max(0, $start), $num,
+        );
     }
 
     /**

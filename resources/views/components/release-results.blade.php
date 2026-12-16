@@ -8,6 +8,7 @@
     $shouldShowThumbs = filter_var($showThumbs, FILTER_VALIDATE_BOOL);
     $followed = auth()->id() ? app(\App\Services\WatchlistService::class)->followedReleases(auth()->user(), $results) : [];
     $activeDateField = (string) $dateField;
+    $coverUrls = [];
 @endphp
 
 <!-- Results Table (Desktop) -->
@@ -42,7 +43,8 @@
                         <div class="flex items-start">
                             @if($shouldShowThumbs)
                                 @php
-                                    $coverUrl = ($result->cover ?? false) ? $result->cover : getReleaseCover($result);
+                                    $coverUrl = ($result->cover ?? false) ?: getReleaseCover($result);
+                                    $coverUrls[$loop->index] = $coverUrl;
                                     $hasValidCover = $coverUrl && !str_contains($coverUrl, 'no-cover.png');
                                 @endphp
                                 @if($hasValidCover)
@@ -127,7 +129,7 @@
                 <div class="flex-1 min-w-0">
                     @if($shouldShowThumbs)
                         @php
-                            $mCoverUrl = ($result->cover ?? false) ? $result->cover : getReleaseCover($result);
+                            $mCoverUrl = $coverUrls[$loop->index];
                             $mHasCover = $mCoverUrl && !str_contains($mCoverUrl, 'no-cover.png');
                         @endphp
                         @if($mHasCover)

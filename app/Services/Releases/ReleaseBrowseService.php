@@ -222,7 +222,7 @@ class ReleaseBrowseService
             $this->buildLimitClause($start, $num)
         );
 
-        $cacheKey = md5($cacheVersion.$qry.$page);
+        $cacheKey = md5(serialize([$cacheVersion, $qry, $page, (int) config('nntmux.max_pager_results', 500000)]));
         $releases = Cache::get($cacheKey);
         if ($releases !== null) {
             return $releases;
@@ -244,28 +244,15 @@ class ReleaseBrowseService
     }
 
     /**
-     * Used for pager on browse page.
-     * Optimized to avoid expensive COUNT queries on large tables.
-     * Uses sample-based counting and avoids JOINs whenever possible.
+     * Count only as many matches as the numbered pager can display.
      *
-     * @param  array<string, mixed>  $cat
+     * @param  array<array-key, mixed>  $cat
      * @param  array<int, int>  $excludedCats
      */
-    public function getBrowseCount(array $cat, int $maxAge = -1, array $excludedCats = [], int|string $groupName = ''): int
+    public function getBrowseCount(array $cat, int $maxAge = -1, array $excludedCats = [], int|string $groupName = -1): int
     {
         $maxResults = (int) config('nntmux.max_pager_results', 500000);
         $cacheExpiry = (int) config('nntmux.cache_expiry_short', 5);
-
-        // Build a unique cache key for this specific query
-        $cacheKey = 'browse_count_'.md5(serialize($cat).$maxAge.serialize($excludedCats).$groupName);
-
-        // Check cache first - use longer cache time for count queries since they're expensive
-        $count = Cache::get($cacheKey);
-        if ($count !== null) {
-            return (int) $count;
-        }
-
-        // Build optimized count query - avoid JOINs when possible
         $conditions = ['r.passwordstatus '.$this->showPasswords()];
 
         // Add category conditions
@@ -283,37 +270,19 @@ class ReleaseBrowseService
             $conditions[] = 'r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')';
         }
 
-        // Only add group filter if specified - this requires a JOIN
-        $needsGroupJoin = (int) $groupName !== -1;
-        if ($needsGroupJoin) {
+        $from = 'FROM releases r';
+        if ((int) $groupName !== -1) {
+            $from .= ' INNER JOIN usenet_groups g ON g.id = r.groups_id';
             $conditions[] = sprintf('g.name = %s', escapeString($groupName));
         }
-
-        $whereSql = 'WHERE '.implode(' AND ', $conditions);
+        $from .= ' WHERE '.implode(' AND ', $conditions);
+        $query = $maxResults > 0
+            ? "SELECT COUNT(*) AS count FROM (SELECT 1 {$from} LIMIT {$maxResults}) AS matches"
+            : "SELECT COUNT(*) AS count {$from}";
+        $cacheKey = 'browse_count_'.md5(serialize([$this->getCacheVersion(), $query]));
 
         try {
-            // Always do accurate count query
-            if ($needsGroupJoin) {
-                $query = sprintf(
-                    'SELECT COUNT(r.id) AS count FROM releases r INNER JOIN usenet_groups g ON g.id = r.groups_id %s',
-                    $whereSql
-                );
-            } else {
-                // No JOIN needed - simple count on releases table
-                $query = sprintf('SELECT COUNT(r.id) AS count FROM releases r %s', $whereSql);
-            }
-            $result = DB::select($query);
-            $count = isset($result[0]) ? (int) $result[0]->count : 0;
-
-            // Cap at max results to prevent extremely large pagers
-            if ($maxResults > 0 && $count > $maxResults) {
-                $count = $maxResults;
-            }
-
-            // Cache with longer expiry for count queries
-            Cache::put($cacheKey, $count, now()->addMinutes($cacheExpiry * 2));
-
-            return $count;
+            return BrowseCache::remember($cacheKey, $cacheExpiry * 2, static fn (): int => (int) DB::scalar($query));
         } catch (\Exception $e) {
             Log::error('getBrowseCount failed', ['error' => $e->getMessage()]);
 

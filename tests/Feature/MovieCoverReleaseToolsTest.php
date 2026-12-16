@@ -72,7 +72,7 @@ class MovieCoverReleaseToolsTest extends TestCase
                 'guid' => str_repeat((string) $id, 32),
                 'searchname' => 'Movie.Release.'.$id,
                 'size' => 1073741824,
-                'postdate' => '2026-10-'.(13 - $id).' 12:00:00',
+                'postdate' => sprintf('2026-10-%02d 12:00:00', 13 - $id),
                 'adddate' => '2026-10-12 12:00:00',
                 'haspreview' => $id === 1 ? 1 : 0,
                 'jpgstatus' => $id <= 2 ? 1 : 0,
@@ -108,6 +108,57 @@ class MovieCoverReleaseToolsTest extends TestCase
         $this->assertReleaseTools($movies[0]->releases[0], ['preview-badge', 'sample-badge', 'mediainfo-badge', 'nfo-badge']);
         $this->assertReleaseTools($movies[0]->releases[1], ['sample-badge', 'mediainfo-badge']);
         $this->assertReleaseTools($movies[1]->releases[0], []);
+    }
+
+    public function test_recent_page_counts_all_visible_releases_and_reuses_total_across_pages(): void
+    {
+        $this->addCopiesOfFirstRelease('2026-10-10 10:00:00');
+        DB::table('releases')->where('id', 1)->update(['passwordstatus' => 1]);
+        DB::table('releases')->where('id', 2)->update(['categories_id' => 2040]);
+        DB::table('releases')->where('id', 3)->update(['postdate' => '2026-10-12 12:00:00']);
+        DB::enableQueryLog();
+        $service = new MovieBrowseService;
+        $first = $service->getMovieRange(1, [], 0, 1, '', -1, [2040])->first();
+        $this->assertSame('1234567', $first->imdbid);
+        $this->assertSame(2, $first->_totalcount);
+        $this->assertSame(2001, (int) $first->total_releases);
+        $this->assertSame([3, 2004], array_column($first->releases, 'id'));
+        $this->assertArrayNotHasKey('cutoff', $first->getAttributes());
+        $this->assertCount(3, DB::getQueryLog());
+        $this->assertStringContainsString('EXISTS', DB::getQueryLog()[0]['query']);
+        $this->assertStringContainsString('AS cutoff', DB::getQueryLog()[1]['query']);
+
+        // The second movie is older than every sampled release.
+        DB::flushQueryLog();
+        $second = $service->getMovieRange(2, [], 1, 1, '', -1, [2040])->first();
+        $this->assertSame('7654321', $second->imdbid);
+        $this->assertSame(2, $second->_totalcount);
+        $this->assertCount(3, DB::getQueryLog());
+        $this->assertStringContainsString('AS cutoff', DB::getQueryLog()[0]['query']);
+        $this->assertStringContainsString('COUNT(r.id)', DB::getQueryLog()[1]['query']);
+        $this->assertEmpty($service->getMovieRange(3, [], 2, 1, '', -1, [2040]));
+    }
+
+    public function test_boundary_tie_forces_full_ranking_and_uses_imdb_id_as_tie_breaker(): void
+    {
+        $date = '2026-10-12 12:00:00';
+        $this->addCopiesOfFirstRelease($date);
+        DB::table('releases')->where('id', 4)->update(['postdate' => $date]);
+        DB::enableQueryLog();
+        $movies = (new MovieBrowseService)->getMovieRange(1, [], 0, 1, '');
+        $this->assertSame('1234567', $movies->first()->imdbid);
+        $this->assertStringContainsString('AS cutoff', DB::getQueryLog()[1]['query']);
+        $this->assertStringContainsString('COUNT(r.id)', DB::getQueryLog()[2]['query']);
+    }
+
+    private function addCopiesOfFirstRelease(string $date): void
+    {
+        $row = (array) DB::table('releases')->where('id', 1)->first();
+        unset($row['id']);
+        $row['postdate'] = $date;
+        foreach (array_chunk(array_fill(0, 2000, $row), 50) as $batch) {
+            DB::table('releases')->insert($batch);
+        }
     }
 
     public function test_minimum_rating_and_numeric_order_use_all_visible_matches(): void
