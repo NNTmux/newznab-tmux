@@ -52,10 +52,12 @@ class MovieService
 
     private const MAX_ALTERNATE_TITLES = 3;
 
+    private const MAKING_OF_PATTERN = '(?:making[ -]of|behind[ -]the[ -]scenes)';
+
     /**
      * Source, resolution and codec tags. The release year must come before the first of these.
      */
-    private const SOURCE_TAG_PATTERN = '(?:(?:480|540|576|720|1080|2160|4320)[pi]|4K|Blu-?Ray|BD(?:Rip|Remux)|BRRip|DVD(?:Rip|Scr|R|9|5)?|HDRip|WEB[ -]?(?:DL|Rip)|HDTV|PDTV|UHD|REMUX|[xh][ .-]?26[45]|HEVC|AVC|AV1|XviD|DivX|E?AC3D?|DTS(?:-HD)?|AAC(?:2)?|DD[P+]?\d?|TrueHD|Atmos|HDCAM|TELESYNC)';
+    private const SOURCE_TAG_PATTERN = '(?:(?:480|540|576|720|1080|2160|4320)[pi]|4K|Blu-?Ray|BD(?:Rip|Remux|-?(?:25|50|66|100))|BRRip|DVD(?:Rip|Scr|R|9|5)?|HDRip|WEB[ -]?(?:DL|Rip)|HDTV|PDTV|UHD|REMUX|[xh][ .-]?26[45]|HEVC|AVC|AV1|XviD|DivX|E?AC3D?|DTS(?:-HD)?|AAC(?:2)?|DD[P+]?\d?|TrueHD|Atmos|HDCAM|TELESYNC)';
 
     /**
      * Language and edition tags. A title without a year ends at the first of these or of the source tags.
@@ -1881,7 +1883,7 @@ class MovieService
 
     private function isMakingOfTitle(string $normalizedTitle): bool
     {
-        return (bool) preg_match('/\b(?:making of|behind the scenes)\b/', $normalizedTitle);
+        return (bool) preg_match('/\b'.self::MAKING_OF_PATTERN.'\b/', $normalizedTitle);
     }
 
     /**
@@ -2072,7 +2074,13 @@ class MovieService
 
         $similarity = $this->bestTitleSimilarity([$movie->title]);
         if ($similarity === null) {
-            // A feature and its making-of are distinct even when the year is identical.
+            // A documentary's translated or shortened title can omit a descriptive
+            // subtitle. Keep explicit extra prefixes and standalone suffixes distinct.
+            $releaseTitle = $this->normalizeTitleForComparison($this->currentTitle);
+            if (preg_match('/ '.self::MAKING_OF_PATTERN.' /', $releaseTitle)) {
+                return null;
+            }
+
             return false;
         }
 
@@ -2082,18 +2090,54 @@ class MovieService
         }
 
         if ($difference === null || (int) $movie->year === 0) {
+            // A year range often names a collection rather than one film.
+            if ($this->currentYear === '' && preg_match('/\b(?:19|20)\d{2}-(?:\d{2}|(?:19|20)\d{2})\b/', $this->currentTitle)) {
+                return null;
+            }
+
             return $similarity >= self::MATCH_PERCENT ? true : null;
         }
 
         // Festival and distribution years can disagree. A translated title may
         // also be missing from movieinfo, which stores just one title.
-        if ($difference === 1 || $similarity === 100.0) {
+        if ($difference === 1 || $similarity === 100.0 || $this->hasAmbiguousMovieYear($searchname, $movie)) {
             return null;
         }
 
-        foreach ($this->alternateTitles as $alternate) {
-            if ($this->normalizeTitleForComparison($alternate) === $this->normalizeTitleForComparison($movie->title)) {
-                return null;
+        return false;
+    }
+
+    private function hasAmbiguousMovieYear(string $searchname, MovieInfo $movie): bool
+    {
+        // A compilation or reissue can contain the linked movie's year before
+        // the last year chosen by the parser. That conflict alone is inconclusive.
+        $storedYear = preg_quote((string) $movie->year, '/');
+        if (preg_match('/[\s(\[-]'.$storedYear.'(?=[\s)\]-]).*?\b'.$this->currentYear.'\b/', $this->cleanReleaseNameForMovieLookup($searchname))) {
+            return true;
+        }
+
+        $localTitle = $this->normalizeTitleForComparison($movie->title);
+        $releaseTitle = $this->normalizeTitleForComparison($this->currentTitle);
+
+        // A dated release can mention another year later in its description.
+        $datedTitle = $localTitle.' '.$movie->year;
+        if (str_starts_with($releaseTitle, $datedTitle)
+            && preg_match('/^(\d{2})(\d{2})\b/', substr($releaseTitle, strlen($datedTitle)), $date)
+            && checkdate((int) $date[1], (int) $date[2], (int) $movie->year)) {
+            return true;
+        }
+
+        // Reissued concerts can add a subtitle between the artist and venue.
+        if (preg_match('/^(.+) (live (?:in|at) .+)$/', $localTitle, $concert)
+            && str_starts_with($releaseTitle, $concert[1].' ')
+            && str_ends_with($releaseTitle, ' '.$concert[2])) {
+            return true;
+        }
+
+        // A number like "2012" can also be the last word of the title.
+        foreach ([$this->currentTitle.' '.$this->currentYear, ...$this->alternateTitles] as $alternate) {
+            if ($this->normalizeTitleForComparison($alternate) === $localTitle) {
+                return true;
             }
         }
 
@@ -2176,13 +2220,23 @@ class MovieService
                 if ($offset === 0 || (int) $candidate > $latestYear) {
                     continue;
                 }
+                // The end of a range such as 2023-2024 isn't a single movie year.
+                if (preg_match('/\b((?:19|20)\d{2})-$/', substr($name, 0, $offset), $start) && $start[1] < $candidate) {
+                    continue;
+                }
                 $year = $candidate;
                 $yearOffset = $offset;
             }
         }
 
         if ($yearOffset !== null) {
-            return [substr($name, 0, $yearOffset), $year];
+            $title = substr($name, 0, $yearOffset);
+            // Extras can be labelled immediately after the year, before the codec tags.
+            if (preg_match('/^[\s()\[\]-]+('.self::MAKING_OF_PATTERN.')\b/i', substr($name, $yearOffset + 4), $extra)) {
+                $title = rtrim($title, " ([\t").' '.$extra[1];
+            }
+
+            return [$title, $year];
         }
 
         // Cut at the first tag that leaves a real title; an edition word may be part of the
@@ -2199,7 +2253,7 @@ class MovieService
 
         // No year and no tags: use the whole name minus a trailing "-GROUP".
         if (strlen($name) <= 100 && ! preg_match('/(?:^|\s)(?:rar|zip|avi|mkv|mp4|par2|nzb)$/i', $name)) {
-            return [(string) preg_replace('/-[^\s-]+$/', '', $name), ''];
+            return [(string) preg_replace('/-(?!(?:19|20)\d{2}$)[^\s-]+$/', '', $name), ''];
         }
 
         return ['', ''];
@@ -2210,7 +2264,7 @@ class MovieService
      */
     private function firstTagOffset(string $name, string $pattern): ?int
     {
-        if (preg_match('/(?<=\s)'.$pattern.'(?![^\s-])/iu', $name, $hit, PREG_OFFSET_CAPTURE)) {
+        if (preg_match('/(?<=\s)'.$pattern.'(?![^\s)\]-])/iu', $name, $hit, PREG_OFFSET_CAPTURE)) {
             return $hit[0][1];
         }
 

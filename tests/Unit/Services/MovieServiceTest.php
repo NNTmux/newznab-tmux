@@ -655,6 +655,10 @@ class MovieServiceTest extends ImdbScraperTestCase
             'quoted filename after codec' => ['MoBee1 #8>) - x264 - "Lord of the Flies (1990) 1080p NL Subs.par2"', 'Lord of the Flies', '1990', []],
             'hyphens within title' => ['5-25-77.2022.1080p.AMZN.WEB-DL.DDP5.1.H.264-NPMS', '5-25-77', '2022', []],
             'season range' => ['Cricket.2021-22.Mens.T20.World.Cup.720p.x264', 'Cricket 2021-22 Mens T20 World Cup', '', []],
+            'disc date after movie year' => ['Legend of the Lost (1957) BD25 12-15-2011', 'Legend of the Lost', '1957', []],
+            'extra after year' => ['David.Attenboroughs.Natural.History.Museum.Alive.2014.Behind.The.Scenes.720p.BluRay.x264-SHORTBREHD', 'David Attenboroughs Natural History Museum Alive Behind The Scenes', '2014', []],
+            'bracketed extra after year' => ['Example Movie (2020) [Making-of] 1080p', 'Example Movie Making-of', '2020', []],
+            'full year range' => ['Winnie The Pooh 2023-2024', 'Winnie The Pooh 2023-2024', '', []],
             'hyphenated title' => ['Re-Animator.1985.2160p.UHD.BDRip.HEVC.10bit.DV.HDR.DTS-HD.MA.5.1-MUSHR00M', 'Re-Animator', '1985', []],
             'hyphenated multi-word title' => ['Spider-Man.Brand.New.Day.2026.2160p.iT.WEB-DL.DDP5.1.Atmos.H.265-Kitsune', 'Spider-Man Brand New Day', '2026', []],
             'two letter title' => ['Pi.1998.UHD.BluRay.1080p.DD+Atmos.5.1.DoVi.HDR10+.x265-SM737', 'Pi', '1998', []],
@@ -761,6 +765,54 @@ class MovieServiceTest extends ImdbScraperTestCase
 
         $this->invokeParse($service, 'The.Making-of.Zack.Snyders.Justice.League.2021.1080p');
         $this->assertIsArray($service->fetchTMDBProperties('1000001'));
+    }
+
+    #[Test]
+    public function it_distinguishes_an_extra_after_the_year_from_the_feature(): void
+    {
+        $service = new MovieService;
+        $extra = MovieInfo::query()->create(['imdbid' => '3452292', 'title' => "The Making of David Attenborough's Natural History Museum Alive", 'year' => '2014']);
+        $name = 'David.Attenboroughs.Natural.History.Museum.Alive.2014';
+
+        $this->assertTrue($service->verifyReleaseMovieMatch($name.'.Behind.The.Scenes.720p.BluRay.x264-SHORTBREHD', $extra));
+        $this->assertFalse($service->verifyReleaseMovieMatch($name.'.720p.Bluray.X264-shortbrehd', $extra));
+        $feature = new MovieInfo(['title' => 'Chicken Run: Dawn of the Nugget', 'year' => '2023']);
+        $this->assertFalse($service->verifyReleaseMovieMatch('The.Making.of.Chicken.Run.Dawn.of.the.Nugget.2023.1080p', $feature));
+    }
+
+    #[Test]
+    public function it_still_flags_conflicting_artists_and_unrelated_numbered_titles(): void
+    {
+        $service = new MovieService;
+        $concert = new MovieInfo(['title' => 'P!NK: Live In Europe', 'year' => '2006']);
+        $this->assertFalse($service->verifyReleaseMovieMatch('John Coltrane - Sax Impressions (Live in Europe)-1963-UNiCORN INT', $concert));
+        $other = new MovieInfo(['title' => 'Ghost', 'year' => '2012']);
+        $this->assertFalse($service->verifyReleaseMovieMatch('<ghost-of-usenet.org>2012.Armageddon.German.2007.DL.PAL.DVDR', $other));
+    }
+
+    #[Test]
+    #[DataProvider('ambiguousMovieLinks')]
+    public function it_skips_ambiguous_existing_movie_links(string $name, string $title, string $year): void
+    {
+        $movie = MovieInfo::query()->create(['imdbid' => '1000001', 'title' => $title, 'year' => $year]);
+
+        $this->assertNull((new MovieService)->verifyReleaseMovieMatch($name, $movie));
+    }
+
+    /** @return array<string, array{string, string, string}> */
+    public static function ambiguousMovieLinks(): array
+    {
+        return [
+            'double feature' => ["Porky's II The Next Day (1983) Porky's Revenge (1985) BD50.par2", "Porky's II: The Next Day", '1983'],
+            'multiple movies' => ["Piranha.1972.Mama's.Dirty.Girls.1974.Supervan.1977.1080p.Blu-ray", 'Piranha', '1972'],
+            'reissue' => ['Kissing a Fool (1998) UPHE 2021 USA Blu-ray', 'Kissing a Fool', '1998'],
+            'year in title' => ['Nostradamus 2012-Das', 'Nostradamus: 2012', '2009'],
+            'collection years' => ['Winnie The Pooh 2023-2024', 'Winnie the Pooh', '2011'],
+            'dated title with another year in the description' => ['Example.20041208.Live.Feed.From.December.4.2001.912', 'Example', '2004'],
+            'concert reissue' => ['Queen.Hungarian.Rhapsody.Live.In.Budapest.2012.1080p.BluRay.x264-nikt0', 'Queen: Live in Budapest', '1986'],
+            'translated documentary' => ['Lifting.the.Veil.Behind.the.Scenes.of.Ehrengard.2023.1080p.NF.WEB-DL', 'Bag kulisserne på Ehrengård: Forførelsens kunst', '2023'],
+            'documentary subtitle' => ['Take.The.Ball.Pass.The.Ball.The.Making.Of.The.Greatest.Team.In.The.World.2018.NORDiC.1080p', 'Take the Ball, Pass the Ball', '2018'],
+        ];
     }
 
     #[Test]
