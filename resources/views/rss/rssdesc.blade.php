@@ -130,37 +130,8 @@
                 </div>
 
                 <div class="p-4">
-                    <div class="flex justify-between items-center mb-3">
-                        <strong class="text-gray-900 dark:text-gray-100 dark:text-white flex items-center">
-                            <i aria-hidden="true" class="fa-solid fa-tv mr-2 text-success-600 dark:text-success-400"></i>My Shows Feed
-                        </strong>
-                        <a href="{{ url('/rss/myshows?dl=1&api_token=' . (auth()->user()->api_token ?? '') . '&del=1') }}" class="inline-flex items-center px-3 py-1.5 border border-primary-300 rounded text-xs font-medium text-link bg-white dark:bg-gray-800 hover:bg-primary-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 dark:bg-gray-700 dark:text-primary-400 dark:border-primary-600 dark:hover:bg-gray-600" target="_blank" rel="noopener noreferrer">
-                            <i aria-hidden="true" class="fa-solid fa-external-link mr-1"></i>Open Feed
-                        </a>
-                    </div>
-                    <div class="flex rounded-md shadow-sm" x-data="copyToClipboard">
-                        <input type="text" class="flex-1 rounded-l-md border-gray-300 dark:border-gray-600 font-mono text-xs focus:border-primary-500 focus:ring-primary-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white" value="{{ url('/rss/myshows?dl=1&api_token=' . (auth()->user()->api_token ?? '') . '&del=1') }}" readonly id="myShowsFeedUrl">
-                        <button aria-label="Copy to clipboard" class="inline-flex items-center px-3 py-2 border border-l-0 border-gray-300 dark:border-gray-600 rounded-r-md bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500" type="button" @click="copy('myShowsFeedUrl')" :class="copied ? 'text-success-600' : ''">
-                            <i aria-hidden="true" class="fa-solid" :class="copied ? 'fa-check' : 'fa-copy'"></i>
-                        </button>
-                    </div>
-                </div>
-
-                <div class="p-4">
-                    <div class="flex justify-between items-center mb-3">
-                        <strong class="text-gray-900 dark:text-gray-100 dark:text-white flex items-center">
-                            <i aria-hidden="true" class="fa-solid fa-film mr-2 text-red-600 dark:text-red-400"></i>My Movies Feed
-                        </strong>
-                        <a href="{{ url('/rss/mymovies?dl=1&api_token=' . (auth()->user()->api_token ?? '') . '&del=1') }}" class="inline-flex items-center px-3 py-1.5 border border-primary-300 rounded text-xs font-medium text-link bg-white dark:bg-gray-800 hover:bg-primary-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 dark:bg-gray-700 dark:text-primary-400 dark:border-primary-600 dark:hover:bg-gray-600" target="_blank" rel="noopener noreferrer">
-                            <i aria-hidden="true" class="fa-solid fa-external-link mr-1"></i>Open Feed
-                        </a>
-                    </div>
-                    <div class="flex rounded-md shadow-sm" x-data="copyToClipboard">
-                        <input type="text" class="flex-1 rounded-l-md border-gray-300 dark:border-gray-600 font-mono text-xs focus:border-primary-500 focus:ring-primary-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white" value="{{ url('/rss/mymovies?dl=1&api_token=' . (auth()->user()->api_token ?? '') . '&del=1') }}" readonly id="myMoviesFeedUrl">
-                        <button aria-label="Copy to clipboard" class="inline-flex items-center px-3 py-2 border border-l-0 border-gray-300 dark:border-gray-600 rounded-r-md bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500" type="button" @click="copy('myMoviesFeedUrl')" :class="copied ? 'text-success-600' : ''">
-                            <i aria-hidden="true" class="fa-solid" :class="copied ? 'fa-check' : 'fa-copy'"></i>
-                        </button>
-                    </div>
+                    @include('watchlist.feed')
+                    <p class="mt-2 text-sm text-fg-muted">Use this feed for all tracked movies and TV shows. Replace your previous personal feed subscriptions with this URL.</p>
                 </div>
             </div>
         </div>

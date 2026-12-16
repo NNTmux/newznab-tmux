@@ -12,14 +12,12 @@
         default => 'All',
     };
     $browseTitle = !empty($parentcat) && $parentcat !== 'All' ? $parentcat : 'Browse releases';
-    // Pages that reuse this view (e.g. My show releases) can replace the heading.
     $heading = array_merge([
         'title' => $browseTitle,
         'eyebrow' => '',
         'description' => null,
         'icon' => 'fas fa-compass',
     ], $pageHeading ?? []);
-    $showsRssUrl = !empty($shows) && auth()->check() ? url('/rss/myshows?dl=1&i='.auth()->id().'&api_token='.auth()->user()->api_token) : null;
 
     // Main + sub category filters (not shown on group browsing, which has no menu data).
     $activeParent = isset($browseMenu) ? collect($browseMenu)->first(fn ($parent) => strcasecmp((string) $parent['title'], (string) ($parentcat ?? '')) === 0) : null;
@@ -35,14 +33,6 @@
             <span class="workspace-hero__stat"><i class="fas fa-folder-open" aria-hidden="true"></i>{{ $currentCategoryLabel }}</span>
         @endif
     </x-slot:stats>
-    @if($showsRssUrl)
-        <x-slot:actions>
-            <a href="{{ route('series') }}" class="workspace-hero__action"><i class="fas fa-tv" aria-hidden="true"></i>Series list</a>
-            <a href="{{ route('trending-tv') }}" class="workspace-hero__action"><i class="fas fa-fire" aria-hidden="true"></i>Trending</a>
-            <a href="{{ route('myshows') }}" class="workspace-hero__action"><i class="fas fa-bookmark" aria-hidden="true"></i>Manage my shows</a>
-            <a href="{{ $showsRssUrl }}" class="workspace-hero__action"><i class="fas fa-rss" aria-hidden="true"></i>RSS feed</a>
-        </x-slot:actions>
-    @endif
 </x-page-header>
 
 @section('browse-controls')
@@ -52,9 +42,9 @@
             <x-link-dropdown label="Category" align="right" icon="fas fa-folder-open" :items="$subCategoryItems" />
         @endif
     @endif
-    @if(!empty($covgroup) || !empty($shows))
+    @if(!empty($covgroup))
         <x-view-toggle current-view="list" :covgroup="$covgroup ?? null" :category="$currentCategoryLabel"
-                       :category-id="$category ?? null" :parentcat="$parentcat ?? null" :shows="$shows ?? false" />
+                       :category-id="$category ?? null" :parentcat="$parentcat ?? null" />
     @endif
 @endsection
 
@@ -74,17 +64,11 @@
                 <x-inline-search :placeholder="$searchPlaceholder" :category="$category ?? null" />
             </div>
         @endif
-        @if(isset($pageHeading) && !empty($shows))
-            <x-empty-state icon="fas fa-tv" title="No releases yet"
-                           message="Nothing has been posted for the shows you follow. New episodes show up here and in your RSS feed."
-                           :action-url="route('myshows')" action-label="Manage my shows" action-icon="fas fa-bookmark" />
-        @else
-            <x-empty-state
-                icon="fas fa-search"
-                title="No releases found"
-                message="Try adjusting your search criteria or browse other categories."
-            />
-        @endif
+        <x-empty-state
+            icon="fas fa-search"
+            title="No releases found"
+            message="Try adjusting your search criteria or browse other categories."
+        />
     @endif
 </div>
 </div>

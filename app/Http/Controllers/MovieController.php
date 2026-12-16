@@ -140,6 +140,7 @@ class MovieController extends BasePageController
 
         $this->viewData = array_merge($this->viewData, [
             'movie' => $movieArray,
+            'following' => $this->userdata->watchlistItems()->where('imdbid', $movieArray['imdbid'])->exists(),
             'releases' => $releases,
             'releaseFilters' => $filters,
             'meta_title' => ($movieArray['title'] ?? 'Movie').' - Movie Details',

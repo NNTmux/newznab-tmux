@@ -17,10 +17,9 @@ use App\Http\Controllers\RssHealthController;
 Route::get('health', RssHealthController::class);
 
 Route::middleware('apiRateLimit')->group(function (): void {
-    Route::get('mymovies', [RssController::class, 'myMoviesRss']);
-    Route::post('mymovies', [RssController::class, 'myMoviesRss']);
-    Route::get('myshows', [RssController::class, 'myShowsRss']);
-    Route::post('myshows', [RssController::class, 'myShowsRss']);
+    Route::match(['GET', 'POST'], 'watchlist', [RssController::class, 'watchlistRss'])->name('rss.watchlist');
+    Route::match(['GET', 'POST'], '{retired}', static fn () => response('This feed has retired. Update your subscription from Watchlist.', 410))
+        ->whereIn('retired', ['myshows', 'mymovies']);
     Route::get('full-feed', [RssController::class, 'fullFeedRss']);
     Route::post('full-feed', [RssController::class, 'fullFeedRss']);
     Route::get('cart', [RssController::class, 'cartRss']);

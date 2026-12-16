@@ -129,7 +129,7 @@ class SeriesControllerTest extends TestCase
             ->assertSee('Test Network')
             ->assertSee('Jan 01, 2024')
             ->assertSee('A test show.')
-            ->assertSee('Add to My shows')
+            ->assertSee('Add to Watchlist')
             ->assertSee('RSS feed')
             ->getContent();
 
@@ -352,7 +352,7 @@ class SeriesControllerTest extends TestCase
             $table->primary(['release_id', 'users_id']);
         });
 
-        Schema::create('user_series', function (Blueprint $table): void {
+        Schema::create('watchlist_items', function (Blueprint $table): void {
             $table->increments('id');
             $table->unsignedInteger('users_id');
             $table->unsignedInteger('videos_id');

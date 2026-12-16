@@ -244,6 +244,22 @@ class NzbAndRssAccessTest extends TestCase
             ]);
     }
 
+    public function test_personal_feed_uses_token_quota_and_combined_parameters_and_retires_old_urls(): void
+    {
+        $feed = $this->fakeRssFeed();
+        $this->get('/rss/watchlist')->assertStatus(400);
+        foreach (['myshows', 'mymovies'] as $old) {
+            $this->get('/rss/'.$old)->assertStatus(410);
+            $this->post('/rss/'.$old)->assertStatus(410);
+        }
+        $this->rssUser('watchlist-token', 2, [2040]);
+        $this->get('/rss/watchlist?api_token=watchlist-token&num=150')->assertOk()->assertSee('<rss>ok</rss>', false);
+        $this->post('/rss/watchlist', ['api_token' => 'watchlist-token', 'limit' => 7, 'o' => 'json'])->assertOk()->assertJson(['format' => 'json']);
+        $this->assertSame([100, 7], $feed->requestedLimits);
+        $this->assertSame([[2040], [2040]], $feed->requestedExclusions);
+        $this->get('/rss/watchlist?api_token=watchlist-token')->assertStatus(429);
+    }
+
     public function test_rss_feed_without_api_token_returns_api_error_instead_of_login_redirect(): void
     {
         $response = $this->get('/rss/full-feed');
@@ -649,6 +665,14 @@ class NzbAndRssAccessTest extends TestCase
 
             public function __construct() {}
 
+            public function getWatchlistRss(int $limit, int $userID, array $excludedCats = [], int $airDate = -1): Collection
+            {
+                $this->requestedLimits[] = $limit;
+                $this->requestedExclusions[] = $excludedCats;
+
+                return new Collection;
+            }
+
             public function getRss(array $cat, int $videosId, int $aniDbID, int $userID = 0, int $airDate = -1, int $limit = 100, array $excludedCats = []): Collection
             {
                 $this->requestedLimits[] = $limit;
@@ -659,6 +683,10 @@ class NzbAndRssAccessTest extends TestCase
 
             public function output(mixed $data, array $params, bool $xml, int $offset, string $type = '', array $headers = [])
             {
+                if (! $xml) {
+                    return response()->json(['format' => 'json']);
+                }
+
                 return response('<rss>ok</rss>', 200, array_merge(['Content-type' => 'text/xml'], $headers));
             }
         };

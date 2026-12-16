@@ -6,7 +6,7 @@ namespace Tests\Feature;
 
 use App\Services\MusicService;
 use App\Services\RegexService;
-use App\Services\Releases\ReleaseBrowseService;
+use App\Services\Releases\WatchlistReleaseQuery;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -97,11 +97,13 @@ final class SqlInjectionHardeningTest extends TestCase
     }
 
     #[Test]
-    public function watchlist_category_lists_only_ever_add_integers_to_the_sql(): void
+    public function watchlist_categories_are_checked_as_data_and_exclusions_are_bound(): void
     {
-        $sql = (new ReleaseBrowseService)->uSQL([(object) ['videos_id' => 7, 'categories' => '5030|5040) OR (1=1']], 'videos_id');
+        $query = app(WatchlistReleaseQuery::class)->feedIds(1, [self::INJECTED_ID], 100, -1);
 
-        $this->assertSame('(1=2 OR (r.videos_id = 7 AND r.categories_id IN (5030,5040)) ) ', $sql);
+        $this->assertStringNotContainsString(self::INJECTED_ID, $query->toSql());
+        $this->assertContains(self::INJECTED_ID, $query->getBindings());
+        $this->assertStringContainsString('REPLACE(w.categories', $query->toSql());
     }
 
     private function musicService(): MusicService

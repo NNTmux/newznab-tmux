@@ -81,7 +81,7 @@ class ReleaseResultsViewTest extends TestCase
             $this->assertSame('button', $view->querySelector('.add-to-cart')->getAttribute('type'));
             $this->assertSame($result->guid, $view->querySelector('.add-to-cart')->getAttribute('data-guid'));
             $this->assertSame('17', $view->querySelector('.report-trigger')->getAttribute('data-report-release-id'));
-            $this->assertSame(1, $view->querySelectorAll('a[title="Add to My Movies"]')->length);
+            $this->assertSame(1, $view->querySelectorAll('a[title="Add to Watchlist"]')->length);
             $tools = $view->querySelector('.release-inspection-actions');
             $this->assertSame('group', $tools->getAttribute('role'));
             $this->assertSame('Release tools', $tools->getAttribute('aria-label'));
@@ -112,7 +112,7 @@ class ReleaseResultsViewTest extends TestCase
         $this->assertSame(2, $document->querySelectorAll('.download-nzb')->length);
         $this->assertSame(0, $document->querySelectorAll('[data-viewer-tool]')->length);
         $this->assertSame(0, $document->querySelectorAll('.report-trigger, .nfo-badge, .preview-badge, .sample-badge, .mediainfo-badge')->length);
-        $this->assertSame(0, $document->querySelectorAll('a[title="Add to My Movies"]')->length);
+        $this->assertSame(0, $document->querySelectorAll('a[title="Add to Watchlist"]')->length);
         $this->assertStringContainsString('Unknown', $html);
         $this->assertStringContainsString('0.00 GB', $html);
     }

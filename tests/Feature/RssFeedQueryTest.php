@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Enums\WatchlistType;
 use App\Facades\Search;
 use App\Http\Controllers\Api\RSS;
+use App\Http\Controllers\Api\XML_Response;
 use App\Models\Category;
 use App\Models\Release;
+use App\Models\WatchlistItem;
+use App\Services\Releases\WatchlistReleaseQuery;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -44,12 +48,12 @@ final class RssFeedQueryTest extends TestCase
     }
 
     #[Test]
-    public function my_shows_feed_without_a_number_stops_at_the_newest_hundred(): void
+    public function watchlist_feed_without_a_number_stops_at_the_newest_hundred(): void
     {
-        DB::table('user_series')->insert(['users_id' => self::USER_ID, 'videos_id' => self::SHOW_ID]);
+        DB::table('watchlist_items')->insert(['media_type' => 'tv', 'users_id' => self::USER_ID, 'videos_id' => self::SHOW_ID]);
         $this->releases(RSS::MAX_FEED_ITEMS + 5, ['categories_id' => Category::TV_HD, 'videos_id' => self::SHOW_ID]);
 
-        $feed = app(RSS::class)->getShowsRss(0, self::USER_ID);
+        $feed = app(RSS::class)->getWatchlistRss(0, self::USER_ID);
 
         $this->assertCount(RSS::MAX_FEED_ITEMS, $feed);
         $this->assertSame('release-1', $feed->first()->searchname, 'The newest release leads the feed.');
@@ -57,32 +61,77 @@ final class RssFeedQueryTest extends TestCase
     }
 
     #[Test]
-    public function my_shows_feed_lists_only_followed_shows_in_the_categories_chosen_for_them(): void
+    public function watchlist_feed_lists_only_followed_shows_in_the_categories_chosen_for_them(): void
     {
-        DB::table('user_series')->insert(['users_id' => self::USER_ID, 'videos_id' => self::SHOW_ID, 'categories' => Category::TV_HD.'|'.Category::TV_UHD]);
+        DB::table('watchlist_items')->insert(['media_type' => 'tv', 'users_id' => self::USER_ID, 'videos_id' => self::SHOW_ID, 'categories' => Category::TV_HD.'|'.Category::TV_UHD]);
         $this->release('followed-hd', ['categories_id' => Category::TV_HD, 'videos_id' => self::SHOW_ID]);
         $this->release('followed-sd', ['categories_id' => Category::TV_SD, 'videos_id' => self::SHOW_ID]);
         $this->release('other-show', ['categories_id' => Category::TV_HD, 'videos_id' => self::SHOW_ID + 1]);
 
-        $feed = app(RSS::class)->getShowsRss(0, self::USER_ID);
+        $feed = app(RSS::class)->getWatchlistRss(0, self::USER_ID);
 
         $this->assertSame(['followed-hd'], $feed->pluck('searchname')->all());
         $this->assertSame('TV-HD', $feed->first()->category_name);
     }
 
     #[Test]
-    public function my_movies_feed_ignores_a_list_entry_without_an_imdb_id(): void
+    public function watchlist_feed_ignores_a_list_entry_without_an_imdb_id(): void
     {
-        DB::table('user_movies')->insert([
-            ['users_id' => self::USER_ID, 'imdbid' => ''],
-            ['users_id' => self::USER_ID, 'imdbid' => '0133093'],
+        DB::table('watchlist_items')->insert([
+            ['media_type' => 'movie', 'users_id' => self::USER_ID, 'imdbid' => ''],
+            ['media_type' => 'movie', 'users_id' => self::USER_ID, 'imdbid' => '0133093'],
         ]);
         $this->release('unidentified-movie', ['categories_id' => Category::MOVIE_HD, 'imdbid' => '']);
         $this->release('listed-movie', ['categories_id' => Category::MOVIE_HD, 'imdbid' => '0133093']);
 
-        $feed = app(RSS::class)->getMyMoviesRss(0, self::USER_ID);
+        $feed = app(RSS::class)->getWatchlistRss(0, self::USER_ID);
 
         $this->assertSame(['listed-movie'], $feed->pluck('searchname')->all());
+    }
+
+    #[Test]
+    public function web_and_feed_share_matches_with_independent_password_rules_and_global_limits(): void
+    {
+        $movie = ['imdbid' => '0133093'];
+        $tv = ['videos_id' => self::SHOW_ID];
+        DB::table('watchlist_items')->insert($movie + ['users_id' => self::USER_ID, 'media_type' => 'movie', 'categories' => Category::MOVIE_HD]);
+        DB::table('watchlist_items')->insert($tv + ['users_id' => self::USER_ID, 'media_type' => 'tv']);
+        DB::table('tv_episodes')->insert(['id' => 88, 'firstaired' => '2025-01-01']);
+        $this->release('movie', $movie + ['postdate' => '2026-12-03 00:00:00']);
+        $this->release('episode', $tv + ['categories_id' => Category::TV_HD, 'tv_episodes_id' => 88]);
+        $this->release('older', $tv + ['categories_id' => Category::TV_SD, 'postdate' => '2026-12-02 00:00:00']);
+        $this->release('untested', $movie + ['passwordstatus' => -1, 'postdate' => '2026-12-01 00:00:00']);
+        $this->release('wrong-category', $movie + ['categories_id' => Category::MOVIE_SD]);
+        $this->release('wrong-type', $tv + ['categories_id' => Category::MOVIE_HD]);
+        $this->release('untracked', ['imdbid' => '1234567']);
+
+        $rss = app(RSS::class);
+        $feed = $rss->getWatchlistRss(2, self::USER_ID);
+        $this->assertSame(['episode', 'movie'], $feed->pluck('searchname')->all());
+        $payload = [
+            'Parameters' => ['extended' => 1, 'dl' => '1', 'del' => '0', 'token' => 'test', 'uid' => self::USER_ID,
+                'requests' => 1, 'apilimit' => 100, 'grabs' => 0, 'downloadlimit' => 10, 'oldestapi' => '', 'oldestgrab' => ''],
+            'Data' => $feed, 'Type' => 'rss', 'Offset' => 0,
+            'Server' => ['server' => ['title' => 'Test', 'strapline' => 'Test', 'email' => 'test@example.test', 'meta' => 'usenet', 'url' => 'https://example.test']],
+        ];
+        $xml = simplexml_load_string((new XML_Response($payload))->returnXML());
+        $this->assertSame(['episode', 'movie'], array_map('strval', $xml->xpath('//item/title')));
+        $this->assertSame(['episode', 'movie'], array_column((new XML_Response($payload))->returnArray()['item'], 'title'));
+        $this->assertSame(['movie', 'older'], $rss->getWatchlistRss(2, self::USER_ID, [Category::TV_HD])->pluck('searchname')->all());
+        $this->assertSame(['movie'], $rss->getWatchlistRss(2, self::USER_ID, [], 3)->pluck('searchname')->all());
+        $this->assertEmpty($rss->getWatchlistRss(2, self::USER_ID + 1));
+
+        $query = app(WatchlistReleaseQuery::class);
+        $page = $query->page(self::USER_ID, WatchlistType::cases(), [], 'posted_desc', 2, 2);
+        $this->assertSame(4, $page->total());
+        $this->assertSame(['older', 'untested'], $page->pluck('searchname')->all());
+        $this->assertSame(['episode'], $query->page(self::USER_ID, [WatchlistType::Tv], [Category::TV_SD], 'name_asc', 1, 2)->pluck('searchname')->all());
+
+        $item = WatchlistItem::where('videos_id', self::SHOW_ID)->firstOrFail();
+        $item->update(['categories' => (string) Category::TV_SD]);
+        $this->assertSame(['movie', 'older'], $rss->getWatchlistRss(2, self::USER_ID)->pluck('searchname')->all());
+        $item->delete();
+        $this->assertSame(['movie'], $rss->getWatchlistRss(2, self::USER_ID)->pluck('searchname')->all());
     }
 
     #[Test]
@@ -254,6 +303,8 @@ final class RssFeedQueryTest extends TestCase
             $table->integer('grabs')->default(0);
             $table->integer('comments')->default(0);
             $table->smallInteger('passwordstatus')->default(0);
+            $table->integer('haspreview')->default(0);
+            $table->integer('jpgstatus')->default(0);
             $table->tinyInteger('nfostatus')->default(-1);
             $table->tinyInteger('nzbstatus')->default(0);
             $table->boolean('isrenamed')->default(false);
@@ -297,17 +348,18 @@ final class RssFeedQueryTest extends TestCase
             $table->increments('id');
             $table->string('title')->default('');
         });
-        Schema::create('user_series', static function (Blueprint $table): void {
+        Schema::create('watchlist_items', static function (Blueprint $table): void {
             $table->increments('id');
             $table->unsignedInteger('users_id');
-            $table->integer('videos_id');
-            $table->string('categories', 64)->nullable();
-        });
-        Schema::create('user_movies', static function (Blueprint $table): void {
-            $table->increments('id');
-            $table->unsignedInteger('users_id');
+            $table->string('media_type');
+            $table->integer('videos_id')->nullable();
             $table->string('imdbid', 100)->nullable();
-            $table->string('categories', 64)->nullable();
+            $table->string('categories')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('tv_episodes', static function (Blueprint $table): void {
+            $table->increments('id');
+            $table->date('firstaired');
         });
         Schema::create('users_releases', static function (Blueprint $table): void {
             $table->increments('id');

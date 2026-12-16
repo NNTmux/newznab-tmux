@@ -364,10 +364,8 @@ class LayoutShellMarkupTest extends TestCase
     {
         foreach ([
             'browsegroup/index.blade.php',
-            'mymovies/add.blade.php',
-            'mymovies/index.blade.php',
-            'myshows/add.blade.php',
-            'myshows/index.blade.php',
+            'watchlist/form.blade.php',
+            'watchlist/index.blade.php',
         ] as $fragment) {
             $this->assertStringContainsString(
                 '<x-page-header',

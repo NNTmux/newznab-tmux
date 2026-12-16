@@ -70,7 +70,6 @@ final class CategoryMenu
                 ],
                 Category::MOVIE_ROOT => [
                     ['label' => $title, 'url' => $coverBase],
-                    ['label' => __('My Movies'), 'url' => route('mymovies')],
                 ],
                 default => [['label' => $title, 'url' => $coverBase]],
             };

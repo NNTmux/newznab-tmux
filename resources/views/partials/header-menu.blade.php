@@ -78,11 +78,8 @@
                             <a href="{{ url('/cart/index') }}" class="block rounded-lg px-3 py-2 text-sm text-gray-300 transition hover:bg-white/10 hover:text-white">
                                 <i aria-hidden="true" class="fa-solid fa-shopping-basket fa-fw mr-2"></i>My Download Basket
                             </a>
-                            <a href="{{ route('mymovies') }}" class="block rounded-lg px-3 py-2 text-sm text-gray-300 transition hover:bg-white/10 hover:text-white">
-                                <i aria-hidden="true" class="fa-solid fa-film fa-fw mr-2"></i>My Movies
-                            </a>
-                            <a href="{{ route('myshows') }}" class="block rounded-lg px-3 py-2 text-sm text-gray-300 transition hover:bg-white/10 hover:text-white">
-                                <i aria-hidden="true" class="fa-solid fa-television fa-fw mr-2"></i>My Shows
+                            <a href="{{ route('watchlist') }}" class="block rounded-lg px-3 py-2 text-sm text-gray-300 transition hover:bg-white/10 hover:text-white">
+                                <i aria-hidden="true" class="fa-solid fa-bookmark fa-fw mr-2"></i>Watchlist
                             </a>
                             <a href="{{ route('invitations.index') }}" class="block rounded-lg px-3 py-2 text-sm text-gray-300 transition hover:bg-white/10 hover:text-white">
                                 <i aria-hidden="true" class="fa-solid fa-envelope fa-fw mr-2"></i>My Invitations
@@ -200,6 +197,9 @@
                 <div class="border-t border-white/10 dark:border-white/5 mt-3 pt-3 space-y-0.5">
                     <a href="{{ url('/cart/index') }}" class="flex items-center px-4 py-2.5 text-sm text-gray-300 hover:bg-white/10 dark:hover:bg-white/5 hover:text-white rounded-lg transition touch-target">
                         <i aria-hidden="true" class="fa-solid fa-shopping-basket fa-fw mr-3 text-gray-400"></i>My Download Basket
+                    </a>
+                    <a href="{{ route('watchlist') }}" class="flex items-center px-4 py-2.5 text-sm text-gray-300 hover:bg-white/10 dark:hover:bg-white/5 hover:text-white rounded-lg transition touch-target">
+                        <i aria-hidden="true" class="fa-solid fa-bookmark fa-fw mr-3 text-gray-400"></i>Watchlist
                     </a>
                     <a href="{{ route('profileedit') }}" class="flex items-center px-4 py-2.5 text-sm text-gray-300 hover:bg-white/10 dark:hover:bg-white/5 hover:text-white rounded-lg transition touch-target">
                         <i aria-hidden="true" class="fa-solid fa-cog fa-fw mr-3 text-gray-400"></i>Account Settings

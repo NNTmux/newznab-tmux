@@ -722,18 +722,6 @@ parameters:
 			path: app/Services/Releases/ReleaseBrowseService.php
 
 		-
-			message: '#^Method App\\Services\\Releases\\ReleaseBrowseService\:\:getBrowseOrder\(\) should return array\<string, mixed\> but returns array\<int, string\>\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Services/Releases/ReleaseBrowseService.php
-
-		-
-			message: '#^Parameter \#4 \$orderBy of method App\\Services\\Releases\\ReleaseBrowseService\:\:executeApiBrowseViaSearchIndex\(\) expects array\{string, string\}, array\<string, mixed\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/Releases/ReleaseBrowseService.php
-
-		-
 			message: '#^Call to function is_int\(\) with string\|null will always evaluate to false\.$#'
 			identifier: function.impossibleType
 			count: 3

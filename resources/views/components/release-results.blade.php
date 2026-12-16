@@ -6,11 +6,12 @@
 
 @php
     $shouldShowThumbs = filter_var($showThumbs, FILTER_VALIDATE_BOOL);
+    $followed = auth()->id() ? app(\App\Services\WatchlistService::class)->followedReleases(auth()->user(), $results) : [];
     $activeDateField = (string) $dateField;
 @endphp
 
 <!-- Results Table (Desktop) -->
-<div class="hidden md:block overflow-x-auto">
+<div class="hidden md:block @max-[64rem]/watchlist:hidden! overflow-x-auto">
     <table class="release-results-table w-full divide-y divide-gray-200 dark:divide-gray-700">
         <caption class="sr-only">Indexed releases and download options</caption>
         <thead class="bg-gray-100 dark:bg-gray-900">
@@ -105,7 +106,7 @@
                         </div>
                     </td>
                     <td class="px-3 py-4 whitespace-nowrap">
-                        <x-release-row-actions :result="$result" :compact="true" />
+                        <x-release-row-actions :result="$result" :followed="$followed" :compact="true" />
                     </td>
                 </tr>
             @endforeach
@@ -114,7 +115,7 @@
 </div>
 
 <!-- Mobile Card View -->
-<div class="md:hidden space-y-3 px-4 py-4">
+<div class="md:hidden @max-[64rem]/watchlist:block! space-y-3 px-4 py-4">
     @foreach($results as $result)
         @php
             $sizeLabel = $result->size_formatted ?? number_format(($result->size ?? 0) / 1073741824, 2) . ' GB';
@@ -151,7 +152,7 @@
                         <span><i class="fas fa-download mr-1" aria-hidden="true"></i>{{ $result->grabs ?? 0 }} grabs</span>
                         <span><i class="fas fa-comment mr-1" aria-hidden="true"></i>{{ $result->comments ?? 0 }} comments</span>
                     </div>
-                    <x-release-row-actions :result="$result" />
+                    <x-release-row-actions :result="$result" :followed="$followed" />
                 </div>
             </div>
         </article>

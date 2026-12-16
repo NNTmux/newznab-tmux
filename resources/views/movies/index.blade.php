@@ -18,7 +18,7 @@
     <a href="{{ route('trending-movies') }}" class="workspace-hero__action workspace-hero__action--accent">
         <i class="fas fa-fire" aria-hidden="true"></i> Trending
     </a>
-    <a href="{{ route('mymovies') }}" class="workspace-hero__action">
-        <i class="fas fa-bookmark" aria-hidden="true"></i> My Movies
+    <a href="{{ route('watchlist') }}" class="workspace-hero__action">
+        <i class="fas fa-bookmark" aria-hidden="true"></i> Watchlist
     </a>
 @endsection

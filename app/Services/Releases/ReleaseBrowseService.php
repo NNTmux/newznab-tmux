@@ -82,7 +82,7 @@ class ReleaseBrowseService
         $orderBy = $this->getBrowseOrder($orderBy);
 
         if ($searchTerm === null && $purpose === 'api' && Search::isAvailable()) {
-            $indexSort = $this->browseOrderToIndexSortField($orderBy[0]); // @phpstan-ignore offsetAccess.notFound
+            $indexSort = $this->browseOrderToIndexSortField($orderBy[0]);
             if ($indexSort !== null) {
                 return $this->executeApiBrowseViaSearchIndex(
                     $cat,
@@ -104,7 +104,7 @@ class ReleaseBrowseService
         $searchIndexIds = [];
         $searchIndexTotal = null;
         if (! empty($searchTerm) && Search::isAvailable()) {
-            $indexSort = $this->browseOrderToIndexSortField($orderBy[0]); // @phpstan-ignore offsetAccess.notFound
+            $indexSort = $this->browseOrderToIndexSortField($orderBy[0]);
             if ($indexSort !== null) {
                 $categoryIdsRaw = Category::getCategorySearch(\is_array($cat) ? $cat : [], null, true);
                 $categoryIds = null;
@@ -217,8 +217,8 @@ class ReleaseBrowseService
             ((int) $groupName !== -1 ? sprintf(' AND g.name = %s ', escapeString($groupName)) : ''),
             ($minSize > 0 ? sprintf('AND r.size >= %d', $minSize) : ''),
             $searchIndexFilter,
-            $orderBy[0], // @phpstan-ignore offsetAccess.notFound
-            $orderBy[1], // @phpstan-ignore offsetAccess.notFound
+            $orderBy[0],
+            $orderBy[1],
             $this->buildLimitClause($start, $num)
         );
 
@@ -537,7 +537,7 @@ class ReleaseBrowseService
      * Use to order releases on site.
      *
      * @param  array<string, mixed>  $orderBy
-     * @return array<string, mixed>
+     * @return array{string, string}
      */
     public function getBrowseOrder(array|string $orderBy): array
     {
@@ -591,96 +591,6 @@ class ReleaseBrowseService
             'stats_asc',
             'stats_desc',
         ];
-    }
-
-    /**
-     * @param  array<int, int>  $excludedCats
-     * @return Collection|mixed
-     */
-    public function getShowsRange(mixed $userShows, mixed $offset, mixed $limit, mixed $orderBy, int $maxAge = -1, array $excludedCats = [])
-    {
-        $cacheVersion = $this->getCacheVersion();
-        $orderBy = $this->getBrowseOrder($orderBy);
-        $sql = sprintf(
-            "SELECT r.id, r.searchname, r.guid, r.postdate, r.groups_id, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.tv_episodes_id, r.haspreview, r.jpgstatus,  cp.title AS parent_category, c.title AS sub_category,
-					CONCAT(cp.title, '->', c.title) AS category_name
-				FROM releases r
-				LEFT JOIN categories c ON c.id = r.categories_id
-				LEFT JOIN root_categories cp ON cp.id = c.root_categories_id
-				WHERE %s %s
-				AND r.categories_id BETWEEN %d AND %d
-				AND r.passwordstatus %s
-				%s
-				GROUP BY r.id
-				ORDER BY %s %s %s",
-            $this->uSQL($userShows, 'videos_id'),
-            (! empty($excludedCats) ? ' AND r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')' : ''),
-            Category::TV_ROOT,
-            Category::TV_OTHER,
-            $this->showPasswords(),
-            ($maxAge > 0 ? sprintf(' AND r.postdate > NOW() - INTERVAL %d DAY ', $maxAge) : ''),
-            $orderBy[0], // @phpstan-ignore offsetAccess.notFound
-            $orderBy[1], // @phpstan-ignore offsetAccess.notFound
-            ($offset === false ? '' : (' LIMIT '.$limit.' OFFSET '.$offset))
-        );
-        $cacheKey = 'shows_'.md5($cacheVersion.$sql);
-        $expiresAt = now()->addMinutes(config('nntmux.cache_expiry_long'));
-        $result = Cache::get($cacheKey);
-        if ($result !== null) {
-            return $result;
-        }
-        $result = Release::fromQuery($sql);
-        Cache::put($cacheKey, $result, $expiresAt);
-
-        return $result;
-    }
-
-    /**
-     * @param  array<int, int>  $excludedCats
-     */
-    public function getShowsCount(mixed $userShows, int $maxAge = -1, array $excludedCats = []): int
-    {
-        return $this->getPagerCount(
-            sprintf(
-                'SELECT COUNT(*) AS count
-				FROM releases r
-				WHERE %s %s
-				AND r.categories_id BETWEEN %d AND %d
-				AND r.passwordstatus %s
-				%s',
-                $this->uSQL($userShows, 'videos_id'),
-                (\count($excludedCats) ? ' AND r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')' : ''),
-                Category::TV_ROOT,
-                Category::TV_OTHER,
-                $this->showPasswords(),
-                ($maxAge > 0 ? sprintf(' AND r.postdate > NOW() - INTERVAL %d DAY ', $maxAge) : '')
-            )
-        );
-    }
-
-    /**
-     * Creates part of a query for some functions.
-     *
-     * @param  array<string, mixed>  $userQuery
-     */
-    public function uSQL(Collection|array $userQuery, string $type): string // @phpstan-ignore missingType.generics
-    {
-        $sql = '(1=2 ';
-        foreach ($userQuery as $query) {
-            $sql .= sprintf('OR (r.%s = %d', $type, $query->$type);
-            if (! empty($query->categories)) {
-                $catsArr = explode('|', $query->categories);
-                if (\count($catsArr) > 1) {
-                    $sql .= sprintf(' AND r.categories_id IN (%s)', implode(',', array_map('intval', $catsArr)));
-                } else {
-                    $sql .= sprintf(' AND r.categories_id = %d', $catsArr[0]);
-                }
-            }
-            $sql .= ') ';
-        }
-        $sql .= ') ';
-
-        return $sql;
     }
 
     /**
@@ -756,138 +666,5 @@ class ReleaseBrowseService
         }
 
         return Search::searchReleasesByExternalId($externalIds, $limit);
-    }
-
-    /**
-     * Get the count of releases for pager.
-     *
-     * @param  string  $query  The query to get the count from.
-     */
-    private function getPagerCount(string $query): int
-    {
-        $maxResults = (int) config('nntmux.max_pager_results');
-        $cacheExpiry = config('nntmux.cache_expiry_short');
-
-        // Generate cache key from original query
-        $cacheKey = 'pager_count_'.md5($query);
-
-        // Check cache first
-        $count = Cache::get($cacheKey);
-        if ($count !== null) {
-            return (int) $count;
-        }
-
-        // Check if this is already a COUNT query
-        if (preg_match('/SELECT\s+COUNT\s*\(/is', $query)) {
-            // It's already a COUNT query, just execute it
-            try {
-                $result = DB::select($query);
-                if (isset($result[0])) {
-                    // Handle different possible column names
-                    $count = $result[0]->count ?? $result[0]->total ?? 0;
-                    // Check for COUNT(*) result without alias
-                    if ($count === 0) {
-                        foreach ($result[0] as $value) {
-                            $count = (int) $value;
-                            break;
-                        }
-                    }
-                } else {
-                    $count = 0;
-                }
-
-                // Cap the count at max results to prevent extremely large pagers
-                if ($maxResults > 0 && $count > $maxResults) {
-                    $count = $maxResults;
-                }
-
-                // Cache the result
-                Cache::put($cacheKey, $count, now()->addMinutes($cacheExpiry));
-
-                return $count;
-            } catch (\Exception $e) {
-                return 0;
-            }
-        }
-
-        // For regular SELECT queries, optimize for counting
-        $countQuery = $query;
-
-        // Remove ORDER BY clause (not needed for COUNT)
-        $countQuery = preg_replace('/ORDER\s+BY\s+[^)]+$/is', '', $countQuery);
-
-        // Remove GROUP BY if it's only grouping by r.id
-        $countQuery = preg_replace('/GROUP\s+BY\s+r\.id\s*$/is', '', $countQuery);
-
-        // Check if query has DISTINCT in SELECT
-        $hasDistinct = preg_match('/SELECT\s+DISTINCT/is', $countQuery);
-
-        // Replace SELECT clause with COUNT
-        if ($hasDistinct || preg_match('/GROUP\s+BY/is', $countQuery)) {
-            // For queries with DISTINCT or GROUP BY, count distinct r.id
-            $countQuery = preg_replace(
-                '/SELECT\s+.+?\s+FROM/is',
-                'SELECT COUNT(DISTINCT r.id) as count FROM',
-                $countQuery
-            );
-        } else {
-            // For simple queries, use COUNT(*)
-            $countQuery = preg_replace(
-                '/SELECT\s+.+?\s+FROM/is',
-                'SELECT COUNT(*) as count FROM',
-                $countQuery
-            );
-        }
-
-        // Remove LIMIT/OFFSET from the count query
-        $countQuery = preg_replace('/LIMIT\s+\d+(\s+OFFSET\s+\d+)?$/is', '', $countQuery);
-
-        try {
-            // Execute the count query
-            $result = DB::select($countQuery);
-            $count = isset($result[0]) ? (int) $result[0]->count : 0;
-
-            // Cap the count at max results to prevent extremely large pagers
-            if ($maxResults > 0 && $count > $maxResults) {
-                $count = $maxResults;
-            }
-
-            // Cache the result
-            Cache::put($cacheKey, $count, now()->addMinutes($cacheExpiry));
-
-            return $count;
-        } catch (\Exception $e) {
-            // If optimization fails, try a simpler approach
-            try {
-                // Extract the core table and WHERE conditions
-                if (preg_match('/FROM\s+releases\s+r\s+(.+?)(?:ORDER\s+BY|LIMIT|$)/is', $query, $matches)) {
-                    $conditions = $matches[1];
-                    // Remove JOINs but keep WHERE
-                    $conditions = preg_replace('/(?:LEFT\s+|INNER\s+)?(?:OUTER\s+)?JOIN\s+.+?(?=WHERE|LEFT|INNER|JOIN|$)/is', '', $conditions);
-
-                    $fallbackQuery = sprintf('SELECT COUNT(*) as count FROM releases r %s', trim($conditions));
-
-                    $result = DB::select($fallbackQuery);
-                    $count = isset($result[0]) ? (int) $result[0]->count : 0;
-
-                    // Cap the count at max results
-                    if ($maxResults > 0 && $count > $maxResults) {
-                        $count = $maxResults;
-                    }
-
-                    Cache::put($cacheKey, $count, now()->addMinutes($cacheExpiry));
-
-                    return $count;
-                }
-            } catch (\Exception $fallbackException) {
-                // Log the error for debugging
-                Log::error('getPagerCount failed', [
-                    'query' => $query,
-                    'error' => $fallbackException->getMessage(),
-                ]);
-            }
-
-            return 0;
-        }
     }
 }

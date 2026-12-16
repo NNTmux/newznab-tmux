@@ -34,26 +34,7 @@ class RssController extends BasePageController
      *
      * @throws \Throwable
      */
-    public function myMoviesRss(Request $request)
-    {
-        $user = $this->userCheck($request);
-        if ($user instanceof JsonResponse) {
-            return $user;
-        }
-
-        $outputXML = ! ($request->has('o') && $request->input('o') === 'json');
-
-        $relData = $this->rss->getMyMoviesRss($this->feedItemCount($request), $user['user_id'], User::getCachedCategoryExclusionById($user['user_id']));
-
-        return $this->rss->output($relData, $user['params'], $outputXML, 0, 'rss');
-    }
-
-    /**
-     * @return JsonResponse|Response
-     *
-     * @throws \Throwable
-     */
-    public function myShowsRss(Request $request)
+    public function watchlistRss(Request $request)
     {
         $user = $this->userCheck($request);
         if ($user instanceof JsonResponse) {
@@ -63,7 +44,7 @@ class RssController extends BasePageController
         $userAirDate = $request->has('airdate') && is_numeric($request->input('airdate')) ? abs((int) $request->input('airdate')) : -1;
         $outputXML = ! ($request->has('o') && $request->input('o') === 'json');
 
-        $relData = $this->rss->getShowsRss($this->feedItemCount($request), $user['user_id'], User::getCachedCategoryExclusionById($user['user_id']), $userAirDate);
+        $relData = $this->rss->getWatchlistRss($this->feedItemCount($request), $user['user_id'], User::getCachedCategoryExclusionById($user['user_id']), $userAirDate);
 
         return $this->rss->output($relData, $user['params'], $outputXML, 0, 'rss');
     }

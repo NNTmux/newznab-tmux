@@ -1,3 +1,8 @@
+---
+paths:
+  - 'app/Http/Controllers/{RssController.php,Api/RSS.php}'
+---
+
 # RSS feeds
 
 Applies to `App\Http\Controllers\RssController` and `App\Http\Controllers\Api\RSS`.
@@ -10,19 +15,19 @@ As in newznab plus, `num` is how many items a feed returns (default and maximum 
 
 Every feed query selects ids from `releases` (plus the user's list or cart) with the `ORDER BY r.postdate DESC LIMIT`, and only then joins categories, groups and media tables for those ids (`hydrateReleases()`). Joining before the `LIMIT` makes MariaDB start from `categories` and sort every release of the requested categories. Keep `ORDER BY r.postdate DESC` without an `id` tie-break: the tie-break stops the postdate indexes from serving the sort.
 
-The personal feeds ("My Shows", "My Movies") always carry a `LIMIT`; a followed show can match over 100,000 releases. "My Movies" skips list entries with an empty `imdbid`, which would otherwise match every release that has none.
+The Watchlist feed always carries a `LIMIT` because a followed show can match over 100,000 releases. Skip empty IMDb IDs so they cannot match every unidentified release.
 
 ## The search index's empty answer is not trusted
 
 The search drivers return no ids both for "nothing matches" and for a failed query. `getRss()` therefore runs the SQL id query whenever the index returns nothing, and never caches the index's empty answer on its own.
 
-## Feed caches expire by time only
+## Release updates use time-based feed caching
 
 Feed rows are cached under `rss:` keys for `nntmux.cache_expiry_medium` minutes and deliberately ignore `releases:cache_version`: a bump would rebuild every feed each time any release changes. The cart feed is never cached.
 
 ## Hidden categories apply to every feed except the cart
 
-`getRss()`, like the personal and trending feeds, takes the categories hidden from the user (`User::getCachedCategoryExclusionById()`) and applies them in both the search-index criteria and the SQL id query. The id query text, with the sorted exclusion list in it, is the cache key, so users who may see different releases never share cached rows. Never cache feed rows under a key that leaves the exclusions out. The cart feed ignores exclusions, as the cart page does.
+`getRss()`, like the Watchlist and trending feeds, takes the categories hidden from the user (`User::getCachedCategoryExclusionById()`) and applies them in both the search-index criteria and the SQL id query. The id query text, with the sorted exclusion list in it, is the cache key, so users who may see different releases never share cached rows. Never cache feed rows under a key that leaves the exclusions out. The cart feed ignores exclusions, as the cart page does.
 
 ## Feed items need the columns the description is built from
 
@@ -34,4 +39,7 @@ Feed rows are cached under `rss:` keys for `nntmux.cache_expiry_medium` minutes 
 
 ## Tests
 
-`tests/Feature/RssFeedQueryTest.php` runs the feed SQL on SQLite by registering `CONCAT`, `FIELD` and `FIND_IN_SET` as PDO functions. `airdate` (`DATE_SUB(CURDATE(), ...)`) is not covered there.
+`tests/Feature/RssFeedQueryTest.php` runs the feed SQL on SQLite by registering `CONCAT`, `FIELD` and `FIND_IN_SET` as PDO functions. Watchlist `airdate` filters only the TV branch.
+
+## One personal Watchlist feed
+Keep /rss/watchlist and the web release tab on WatchlistReleaseQuery. Limit each media branch before combining and applying one global feed limit. WatchlistItem writes rotate only the owner’s feed cache key. The retired movie and show feed URLs return HTTP 410.

@@ -44,7 +44,7 @@
                                         @endif
                                     </div>
                                 </div>
-                                <x-release-row-actions :result="$release" :compact="true" />
+                                <x-release-row-actions :result="$release" :following="$following ?? false" :compact="true" />
                             </div>
                         @endforeach
                     </div>

@@ -2,7 +2,7 @@
 
 @section('content')
 @php
-    $returnTo = urlencode(request()->fullUrl());
+    $returnTo = request()->fullUrl();
     $hasPoster = !empty($show['image']) && $show['image'] != 0;
     $network = $show['publisher'] ?? null;
     $externalLinks = array_filter([
@@ -74,16 +74,16 @@
 
                         {{-- Watchlist, feed and external links --}}
                         <div class="flex flex-wrap items-center gap-2 border-t border-line pt-4">
-                            @if(!empty($myshows) && !empty($myshows['id']))
+                            @if(!empty($following))
                                 <x-badge tone="success" icon="fa-solid fa-check" size="md">Following</x-badge>
-                                <x-button size="sm" variant="secondary" icon="fa-solid fa-pen" :href="url('/myshows?action=edit&id='.$show['id'].'&from='.$returnTo)">Edit</x-button>
-                                <form method="POST" action="{{ url('/myshows?action=delete&id='.$show['id'].'&from='.$returnTo) }}"
+                                <x-button size="sm" variant="secondary" icon="fa-solid fa-pen" :href="route('watchlist.edit', ['tv', $show['id'], 'from' => $returnTo])">Edit</x-button>
+                                <form method="POST" action="{{ route('watchlist.destroy', ['tv', $show['id'], 'from' => $returnTo]) }}"
                                       x-data="confirmForm" @submit.prevent="submit()" data-title="Remove show" data-message="Stop following this show?" data-confirm-text="Remove" data-type="danger">
                                     @csrf
                                     <x-button type="submit" size="sm" variant="ghost" icon="fa-solid fa-minus" class="text-danger-600 dark:text-danger-400">Remove</x-button>
                                 </form>
                             @else
-                                <x-button size="sm" icon="fa-solid fa-plus" :href="url('/myshows?action=add&id='.$show['id'].'&from='.$returnTo)">Add to My shows</x-button>
+                                <x-button size="sm" icon="fa-solid fa-plus" :href="route('watchlist.create', ['tv', $show['id'], 'from' => $returnTo])">Add to Watchlist</x-button>
                             @endif
 
                             <x-button size="sm" variant="secondary" icon="fa-solid fa-rss"

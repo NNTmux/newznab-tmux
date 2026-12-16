@@ -4,7 +4,7 @@
 @php
     $seriesCount = collect($serieslist)->sum(fn ($group) => count($group));
     $letters = array_merge(['0-9'], $seriesrange);
-    $returnTo = urlencode(request()->fullUrl());
+    $returnTo = request()->fullUrl();
 @endphp
 <x-page-header title="TV series" eyebrow="Discover and follow" description="Browse available series, find a title, and manage the shows you follow." icon="fas fa-tv">
     <x-slot:stats>
@@ -17,8 +17,8 @@
     </x-slot:stats>
     <x-slot:actions>
         <a href="{{ route('trending-tv') }}" class="workspace-hero__action"><i class="fas fa-fire" aria-hidden="true"></i>Trending shows</a>
-        <a href="{{ route('myshows') }}" class="workspace-hero__action"><i class="fas fa-bookmark" aria-hidden="true"></i>My shows</a>
-        <a href="{{ route('myshows.browse') }}" class="workspace-hero__action"><i class="fas fa-list" aria-hidden="true"></i>My show releases</a>
+        <a href="{{ route('watchlist') }}" class="workspace-hero__action"><i class="fas fa-bookmark" aria-hidden="true"></i>Watchlist</a>
+        <a href="{{ route('watchlist.releases') }}" class="workspace-hero__action"><i class="fas fa-list" aria-hidden="true"></i>Watchlist releases</a>
     </x-slot:actions>
 </x-page-header>
 
@@ -86,18 +86,18 @@
                         @endif
 
                         <div class="flex items-center gap-1 sm:w-40 sm:justify-end">
-                            @if(! empty($sData['userseriesid']))
+                            @if(! empty($sData['watchlist_id']))
                                 <x-badge tone="success" icon="fa-solid fa-check">Following</x-badge>
                                 <x-icon-button size="sm" icon="fa-solid fa-pen" :label="'Edit categories for '.($sData['title'] ?? 'this show')"
-                                               :href="url('/myshows?action=edit&id='.$sData['id'].'&from='.$returnTo)" />
-                                <form method="POST" action="{{ url('/myshows?action=delete&id='.$sData['id'].'&from='.$returnTo) }}"
+                                               :href="route('watchlist.edit', ['tv', $sData['id'], 'from' => $returnTo])" />
+                                <form method="POST" action="{{ route('watchlist.destroy', ['tv', $sData['id'], 'from' => $returnTo]) }}"
                                       x-data="confirmForm" @submit.prevent="submit()" data-title="Remove show" data-message="Stop following this show?" data-confirm-text="Remove" data-type="danger">
                                     @csrf
-                                    <x-icon-button type="submit" size="sm" icon="fa-solid fa-trash" :label="'Remove '.($sData['title'] ?? 'this show').' from My shows'" class="text-danger-600 dark:text-danger-400" />
+                                    <x-icon-button type="submit" size="sm" icon="fa-solid fa-trash" :label="'Remove '.($sData['title'] ?? 'this show').' from Watchlist'" class="text-danger-600 dark:text-danger-400" />
                                 </form>
                             @else
-                                <x-button size="sm" variant="soft" icon="fa-solid fa-plus" title="Add to My shows"
-                                          :href="url('/myshows?action=add&id='.$sData['id'].'&from='.$returnTo)">Follow</x-button>
+                                <x-button size="sm" variant="soft" icon="fa-solid fa-plus" title="Add to Watchlist"
+                                          :href="route('watchlist.create', ['tv', $sData['id'], 'from' => $returnTo])">Follow</x-button>
                             @endif
                         </div>
                     </li>

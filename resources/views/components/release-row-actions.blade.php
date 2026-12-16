@@ -1,6 +1,11 @@
-@props(['result', 'compact' => false])
+@props(['result', 'compact' => false, 'followed' => [], 'following' => false])
 
 @php
+    $category = (int) ($result->categories_id ?? 0);
+    $isTv = $category >= \App\Models\Category::TV_ROOT && $category <= \App\Models\Category::TV_OTHER;
+    $media = $isTv ? 'tv' : 'movie';
+    $identifier = $isTv ? ($result->videos_id ?? null) : ($result->imdbid ?? null);
+    $tracked = $following || isset($followed[$media.':'.$identifier]);
     $reportedCount = (int) ($result->total_report_count ?? $result->report_count ?? 0);
 @endphp
 
@@ -17,10 +22,11 @@
         <i class="icon_cart fa-solid fa-shopping-basket" aria-hidden="true"></i>
         <span @class(['sr-only' => $compact])>Add to basket</span>
     </button>
-    @if(!empty($result->imdbid) && imdb_id_is_valid($result->imdbid))
-        <a href="{{ url('/mymovies?id=add&imdb=' . $result->imdbid) }}" class="release-row-actions__movies" title="Add to My Movies">
-            <i class="fa-solid fa-film" aria-hidden="true"></i>
-            <span @class(['sr-only' => $compact])>My Movies</span>
+    @if($isTv ? (int) $identifier > 0 : imdb_id_is_valid($identifier))
+        <a href="{{ route($tracked ? 'watchlist.edit' : 'watchlist.create', [$media, $identifier, 'from' => request()->fullUrl()]) }}"
+           class="release-row-actions__movies" title="{{ $tracked ? 'Edit Watchlist' : 'Add to Watchlist' }}">
+            <i class="fa-solid {{ $tracked ? 'fa-bookmark' : 'fa-plus' }}" aria-hidden="true"></i>
+            <span @class(['sr-only' => $compact])>Watchlist</span>
         </a>
     @endif
     <x-report-button :release-id="$result->id" :reported-count="$reportedCount" :variant="$compact ? 'icon' : 'button'" />

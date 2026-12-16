@@ -7,8 +7,10 @@ namespace App\Http\Controllers\Api;
 use App\Facades\Search;
 use App\Models\Category;
 use App\Models\Release;
+use App\Models\WatchlistItem;
 use App\Services\Releases\ReleaseBrowseService;
 use App\Services\Releases\ReleaseSearchService;
+use App\Services\Releases\WatchlistReleaseQuery;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -93,57 +95,20 @@ class RSS extends ApiController
     }
 
     /**
-     * The newest releases of the shows on the user's "My Shows" list.
-     *
-     * @param  int  $limit  Items wanted; anything below 1 means the maximum.
      * @param  array<int, int|string>  $excludedCats
      * @return Collection<int, Release>
      */
-    public function getShowsRss(int $limit, int $userID = 0, array $excludedCats = [], int $airDate = -1): Collection
+    public function getWatchlistRss(int $limit, int $userID, array $excludedCats = [], int $airDate = -1): Collection
     {
-        $idSql = sprintf(
-            "SELECT DISTINCT r.id, r.postdate FROM releases r INNER JOIN user_series us ON us.videos_id = r.videos_id AND us.users_id = %d %s WHERE (us.categories IS NULL OR us.categories = '' OR us.categories = 'NULL' OR FIND_IN_SET(r.categories_id, REPLACE(us.categories,'|',',')) > 0)%s%s AND r.categories_id BETWEEN %d AND %d AND r.passwordstatus %s ORDER BY r.postdate DESC LIMIT %d",
-            $userID,
-            $airDate > -1 ? 'INNER JOIN tv_episodes tve ON tve.id = r.tv_episodes_id' : '',
-            $this->excludedCategoriesClause($excludedCats),
-            $airDate > -1 ? sprintf(' AND tve.firstaired >= DATE_SUB(CURDATE(), INTERVAL %d DAY)', $airDate) : '',
-            Category::TV_ROOT,
-            Category::TV_OTHER,
-            $this->releaseBrowseService->showPasswordsForRss(),
-            $this->feedLimit($limit)
-        );
+        $query = app(WatchlistReleaseQuery::class)->feedIds($userID, $this->categoryIds($excludedCats), $this->feedLimit($limit), $airDate);
+        $version = Cache::get(WatchlistItem::feedVersionKey($userID), 'initial');
 
-        return $this->rememberFeed($idSql, fn (): Collection => $this->hydrateReleases(
-            $this->releaseIds($idSql),
-            "v.id, v.title, CONCAT(cp.title, '-', c.title) AS category_name",
-            'LEFT JOIN videos v ON v.id = r.videos_id'
-        ));
-    }
-
-    /**
-     * The newest releases of the movies on the user's "My Movies" list.
-     *
-     * @param  int  $limit  Items wanted; anything below 1 means the maximum.
-     * @param  array<int, int|string>  $excludedCats
-     * @return Collection<int, Release>
-     */
-    public function getMyMoviesRss(int $limit, int $userID = 0, array $excludedCats = []): Collection
-    {
-        // A list entry without an imdbid would match every release that has none either.
-        $idSql = sprintf(
-            "SELECT DISTINCT r.id, r.postdate FROM releases r INNER JOIN user_movies um ON um.imdbid = r.imdbid AND um.users_id = %d WHERE um.imdbid <> '' AND (um.categories IS NULL OR um.categories = '' OR um.categories = 'NULL' OR FIND_IN_SET(r.categories_id, REPLACE(um.categories,'|',',')) > 0)%s AND r.categories_id BETWEEN %d AND %d AND r.passwordstatus %s ORDER BY r.postdate DESC LIMIT %d",
-            $userID,
-            $this->excludedCategoriesClause($excludedCats),
-            Category::MOVIE_ROOT,
-            Category::MOVIE_OTHER,
-            $this->releaseBrowseService->showPasswordsForRss(),
-            $this->feedLimit($limit)
-        );
-
-        return $this->rememberFeed($idSql, fn (): Collection => $this->hydrateReleases(
-            $this->releaseIds($idSql),
-            "mi.title AS releasetitle, CONCAT(cp.title, '-', c.title) AS category_name",
-            'LEFT JOIN movieinfo mi ON mi.imdbid = r.imdbid'
+        return $this->rememberFeed($query->toRawSql().'|'.$version, fn (): Collection => $this->hydrateReleases(
+            $query->pluck('id')->map(static fn ($id): int => (int) $id)->all(),
+            "r.imdbid, mi.title AS releasetitle, mi.cover, mi.year, mi.plot, mi.rating, mi.genre, mi.director, mi.actors,
+                v.title, CONCAT(cp.title, '-', c.title) AS category_name",
+            'LEFT JOIN movieinfo mi ON mi.imdbid = r.imdbid AND r.categories_id BETWEEN '.Category::MOVIE_ROOT.' AND '.Category::MOVIE_OTHER.'
+             LEFT JOIN videos v ON v.id = r.videos_id AND r.categories_id BETWEEN '.Category::TV_ROOT.' AND '.Category::TV_OTHER
         ));
     }
 

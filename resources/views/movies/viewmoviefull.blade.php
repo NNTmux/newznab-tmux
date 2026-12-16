@@ -40,9 +40,16 @@
                         </a>
                     @endif
                     @auth
-                        <a class="catalog-button" href="{{ route('mymovies', ['id' => 'add', 'imdb' => $movie['imdbid'], 'from' => request()->fullUrl()]) }}">
-                            <i class="fas fa-bookmark" aria-hidden="true"></i> Add to My Movies
+                        <a class="catalog-button" href="{{ route(!empty($following) ? 'watchlist.edit' : 'watchlist.create', ['movie', $movie['imdbid'], 'from' => request()->fullUrl()]) }}">
+                            <i class="fas fa-bookmark" aria-hidden="true"></i> {{ !empty($following) ? 'Edit Watchlist' : 'Add to Watchlist' }}
                         </a>
+                        @if(!empty($following))
+                            <form method="POST" action="{{ route('watchlist.destroy', ['movie', $movie['imdbid'], 'from' => request()->fullUrl()]) }}"
+                                  x-data="confirmForm" @submit.prevent="submit()" data-title="Remove movie" data-message="Stop tracking this movie?" data-confirm-text="Remove" data-type="danger">
+                                @csrf
+                                <button type="submit" class="catalog-button">Remove from Watchlist</button>
+                            </form>
+                        @endif
                     @endauth
                 </div>
                 @if(!empty($movie['plot']))<p>{{ $movie['plot'] }}</p>@endif

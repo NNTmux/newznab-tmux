@@ -201,7 +201,7 @@ class Video extends Model
                 tve.firstaired AS prevdate,
                 tve.title AS previnfo,
                 tvi.publisher,
-                us.id AS userseriesid
+                us.id AS watchlist_id
             FROM videos
             INNER JOIN tv_info AS tvi ON videos.id = tvi.videos_id
             INNER JOIN (
@@ -213,7 +213,7 @@ class Video extends Model
             INNER JOIN tv_episodes AS tve
                 ON videos.id = tve.videos_id
                 AND tve.firstaired = latest_ep.max_firstaired
-            LEFT JOIN user_series AS us
+            LEFT JOIN watchlist_items AS us
                 ON videos.id = us.videos_id
                 AND us.users_id = :uid
             WHERE EXISTS (

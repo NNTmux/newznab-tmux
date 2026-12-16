@@ -1,8 +1,3 @@
-{{--
-    Add/edit form for a watchlist item (My movies, My shows): cover, category chips and actions.
-    Expects: $action, $hidden (name => value), $itemTitle, $kind ("movie"/"show"), $coverUrl, $fallbackUrl,
-    $rssUrl, $backUrl, $backLabel, $type ("add"/"edit"), $cat_ids, $cat_names, $cat_selected, $from.
---}}
 @php
     $isEdit = ($type ?? 'add') === 'edit';
     $selected = array_map('strval', $cat_selected ?? []);
@@ -25,9 +20,9 @@
 
             <form method="POST" action="{{ $action }}" class="mt-5">
                 @csrf
-                @foreach($hidden as $name => $value)
-                    <input type="hidden" name="{{ $name }}" value="{{ $value }}"/>
-                @endforeach
+                @if($errors->any())
+                    <p role="alert" class="mb-3 text-sm text-danger-600">{{ $errors->first() }}</p>
+                @endif
                 @if(!empty($from))
                     <input type="hidden" name="from" value="{{ $from }}" />
                 @endif

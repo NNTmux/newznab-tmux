@@ -4,16 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\MyMoviesController;
-use App\Http\Controllers\MyShowsController;
+use App\Enums\WatchlistType;
+use App\Http\Controllers\WatchlistController;
 use App\Models\User;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
-use ReflectionClass;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class StateChangingUserActionsTest extends TestCase
@@ -27,29 +25,15 @@ class StateChangingUserActionsTest extends TestCase
         DB::statement('CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT)');
     }
 
-    #[DataProvider('watchlistActions')]
-    public function test_get_cannot_mutate_watchlists(string $controllerClass, string $key, string $action): void
+    public function test_get_cannot_mutate_watchlists(): void
     {
-        $controller = (new ReflectionClass($controllerClass))->newInstanceWithoutConstructor();
-
-        try {
-            $controller->show(Request::create('/watchlist', 'GET', [$key => $action]));
-            $this->fail('GET mutation was allowed.');
-        } catch (HttpException $exception) {
-            $this->assertSame(405, $exception->getStatusCode());
+        foreach (['movie/1234567', 'tv/7'] as $target) {
+            foreach (['add' => 'create', 'edit' => 'edit'] as $action => $method) {
+                $route = app('router')->getRoutes()->match(Request::create("/watchlist/{$target}/{$action}"));
+                $this->assertSame($method, $route->getActionMethod());
+            }
+            $this->get("/watchlist/{$target}/remove")->assertStatus(405);
         }
-    }
-
-    /** @return array<string, array{class-string<MyShowsController|MyMoviesController>, string, string}> */
-    public static function watchlistActions(): array
-    {
-        $cases = [];
-        foreach (['delete', 'doadd', 'doedit'] as $action) {
-            $cases['show '.$action] = [MyShowsController::class, 'action', $action];
-            $cases['movie '.$action] = [MyMoviesController::class, 'id', $action];
-        }
-
-        return $cases;
     }
 
     #[DataProvider('mutationUrls')]
@@ -89,58 +73,25 @@ class StateChangingUserActionsTest extends TestCase
         return [
             'cart add' => ['/cart/add'],
             'cart delete' => ['/cart/delete/test-guid'],
-            'shows' => ['/myshows?action=delete&id=7'],
-            'movies' => ['/mymovies?id=delete&imdb=1234567'],
+            'shows' => ['/watchlist/tv/7/remove'],
+            'movies' => ['/watchlist/movie/1234567/remove'],
+            'add' => ['/watchlist/tv/7/add'],
+            'edit' => ['/watchlist/movie/1234567/edit'],
         ];
-    }
-
-    public function test_post_removes_only_the_current_users_watchlist_entries(): void
-    {
-        config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:']);
-        DB::purge();
-        DB::statement('CREATE TABLE videos (id INTEGER PRIMARY KEY, title TEXT)');
-        DB::statement('CREATE TABLE movieinfo (imdbid TEXT PRIMARY KEY, title TEXT)');
-        DB::statement('CREATE TABLE user_series (id INTEGER PRIMARY KEY, users_id INTEGER, videos_id INTEGER)');
-        DB::statement('CREATE TABLE user_movies (id INTEGER PRIMARY KEY, users_id INTEGER, imdbid TEXT)');
-        foreach ([1, 2] as $userId) {
-            DB::table('user_series')->insert(['users_id' => $userId, 'videos_id' => 7]);
-            DB::table('user_movies')->insert(['users_id' => $userId, 'imdbid' => '1234567']);
-        }
-        $user = new User;
-        $user->forceFill(['id' => 1]);
-        foreach ([
-            [MyShowsController::class, ['action' => 'delete', 'id' => 7]],
-            [MyMoviesController::class, ['id' => 'delete', 'imdb' => '1234567']],
-        ] as [$controllerClass, $parameters]) {
-            $controller = (new ReflectionClass($controllerClass))->newInstanceWithoutConstructor();
-            $controller->userdata = $user;
-            $this->assertSame(302, $controller->show(Request::create('/watchlist', 'POST', $parameters))->getStatusCode());
-        }
-        foreach (['user_series', 'user_movies'] as $table) {
-            $this->assertSame(0, DB::table($table)->where('users_id', 1)->count());
-            $this->assertSame(1, DB::table($table)->where('users_id', 2)->count());
-        }
     }
 
     #[DataProvider('watchlistReturnUrls')]
     public function test_watchlist_posts_only_redirect_to_same_origin_urls(string $from, ?string $expected): void
     {
-        DB::statement('CREATE TABLE videos (id INTEGER PRIMARY KEY, title TEXT)');
-        DB::statement('CREATE TABLE movieinfo (imdbid TEXT PRIMARY KEY, title TEXT)');
-        DB::statement('CREATE TABLE user_series (id INTEGER PRIMARY KEY, users_id INTEGER, videos_id INTEGER)');
-        DB::statement('CREATE TABLE user_movies (id INTEGER PRIMARY KEY, users_id INTEGER, imdbid TEXT)');
-        DB::table('user_series')->insert(['users_id' => 1, 'videos_id' => 7]);
-        DB::table('user_movies')->insert(['users_id' => 1, 'imdbid' => '1234567']);
-        $user = User::factory()->make(['id' => 1]);
-        foreach ([
-            [MyShowsController::class, ['action' => 'delete', 'id' => 7], '/myshows'],
-            [MyMoviesController::class, ['id' => 'delete', 'imdb' => '1234567'], '/mymovies'],
-        ] as [$controllerClass, $parameters, $fallback]) {
-            $controller = (new ReflectionClass($controllerClass))->newInstanceWithoutConstructor();
-            $controller->userdata = $user;
-            $request = Request::create('https://indexer.example/watchlist', 'POST', $parameters + ['from' => $from]);
-            $response = $controller->show($request);
-            $this->assertSame($expected ?? url($fallback), $response->getTargetUrl());
+        DB::statement('CREATE TABLE watchlist_items (id INTEGER PRIMARY KEY, users_id INTEGER, videos_id INTEGER, imdbid TEXT)');
+        $user = new User;
+        $user->forceFill(['id' => 1])->setRelation('permissions', collect([['name' => 'view movies'], ['name' => 'view tv']]));
+        $controller = app(WatchlistController::class);
+        $controller->userdata = $user;
+        foreach (WatchlistType::cases() as $type) {
+            $request = Request::create('https://indexer.example/watchlist', 'POST', ['from' => $from]);
+            $response = $controller->destroy($request, $type, '1234567');
+            $this->assertSame($expected ?? url('/watchlist'), $response->getTargetUrl());
         }
     }
 

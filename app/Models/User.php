@@ -112,7 +112,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property-read Collection<int, Invitation> $invitations
  * @property-read Collection<int, UsersRelease> $releases
  * @property-read Collection<int, UserRequest> $requests
- * @property-read Collection<int, UserSerie> $series
+ * @property-read Collection<int, WatchlistItem> $watchlistItems
  * @property-read Collection<int, RolePromotionStat> $promotionStats
  * @property-read Collection<int, UserRoleHistory> $roleHistory
  * @property-read Collection<int, Passkey> $passkeys
@@ -340,11 +340,11 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
     }
 
     /**
-     * @return HasMany<UserSerie, $this>
+     * @return HasMany<WatchlistItem, $this>
      */
-    public function series(): HasMany
+    public function watchlistItems(): HasMany
     {
-        return $this->hasMany(UserSerie::class, 'users_id');
+        return $this->hasMany(WatchlistItem::class, 'users_id');
     }
 
     /**

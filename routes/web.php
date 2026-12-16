@@ -75,8 +75,6 @@ use App\Http\Controllers\GetNzbController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\MovieController;
 use App\Http\Controllers\MusicController;
-use App\Http\Controllers\MyMoviesController;
-use App\Http\Controllers\MyShowsController;
 use App\Http\Controllers\NfoController;
 use App\Http\Controllers\PasswordSecurityController;
 use App\Http\Controllers\PrivacyCenterController;
@@ -89,8 +87,10 @@ use App\Http\Controllers\SearchSuggestController;
 use App\Http\Controllers\SeriesController;
 use App\Http\Controllers\StatusPageController;
 use App\Http\Controllers\TermsController;
+use App\Http\Controllers\WatchlistController;
 use App\Http\Middleware\VerifyFailedReleaseRequest;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Http\Request;
 use Spatie\LaravelPasskeys\Http\Controllers\GeneratePasskeyAuthenticationOptionsController;
 
 // Serve cover images from storage - Must be public (no auth required)
@@ -199,10 +199,20 @@ Route::middleware(['auth', 'isVerified'])->group(function () {
         // TV-related routes
         Route::match(['GET', 'POST'], 'series/{id?}', [SeriesController::class, 'index'])->name('series');
         Route::match(['GET', 'POST'], 'trending-tv', [SeriesController::class, 'showTrending'])->name('trending-tv');
-        Route::match(['GET', 'POST'], 'myshows', [MyShowsController::class, 'show'])->name('myshows');
-        Route::match(['GET', 'POST'], 'myshows/browse', [MyShowsController::class, 'browse'])->name('myshows.browse');
-        // Movies-related routes
-        Route::match(['GET', 'POST'], 'mymovies', [MyMoviesController::class, 'show'])->name('mymovies');
+
+        Route::get('watchlist', [WatchlistController::class, 'index'])->name('watchlist');
+        Route::get('watchlist/releases', [WatchlistController::class, 'index'])->name('watchlist.releases');
+        Route::prefix('watchlist/{type}/{identifier}')->where(['type' => 'movie|tv', 'identifier' => '[0-9]+'])->group(function (): void {
+            Route::get('add', [WatchlistController::class, 'create'])->name('watchlist.create');
+            Route::post('add', [WatchlistController::class, 'store'])->name('watchlist.store');
+            Route::get('edit', [WatchlistController::class, 'edit'])->name('watchlist.edit');
+            Route::post('edit', [WatchlistController::class, 'update'])->name('watchlist.update');
+            Route::post('remove', [WatchlistController::class, 'destroy'])->name('watchlist.destroy');
+        });
+        Route::get('myshows', static fn () => redirect()->route('watchlist', ['type' => 'tv']));
+        Route::get('mymovies', static fn (Request $request) => redirect()->route($request->query('id') === 'browse' ? 'watchlist.releases' : 'watchlist', ['type' => 'movie']));
+        Route::get('myshows/browse', static fn () => redirect()->route('watchlist.releases', ['type' => 'tv']));
+        Route::get('mymovies/browse', static fn () => redirect()->route('watchlist.releases', ['type' => 'movie']));
     });
 
     Route::match(['GET', 'POST'], 'nfo/{id?}', [NfoController::class, 'showNfo'])->name('nfo');

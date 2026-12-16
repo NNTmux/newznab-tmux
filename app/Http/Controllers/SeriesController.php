@@ -7,7 +7,6 @@ namespace App\Http\Controllers;
 use App\Enums\TrendingMediaType;
 use App\Enums\TrendingRange;
 use App\Models\TvEpisode;
-use App\Models\UserSerie;
 use App\Models\Video;
 use App\Services\SeriesReleaseService;
 use App\Services\Trending\TrendingService;
@@ -50,7 +49,7 @@ class SeriesController extends BasePageController
             $seasons = [];
             $seasonTabs = [];
             $selectedSeason = null;
-            $myshows = null;
+            $following = null;
             $seriestitles = '';
             $seriessummary = '';
             $seriescountry = '';
@@ -59,7 +58,7 @@ class SeriesController extends BasePageController
             if (! $show) {
                 $nodata = 'No video information for this series.';
             } else {
-                $myshows = UserSerie::getShow($this->userdata->id, $show['id']);
+                $following = $this->userdata->watchlistItems()->where('videos_id', $show['id'])->exists();
                 $categoryIds = $this->seriesReleaseService->categoryIds($catarray);
                 $seasonCounts = $this->seriesReleaseService->seasonCounts((int) $show['id'], $categoryIds);
 
@@ -152,7 +151,7 @@ class SeriesController extends BasePageController
                 'seasonTabs' => $seasonTabs,
                 'selectedSeason' => $selectedSeason,
                 'show' => $show,
-                'myshows' => $myshows,
+                'following' => $following,
                 'seriestitles' => $seriestitles,
                 'seriessummary' => $seriessummary,
                 'seriescountry' => $seriescountry,

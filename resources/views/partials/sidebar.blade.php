@@ -17,6 +17,7 @@
                 $sidebarUser?->can('view tv') ? ['label' => __('Trending TV'), 'url' => route('trending-tv'), 'icon' => 'fa-solid fa-fire'] : null,
                 $sidebarUser?->xxxview && $sidebarUser->can('view adult') ? ['label' => __('Adult'), 'url' => route('XXX'), 'icon' => 'fa-solid fa-venus-mars'] : null,
                 $sidebarUser?->bookview && $sidebarUser->can('view books') ? ['label' => __('Books'), 'url' => route('Books'), 'icon' => 'fa-solid fa-book-open'] : null,
+                $sidebarUser?->canAny(['view movies', 'view tv']) ? ['label' => __('Watchlist'), 'url' => route('watchlist'), 'icon' => 'fa-solid fa-bookmark', 'active' => request()->routeIs('watchlist', 'watchlist.*')] : null,
                 ['label' => __('All Releases'), 'url' => url('browse/All'), 'icon' => 'fa-solid fa-list-ul'],
                 ['label' => __('Groups'), 'url' => route('browsegroup'), 'icon' => 'fa-solid fa-layer-group'],
             ])),
