@@ -6,7 +6,9 @@ namespace Tests\Feature;
 
 use App\Facades\Search;
 use App\Services\Releases\ReleaseBrowseService;
+use App\Support\Configuration\IngestionConfigurationData;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -107,6 +109,59 @@ final class ReleaseBrowseSearchCacheTest extends TestCase
         $this->assertCount(100, $page);
         $this->assertSame(3051, $page[0]->id);
         $this->assertSame(3150, $page[99]->id);
+    }
+
+    #[Test]
+    public function it_preserves_each_search_total_when_two_filters_return_the_same_ids(): void
+    {
+        Search::shouldReceive('isAvailable')->twice()->andReturnTrue();
+        Search::shouldReceive('searchReleasesFiltered')->twice()->andReturn(
+            ['ids' => [42], 'total' => 23],
+            ['ids' => [42], 'total' => 7],
+        );
+        Cache::put('configuration:ingestion', IngestionConfigurationData::defaults());
+        DB::shouldReceive('select')->andReturnUsing(static fn () => [(object) ['id' => 42]]);
+
+        $service = new ReleaseBrowseService;
+        $all = $service->getBrowseRangeForApi(1, [], 0, 1, 'posted_desc');
+        $recent = $service->getBrowseRangeForApi(1, [], 0, 1, 'posted_desc', 5);
+        $this->assertSame(23, $all[0]->_totalrows);
+        $this->assertSame(7, $recent[0]->_totalrows);
+    }
+
+    #[Test]
+    public function it_retries_failed_blocks_and_caches_genuine_empty_results(): void
+    {
+        Search::shouldReceive('isAvailable')->andReturnTrue();
+        Search::shouldReceive('searchReleasesFiltered')->twice()->andReturn(
+            ['available' => false, 'ids' => [], 'total' => 0],
+            ['available' => true, 'ids' => [], 'total' => 0],
+        );
+
+        $service = new ReleaseBrowseService;
+        foreach ([100, 200, 300] as $offset) {
+            $this->assertSame([], $service->getBrowseRangeForApi(1, [], $offset, 100, 'posted_desc'));
+        }
+    }
+
+    #[Test]
+    public function it_keeps_stale_blocks_after_a_failed_refresh_and_recovers_on_the_next_refresh(): void
+    {
+        Search::shouldReceive('isAvailable')->andReturnTrue();
+        Search::shouldReceive('searchReleasesFiltered')->times(3)->andReturn(
+            $this->searchResult(7),
+            ['available' => false, 'ids' => [], 'total' => 0],
+            $this->searchResult(8),
+        );
+        $service = new ReleaseBrowseService;
+        $read = static fn () => $service->getBrowseRangeForApi(1, [], 0, 100, 'posted_desc')[0]->id;
+        $this->assertSame(7, $read());
+        $this->travel(61)->seconds();
+        $this->assertSame(7, $read());
+        \Illuminate\Support\defer()->invoke();
+        $this->assertSame(7, $read());
+        \Illuminate\Support\defer()->invoke();
+        $this->assertSame(8, $read());
     }
 
     /**

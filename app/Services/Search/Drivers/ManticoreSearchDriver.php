@@ -2695,6 +2695,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
             foreach ($queries as $queryData) {
                 $query = (new Search($this->manticoreSearch))
                     ->setTable($this->getReleasesIndex())
+                    ->setSource(['id'])
                     ->filter($queryData['field'], '=', $queryData['value'])
                     ->limit($normalizedLimit);
 
@@ -2877,8 +2878,10 @@ class ManticoreSearchDriver implements SearchDriverInterface
         $tryFuzzy = ! $partialNames && (bool) ($criteria['try_fuzzy'] ?? true) && ! self::hasMediaInfoFieldQuery($phrases);
 
         $execute = function (bool $useFuzzy) use ($criteria, $limit, $offset, $hasText, $phrases, $partialNames): array {
+            $includeDocuments = (bool) ($criteria['include_documents'] ?? false);
             $query = (new Search($this->manticoreSearch))
                 ->setTable($this->getReleasesIndex())
+                ->setSource($includeDocuments ? ReleaseSearchIndexDocument::API_FIELDS : ['id'])
                 ->stripBadUtf8(true);
 
             if ($hasText) {
@@ -2968,7 +2971,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
             foreach ($results as $doc) {
                 $id = (int) $doc->getId();
                 $ids[] = $id;
-                if ((bool) ($criteria['include_documents'] ?? false)) {
+                if ($includeDocuments) {
                     $document = $doc->getData();
                     $document['id'] = $id;
                     $documents[] = $document;

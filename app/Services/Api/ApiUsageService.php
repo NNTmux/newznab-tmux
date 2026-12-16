@@ -70,8 +70,8 @@ final class ApiUsageService
      */
     public function reserve(User $user, Request $request, int $maxRequests): ?int
     {
-        return Cache::lock('api_quota:'.$user->id, self::QUOTA_LOCK_SECONDS)
-            ->block(self::QUOTA_LOCK_WAIT_SECONDS, function () use ($user, $request, $maxRequests): ?int {
+        $reservation = Cache::lock('api_quota:'.$user->id, self::QUOTA_LOCK_SECONDS)
+            ->block(self::QUOTA_LOCK_WAIT_SECONDS, function () use ($user, $request, $maxRequests): ?array {
                 $used = UserRequest::query()
                     ->where('users_id', $user->id)
                     ->where('timestamp', '>', now()->subDay()->toDateTimeString())
@@ -81,13 +81,25 @@ final class ApiUsageService
                     return null;
                 }
 
-                $this->record($user, $request);
-
-                return $used + 1;
+                return [$used + 1, $this->persistRequest($user, $request)];
             });
+
+        if ($reservation === null) {
+            return null;
+        }
+
+        [$used, $occurredAt] = $reservation;
+        $this->updateAccess($user, $request, $occurredAt);
+
+        return $used;
     }
 
     public function record(User $user, Request $request): void
+    {
+        $this->updateAccess($user, $request, $this->persistRequest($user, $request));
+    }
+
+    private function persistRequest(User $user, Request $request): string
     {
         $occurredAt = now()->toDateTimeString();
 
@@ -99,13 +111,31 @@ final class ApiUsageService
             $occurredAt,
         );
 
+        return $occurredAt;
+    }
+
+    private function updateAccess(User $user, Request $request, string $occurredAt): void
+    {
+        $async = (bool) config('nntmux.api.async_audit', true);
+        if ($async) {
+            // Separate from the worker guard, which also protects legacy jobs and retries.
+            try {
+                $interval = max(1, (int) config('nntmux.api.access_update_interval', 60));
+                if (! Cache::add('api_access_dispatch:'.$user->id, true, $interval)) {
+                    return;
+                }
+            } catch (Throwable) {
+                // Still dispatch when the cache is unavailable.
+            }
+        }
+
         $job = new UpdateUserApiAccess(
             $user->id,
             $request->ip(),
             $occurredAt,
         );
 
-        if ((bool) config('nntmux.api.async_audit', true)) {
+        if ($async) {
             try {
                 dispatch($job);
             } catch (Throwable) {

@@ -764,6 +764,8 @@ class ApiRequestMatrixTest extends TestCase
             ->assertJsonPath('grabs', 2)
             ->assertJsonPath('comments', 1)
             ->assertJsonPath('password', 0);
+
+        $this->assertFalse(Cache::has('api_user_stats:'.DB::table('users')->value('id')));
     }
 
     public function test_v1_nzbadd_stages_differently_named_nzb_and_nfo_fields(): void
@@ -1129,6 +1131,44 @@ class ApiRequestMatrixTest extends TestCase
         );
     }
 
+    public function test_cursor_cache_uses_the_validated_ordered_position_not_the_encrypted_token(): void
+    {
+        $path = '/api/v2/search?api_token='.$this->apiToken().'&id=ubuntu&limit=1&cursor=';
+        $search = $this->bindSearchMocks();
+        $search->shouldReceive('apiSearch')->times(3)->andReturn(
+            collect([$this->releaseRow(10)]),
+            collect([$this->releaseRow(11)]),
+            collect([$this->releaseRow(12)]),
+        );
+        $codec = app(SearchCursorCodec::class);
+        $cursor = $codec->decode($this->getJson($path)->assertOk()->json('pagination.next_cursor'));
+        $token = static fn (array $tuple): string => $codec->encode(new SearchCursor(
+            $tuple, $cursor->total, $cursor->queryHash, $cursor->driver, $cursor->indexGeneration, time() + 60,
+        ));
+        $a = $token([100, 42]);
+        $b = $token([100, 42]);
+        $this->assertNotSame($a, $b);
+        $this->getJson($path.urlencode($a))->assertOk()->assertJsonPath('Total', 11);
+        $this->getJson($path.urlencode($b))->assertOk()->assertJsonPath('Total', 11);
+        $this->getJson($path.urlencode($token([42, 100])))->assertOk()->assertJsonPath('Total', 12);
+        $this->getJson($path.urlencode('bad'.$b))->assertBadRequest();
+    }
+
+    public function test_browse_variants_share_rows_without_resolving_registration_or_caching_user_metadata(): void
+    {
+        $token = $this->apiToken();
+        $service = Mockery::mock(ReleaseBrowseService::class);
+        $service->shouldReceive('getBrowseRangeForApi')->once()->andReturn([$this->releaseRow(1)]);
+        $this->app->instance(ReleaseBrowseService::class, $service);
+        $url = '/api/v1/api?apikey='.$token.'&cat=2040&t=';
+        Cache::forget('api_registration_status');
+        $this->get($url.'search')->assertOk()->assertSee('Ubuntu.Movie.Release');
+        $this->getJson($url.'movie&o=json&del=1')->assertOk()
+            ->assertJsonPath('item.0.link', url('/getnzb').'?id=movie-release-guid.nzb&r='.$token.'&del=1');
+        $this->assertFalse(Cache::has('api_registration_status'));
+        $this->assertDatabaseCount('user_requests', 2);
+    }
+
     public function test_search_cursor_is_shared_by_equivalent_get_and_query_filters_only(): void
     {
         $token = $this->apiToken();
@@ -1250,7 +1290,16 @@ class ApiRequestMatrixTest extends TestCase
         $this->assertSame(1, (int) $stats->grab_count);
     }
 
-    public function test_token_download_reads_the_release_once_and_sends_its_metadata_headers(): void
+    /** @return iterable<string, array{string}> */
+    public static function singleDownloads(): iterable
+    {
+        yield 'token' => ['/getnzb?id=release-guid.nzb&r='];
+        yield 'v1' => ['/api/v1/api?t=get&id=release-guid&apikey='];
+        yield 'v2' => ['/api/v2/getnzb?id=release-guid.nzb&api_token='];
+    }
+
+    #[DataProvider('singleDownloads')]
+    public function test_token_download_reads_the_release_once_and_sends_its_metadata_headers(string $path): void
     {
         DB::table('releases')->where('id', 1)->update(['imdbid' => '0133093', 'nfostatus' => 1]);
         $nzbFolder = $this->writeReleaseNzb();
@@ -1258,7 +1307,7 @@ class ApiRequestMatrixTest extends TestCase
         DB::enableQueryLog();
 
         try {
-            $response = $this->get('/getnzb?id=release-guid.nzb&r='.$this->apiToken());
+            $response = $this->get($path.$this->apiToken());
             $response->assertOk();
             $response->streamedContent();
         } finally {
@@ -1519,11 +1568,21 @@ class ApiRequestMatrixTest extends TestCase
         $firstPage = $service->apiSearch('release', -1, 0, 1, -1, [], [-1], 0, 'name_asc');
         $secondPage = $service->apiSearch('release', -1, 1, 1, -1, [], [-1], 0, 'name_asc');
 
+        $this->assertInstanceOf(\stdClass::class, $firstPage[0]);
         $this->assertSame(['Alpha.Release'], $firstPage->pluck('searchname')->all());
         $this->assertSame(2, $firstPage[0]->_totalrows);
         $this->assertTrue($firstPage[0]->_search_has_more);
         $this->assertSame(['Ubuntu.Release'], $secondPage->pluck('searchname')->all());
         $this->assertFalse($secondPage[0]->_search_has_more);
+    }
+
+    public function test_excluded_categories_do_not_trigger_another_candidate_query(): void
+    {
+        Search::shouldReceive('isAvailable')->andReturnTrue();
+        Search::shouldReceive('searchReleasesByExternalId')->once()->andReturn([1, 2]);
+        Search::shouldNotReceive('searchReleasesFiltered');
+        $rows = app(ReleaseSearchService::class)->moviesSearch(imDbId: '0133093', cat: [2040], excludedCategories: [2040]);
+        $this->assertCount(0, $rows);
     }
 
     public function test_movie_name_search_filters_every_index_match_before_capping(): void

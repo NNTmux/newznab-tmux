@@ -30,6 +30,8 @@ class GetNzbController extends BasePageController
      */
     public const string JSON_ERRORS_ATTRIBUTE = 'nntmux.getnzb.json_errors';
 
+    public const string REQUEST_RELEASE_ATTRIBUTE = 'nntmux.getnzb.release';
+
     private const int BUFFER_SIZE = 1000000;
 
     private const string NZB_SUFFIX = '.nzb';
@@ -296,7 +298,10 @@ class GetNzbController extends BasePageController
         string $releaseId
     ): JsonResponse|Response|StreamedResponse {
         // Get release data first so the NZB path is only built for a stored release
-        $releaseData = Release::getForNzbDownload($releaseId);
+        $releaseData = $request->attributes->get(self::REQUEST_RELEASE_ATTRIBUTE);
+        if (! $releaseData instanceof Release || $releaseData->guid !== $releaseId) {
+            $releaseData = Release::getForNzbDownload($releaseId);
+        }
         if ($releaseData === null) {
             return $this->apiError(300, 'Release not found!');
         }

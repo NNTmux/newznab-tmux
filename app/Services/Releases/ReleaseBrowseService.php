@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Models\Release;
 use App\Models\UsenetGroup;
 use App\Services\Configuration\ConfigurationProvider;
+use App\Services\Search\Support\SearchFailureTracker;
 use App\Support\ReleaseSearchIndexDocument;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -22,8 +23,9 @@ class ReleaseBrowseService
 {
     private const CACHE_VERSION_KEY = 'releases:cache_version';
 
-    /** @var array{0: int, 1: int} */
-    private const API_BROWSE_SEARCH_CACHE_TTL = [60, 300];
+    private const API_BROWSE_FRESH_SECONDS = 60;
+
+    private const API_BROWSE_STALE_SECONDS = 300;
 
     private const API_BROWSE_SEARCH_BLOCK_SIZE = 500;
 
@@ -75,7 +77,6 @@ class ReleaseBrowseService
      */
     private function executeBrowseQuery(string $purpose, mixed $page, mixed $cat, mixed $start, mixed $num, mixed $orderBy, int $maxAge = -1, array $excludedCats = [], int|string $groupName = -1, int $minSize = 0, ?string $searchTerm = null): mixed
     {
-        $cacheVersion = $this->getCacheVersion();
         $page = max(1, $page);
         $start = max(0, $start);
 
@@ -93,8 +94,7 @@ class ReleaseBrowseService
                     $excludedCats,
                     $groupName,
                     $minSize,
-                    $indexSort,
-                    $page
+                    $indexSort
                 );
             }
         }
@@ -222,10 +222,13 @@ class ReleaseBrowseService
             $this->buildLimitClause($start, $num)
         );
 
-        $cacheKey = md5(serialize([$cacheVersion, $qry, $page, (int) config('nntmux.max_pager_results', 500000)]));
-        $releases = Cache::get($cacheKey);
-        if ($releases !== null) {
-            return $releases;
+        // API callers already cache the completed page in ApiReleaseRowCache.
+        if ($purpose === 'browse') {
+            $cacheKey = md5(serialize([$this->getCacheVersion(), $qry, $page, (int) config('nntmux.max_pager_results', 500000)]));
+            $releases = Cache::get($cacheKey);
+            if ($releases !== null) {
+                return $releases;
+            }
         }
         $sql = DB::select($qry);
         if (\count($sql) > 0) {
@@ -237,8 +240,9 @@ class ReleaseBrowseService
                 $sql[0]->_totalcount = $sql[0]->_totalrows = $possibleRows;
             }
         }
-        $expiresAt = now()->addMinutes(config('nntmux.cache_expiry_medium'));
-        Cache::put($cacheKey, $sql, $expiresAt);
+        if (isset($cacheKey)) {
+            Cache::put($cacheKey, $sql, now()->addMinutes(config('nntmux.cache_expiry_medium')));
+        }
 
         return $sql;
     }
@@ -322,8 +326,7 @@ class ReleaseBrowseService
         array $excludedCats,
         int|string $groupName,
         int $minSize,
-        string $indexSortField,
-        mixed $page
+        string $indexSortField
     ): mixed {
         $cacheVersion = $this->getCacheVersion();
 
@@ -380,17 +383,15 @@ class ReleaseBrowseService
         }
         sort($cacheCriteria['excluded_category_ids']);
 
-        $searchCacheKey = 'release-api-browse:'.md5($cacheVersion.serialize([
+        $searchCacheKey = 'release-api-browse:2:'.md5($cacheVersion.serialize([
+            'driver' => config('search.default'),
+            'generation' => config('search.index_generation', '1'),
             'criteria' => $cacheCriteria,
             'limit' => $searchLimit,
             'offset' => $searchOffset,
         ]));
 
-        $filteredBlock = Cache::flexible(
-            $searchCacheKey,
-            self::API_BROWSE_SEARCH_CACHE_TTL,
-            fn (): array => Search::searchReleasesFiltered($criteria, $searchLimit, $searchOffset)
-        );
+        $filteredBlock = $this->browseBlock($searchCacheKey, $criteria, $searchLimit, $searchOffset);
 
         $filtered = $filteredBlock;
         if ($useBlockCache) {
@@ -406,15 +407,7 @@ class ReleaseBrowseService
         }
 
         if (! empty($filtered['documents'])) {
-            $documents = array_map(static function (array $document): object {
-                $row = ReleaseSearchIndexDocument::toReleaseRow($document);
-                $row['title'] = $row['episode_title'];
-                $row['firstaired'] = $row['firstaired_ts'] > 0
-                    ? date('Y-m-d H:i:s', $row['firstaired_ts'])
-                    : null;
-
-                return (object) $row;
-            }, $filtered['documents']);
+            $documents = array_map(ReleaseSearchIndexDocument::toApiRow(...), $filtered['documents']);
 
             if ($documents !== []) {
                 $documents[0]->_totalcount = $documents[0]->_totalrows = (int) ($filtered['total'] ?? count($documents));
@@ -452,21 +445,58 @@ class ReleaseBrowseService
             $fieldOrder
         );
 
-        $cacheKey = md5($cacheVersion.$sql.$page);
-        $releases = Cache::get($cacheKey);
-        if ($releases !== null) {
-            return $releases;
-        }
-
+        // Identical ID lists may belong to different filters with different totals.
         $sqlResult = DB::select($sql);
         if (count($sqlResult) > 0) {
             $sqlResult[0]->_totalcount = $sqlResult[0]->_totalrows = $filtered['total'];
         }
 
-        $expiresAt = now()->addMinutes(config('nntmux.cache_expiry_medium'));
-        Cache::put($cacheKey, $sqlResult, $expiresAt);
-
         return $sqlResult;
+    }
+
+    /**
+     * A failed engine query also returns an empty list. Never store it as a successful
+     * empty block or let a failed deferred refresh overwrite a usable stale block.
+     *
+     * @param  array<string, mixed>  $criteria
+     * @return array<string, mixed>
+     */
+    private function browseBlock(string $key, array $criteria, int $limit, int $offset): array
+    {
+        $load = static function () use ($key, $criteria, $limit, $offset): array {
+            $failures = app(SearchFailureTracker::class);
+            $before = $failures->count();
+            $result = Search::searchReleasesFiltered($criteria, $limit, $offset);
+            if (($result['available'] ?? true) === false && $failures->count() === $before) {
+                $failures->record();
+            }
+            if ($failures->count() === $before) {
+                Cache::put($key, [
+                    'fresh_until' => now()->getTimestamp() + self::API_BROWSE_FRESH_SECONDS,
+                    'result' => $result,
+                ], self::API_BROWSE_STALE_SECONDS);
+            }
+
+            return $result;
+        };
+
+        $entry = Cache::get($key);
+        if ($entry === null) {
+            return $load();
+        }
+
+        if ($entry['fresh_until'] <= now()->getTimestamp()) {
+            $deadline = $entry['fresh_until'];
+            \Illuminate\Support\defer(static function () use ($key, $load, $deadline): void {
+                Cache::lock($key.':refresh', 15)->get(static function () use ($key, $load, $deadline): void {
+                    if ((Cache::get($key)['fresh_until'] ?? null) === $deadline) {
+                        $load();
+                    }
+                });
+            }, $key);
+        }
+
+        return $entry['result'];
     }
 
     /**

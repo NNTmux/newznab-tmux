@@ -8,6 +8,7 @@ use App\Jobs\RecordApiUsage;
 use App\Jobs\UpdateUserApiAccess;
 use App\Models\User;
 use App\Services\Api\ApiUsageService;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -62,6 +63,48 @@ final class ApiUsageServiceTest extends TestCase
             'users_id' => 1,
             'request' => '/api/v2/search?id=test',
         ]);
+    }
+
+    public function test_access_dispatch_is_throttled_per_user_without_skipping_usage(): void
+    {
+        Queue::fake();
+        config(['nntmux.api.async_audit' => true, 'nntmux.api.access_update_interval' => 60]);
+        $usage = new ApiUsageService;
+        $request = Request::create('/api/v2/search');
+        $user = new User;
+        $user->id = 1;
+        $other = new User;
+        $other->id = 2;
+
+        $usage->record($user, $request);
+        $this->assertSame(2, $usage->reserve($user, $request, 2));
+        $this->assertNull($usage->reserve($user, $request, 2));
+        $usage->record($other, $request);
+        Queue::assertPushed(UpdateUserApiAccess::class, 2);
+        $this->assertDatabaseCount('user_requests', 3);
+
+        $this->travel(61)->seconds();
+        $this->assertSame(3, $usage->reserve($user, $request, 3));
+        Queue::assertPushed(UpdateUserApiAccess::class, 3);
+        $this->assertDatabaseCount('user_requests', 4);
+    }
+
+    public function test_queue_failure_updates_access_after_releasing_the_quota_lock(): void
+    {
+        config(['nntmux.api.async_audit' => true]);
+        $user = new User;
+        $user->id = 1;
+        $unlocked = false;
+        $this->mock(Dispatcher::class)
+            ->shouldReceive('dispatch')->once()->andReturnUsing(function () use (&$unlocked): never {
+                $unlocked = Cache::lock('api_quota:1', 5)->get(static fn () => true);
+                throw new \RuntimeException('Queue offline');
+            });
+
+        $this->assertSame(1, (new ApiUsageService)->reserve($user, Request::create('/api/v2/search'), 2));
+        $this->assertTrue($unlocked);
+        $this->assertDatabaseCount('user_requests', 1);
+        $this->assertDatabaseHas('users', ['id' => 1, 'host' => '127.0.0.1']);
     }
 
     public function test_audit_entry_redacts_credentials_from_url_and_body_and_drops_unknown_fields(): void

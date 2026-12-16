@@ -25,15 +25,27 @@ final readonly class ApiCapabilitiesService
     /** @return array<string, mixed> */
     public function v1(bool $includeCatalogs): array
     {
-        $data = Cache::remember('api_v1_server_menu', 600, static fn (): array => [
-            'server' => [
+        $server = Cache::remember('api_v1_server_metadata', 600, static function (): array {
+            $site = app(ConfigurationProvider::class)->site();
+            $url = url('/');
+
+            return [
                 'title' => config('app.name'),
-                'strapline' => app(ConfigurationProvider::class)->site()->strapline,
+                'strapline' => $site->strapline,
                 'email' => config('mail.from.address'),
-                'meta' => app(ConfigurationProvider::class)->site()->metaKeywords,
-                'url' => url('/'),
-                'image' => url('/').'/assets/images/tmux_logo.png',
-            ],
+                'meta' => $site->metaKeywords,
+                'url' => $url,
+                'image' => $url.'/assets/images/tmux_logo.png',
+            ];
+        });
+
+        if (! $includeCatalogs) {
+            return ['server' => $server];
+        }
+
+        $data = [
+            'server' => $server,
+            'limits' => $this->limits(),
             'searching' => [
                 'search' => ['available' => 'yes', 'supportedParams' => 'q,group,minsize,maxsize,maxage,cat,limit,offset,attrs,extended,del,sort'],
                 'tv-search' => ['available' => 'yes', 'supportedParams' => 'q,vid,tvdbid,traktid,rid,tvmazeid,imdbid,tmdbid,season,ep,cat,minsize,maxsize,maxage,limit,offset,attrs,extended,del,sort'],
@@ -42,18 +54,14 @@ final readonly class ApiCapabilitiesService
                 'book-search' => ['available' => 'yes', 'supportedParams' => 'q,title,author,cat,minsize,maxsize,maxage,group,limit,offset,attrs,extended,del,sort'],
                 'anime-search' => ['available' => 'yes', 'supportedParams' => 'q,anidbid,anilistid,cat,minsize,maxsize,maxage,limit,offset,attrs,extended,del,sort'],
             ],
-        ]);
-
-        $data = ['server' => $data['server'], 'limits' => $this->limits()] + $data;
+        ];
         $status = $this->registrationStatus();
         $data['registration'] = $this->registration($status);
-        $catalogs = $includeCatalogs
-            ? Cache::remember('api_v1_caps_catalogs', 600, fn (): array => [
-                'categories' => Category::getForMenu(),
-                'groups' => $this->groups(),
-                'genres' => $this->genres(),
-            ])
-            : ['categories' => null, 'groups' => null, 'genres' => null];
+        $catalogs = Cache::remember('api_v1_caps_catalogs', 600, fn (): array => [
+            'categories' => Category::getForMenu(),
+            'groups' => $this->groups(),
+            'genres' => $this->genres(),
+        ]);
         $data['categories'] = $catalogs['categories'];
         $data['groups'] = $catalogs['groups'];
         $data['genres'] = $catalogs['genres'];

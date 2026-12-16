@@ -9,6 +9,36 @@ namespace App\Support;
  */
 final class ReleaseSearchIndexDocument
 {
+    private const API_TEXT = ['guid', 'searchname', 'category_name', 'group_name', 'imdbid', 'imdb', 'episode_title'];
+
+    private const API_NUMBERS = [
+        'categories_id', 'size', 'totalpart', 'grabs', 'comments', 'passwordstatus', 'nfostatus',
+        'videos_id', 'tv_episodes_id', 'anidbid', 'tmdbid', 'traktid', 'tvdb', 'tvmaze',
+        'tvrage', 'trakt', 'tmdb', 'series', 'episode',
+    ];
+
+    // Manticore always supplies the document ID separately from _source.
+    public const API_FIELDS = [...self::API_TEXT, ...self::API_NUMBERS, 'postdate_ts', 'adddate_ts', 'firstaired_ts'];
+
+    /** @param array<string, mixed> $document */
+    public static function toApiRow(array $document): \stdClass
+    {
+        $row = ['id' => (int) ($document['id'] ?? 0)];
+        foreach (self::API_TEXT as $field) {
+            $row[$field] = self::text($document[$field] ?? '');
+        }
+        foreach (self::API_NUMBERS as $field) {
+            $row[$field] = (int) ($document[$field] ?? 0);
+        }
+        foreach (['postdate', 'adddate', 'firstaired'] as $field) {
+            $row[$field] = self::unixToDatetime(self::datetimeToUnix($document[$field] ?? $document[$field.'_ts'] ?? null));
+        }
+        $row['title'] = $row['episode_title'];
+        unset($row['episode_title']);
+
+        return (object) $row;
+    }
+
     /**
      * Fields that may be returned to browse/search consumers.
      * Sensitive release data must never be added to this list.

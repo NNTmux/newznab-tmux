@@ -238,7 +238,7 @@ class ApiController extends BasePageController
                 $limit = $this->limit($request);
 
                 $searchName = $request->input('q');
-                $relData = $this->releaseRowCache->remember('v1', 'search', [
+                $relData = $this->releaseRowCache->remember('v1', $request->has('q') ? 'search' : 'browse', [
                     'q' => $searchName,
                     'group' => $groupName,
                     'offset' => $offset,
@@ -302,8 +302,7 @@ class ApiController extends BasePageController
                         $categoryID = Category::TV_GROUP;
                     }
 
-                    $relData = $this->releaseRowCache->remember('v1', 'tv', [
-                        'has_search' => false,
+                    $relData = $this->releaseRowCache->remember('v1', 'browse', [
                         'offset' => $offset,
                         'limit' => $limit,
                         'sort' => $sort,
@@ -404,8 +403,7 @@ class ApiController extends BasePageController
                         $categoryID = Category::MOVIES_GROUP;
                     }
 
-                    $relData = $this->releaseRowCache->remember('v1', 'movie', [
-                        'has_search' => false,
+                    $relData = $this->releaseRowCache->remember('v1', 'browse', [
                         'offset' => $offset,
                         'limit' => $limit,
                         'sort' => $sort,
@@ -462,10 +460,11 @@ class ApiController extends BasePageController
                     $sort
                 ));
 
+                $covers = [];
                 $this->addCoverURL(
                     $relData,
-                    function ($release) {
-                        return getCoverURL(['type' => 'movies', 'id' => $release->imdbid]);
+                    static function ($release) use (&$covers) {
+                        return $covers[(string) $release->imdbid] ??= getCoverURL(['type' => 'movies', 'id' => $release->imdbid]);
                     }
                 );
 
@@ -495,7 +494,7 @@ class ApiController extends BasePageController
                     }
                 }
 
-                $relData = $this->releaseRowCache->remember('v1', 'music', [
+                $relData = $this->releaseRowCache->remember('v1', $searchName === '' ? 'browse' : 'music', [
                     'q' => $searchName,
                     'group' => $groupName,
                     'offset' => $offset,
@@ -559,7 +558,7 @@ class ApiController extends BasePageController
                     }
                 }
 
-                $relData = $this->releaseRowCache->remember('v1', 'book', [
+                $relData = $this->releaseRowCache->remember('v1', $searchName === '' ? 'browse' : 'book', [
                     'q' => $searchName,
                     'group' => $groupName,
                     'offset' => $offset,
@@ -648,8 +647,9 @@ class ApiController extends BasePageController
                     return $emptyParameterError;
                 }
                 $this->usageService->record($res, $request);
-                $relData = Release::checkGuidForApi($request->input('id'));
-                if ($relData) {
+                $relData = Release::getForNzbDownload($this->scalarInput($request, 'id'));
+                if ($relData !== null) {
+                    $request->attributes->set(GetNzbController::REQUEST_RELEASE_ATTRIBUTE, $relData);
                     $request->attributes->set(GetNzbController::REQUEST_USER_ATTRIBUTE, $res);
 
                     return app(GetNzbController::class)->getNzb($request);

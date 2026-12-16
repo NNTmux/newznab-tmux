@@ -6,6 +6,8 @@ namespace App\Services\Api;
 
 use App\Exceptions\SearchUnavailableException;
 use App\Facades\Search;
+use App\Models\Category;
+use App\Services\Configuration\ConfigurationProvider;
 use App\Services\Search\Support\ReleaseNameQuery;
 use App\Services\Search\Support\SearchFailureTracker;
 use Countable;
@@ -14,10 +16,6 @@ use Illuminate\Support\Facades\Log;
 
 class ApiReleaseRowCache
 {
-    private const CACHE_MISS = '__nntmux_api_release_row_cache_miss__';
-
-    private const NULL_SENTINEL = ['__nntmux_api_release_row_cache_null' => true];
-
     /**
      * Cache release rows only. User-specific response fields should be built after this returns.
      *
@@ -28,23 +26,23 @@ class ApiReleaseRowCache
     {
         $cacheKey = $this->cacheKey($apiVersion, $scope, $parameters);
 
-        [$hit, $cached] = $this->getCachedValue($cacheKey);
-        if ($hit) {
+        $entry = Cache::get($cacheKey);
+        if ($entry !== null && $entry['fresh_until'] > now()->getTimestamp()) {
             $this->markRequest('hit');
             $this->logCacheEvent('hit', $apiVersion, $scope);
 
-            return $cached;
+            return $entry['rows'];
         }
 
         $lock = Cache::lock($cacheKey.':lock', max(1, (int) config('nntmux.api.release_cache_lock_ttl', 15)));
         if ($lock->get()) {
             try {
-                [$hit, $cached] = $this->getCachedValue($cacheKey);
-                if ($hit) {
+                $entry = Cache::get($cacheKey);
+                if ($entry !== null && $entry['fresh_until'] > now()->getTimestamp()) {
                     $this->markRequest('hit_after_lock');
                     $this->logCacheEvent('hit_after_lock', $apiVersion, $scope);
 
-                    return $cached;
+                    return $entry['rows'];
                 }
 
                 $this->logCacheEvent('miss_lock_owner', $apiVersion, $scope);
@@ -56,12 +54,22 @@ class ApiReleaseRowCache
             }
         }
 
-        [$staleHit, $stale] = $this->getCachedValue($cacheKey.':stale');
-        if ($staleHit) {
+        if ($entry !== null) {
             $this->markRequest('stale');
             $this->logCacheEvent('stale_while_refresh', $apiVersion, $scope);
 
-            return $stale;
+            return $entry['rows'];
+        }
+
+        // A concurrent cold miss has no stale rows. Give a fast owner up to 50 ms.
+        foreach ([5000, 15000, 30000] as $delay) {
+            usleep($delay);
+            $entry = Cache::get($cacheKey);
+            if ($entry !== null) {
+                $this->markRequest('hit_after_wait');
+
+                return $entry['rows'];
+            }
         }
 
         $this->logCacheEvent('miss_lock_contended', $apiVersion, $scope);
@@ -96,11 +104,12 @@ class ApiReleaseRowCache
             return $rows;
         }
 
-        [$staleHit, $stale] = $this->getCachedValue($cacheKey.':stale');
-        if ($staleHit) {
+        // Re-read after a slow failure so the stale deadline is still enforced.
+        $entry = Cache::get($cacheKey);
+        if ($entry !== null) {
             $this->markRequest('stale_after_failure');
 
-            return $stale;
+            return $entry['rows'];
         }
 
         throw new SearchUnavailableException($apiVersion);
@@ -118,9 +127,21 @@ class ApiReleaseRowCache
      */
     private function cacheKey(string $apiVersion, string $scope, array $parameters): string
     {
-        return 'api_release_rows:'.$apiVersion.':'.$scope.':'.md5(serialize([
+        if ($scope === 'browse') {
+            // All browse variants use the same query once their default categories are applied.
+            $categories = $parameters['category'];
+            $parameters['category'] = in_array($categories, [[], [-1], ['-1']], true)
+                ? null
+                : Category::getCategorySearch($categories, null, true);
+            $parameters['group'] ??= -1;
+            unset($parameters['q'], $parameters['id']);
+        }
+
+        return 'api_release_rows:2:'.$apiVersion.':'.$scope.':'.md5(serialize([
             'matching' => ReleaseNameQuery::VERSION,
             'driver' => Search::getCurrentDriver(),
+            'generation' => config('search.index_generation', '1'),
+            'passwords' => $scope !== 'details' && app(ConfigurationProvider::class)->ingestion()->showPasswordedReleases,
             'release_version' => Cache::get('releases:cache_version', 1),
             'parameters' => $this->normalize($parameters),
         ]));
@@ -134,33 +155,14 @@ class ApiReleaseRowCache
         return $ttl + ($jitter > 0 ? random_int(0, $jitter) : 0);
     }
 
-    /**
-     * @return array{0: bool, 1: mixed}
-     */
-    private function getCachedValue(string $cacheKey): array
-    {
-        $cached = Cache::get($cacheKey, self::CACHE_MISS);
-        if ($cached === self::CACHE_MISS) {
-            return [false, null];
-        }
-
-        if ($cached === self::NULL_SENTINEL) {
-            return [true, null];
-        }
-
-        return [true, $cached];
-    }
-
     private function putCachedValue(string $cacheKey, mixed $value): void
     {
-        $cached = $value === null ? self::NULL_SENTINEL : $value;
-        $staleTtl = max($this->ttlSeconds(), (int) config('nntmux.api.release_cache_stale_ttl', 900));
-        Cache::put(
-            $cacheKey,
-            $cached,
-            $this->ttlSeconds()
-        );
-        Cache::put($cacheKey.':stale', $cached, $staleTtl);
+        $ttl = $this->ttlSeconds();
+        // The envelope also distinguishes a cached null (missing GUID) from a miss.
+        Cache::put($cacheKey, [
+            'fresh_until' => now()->getTimestamp() + $ttl,
+            'rows' => $value,
+        ], max($ttl, (int) config('nntmux.api.release_cache_stale_ttl', 900)));
     }
 
     /** @param array<string, mixed> $parameters

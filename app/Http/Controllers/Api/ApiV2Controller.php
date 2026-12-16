@@ -30,7 +30,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use STS\ZipStream\Builder;
@@ -63,10 +62,7 @@ class ApiV2Controller extends BasePageController
     /** @var array{enabled: bool, offset: int, limit: int, query_hash: string, cursor: SearchCursor|null} */
     private array $paginationContext = ['enabled' => false, 'offset' => 0, 'limit' => 0, 'query_hash' => '', 'cursor' => null];
 
-    /**
-     * @var array<int, object>
-     */
-    private array $resolvedUserStats = [];
+    private int $reservedRequests = 0;
 
     public function __construct(
         ReleaseSearchService $releaseSearchService,
@@ -133,38 +129,10 @@ class ApiV2Controller extends BasePageController
                 return apiJsonError(500, 'Request limit reached');
             }
 
-            // The display statistics are cached; report the count enforcement just saw.
-            $userStats = clone $this->usageService->statistics($user->id);
-            $userStats->api_count = $used;
-            $this->resolvedUserStats[$user->id] = $userStats;
+            $this->reservedRequests = $used;
         }
 
         return $user;
-    }
-
-    /**
-     * Build the standard user stats portion of an API response.
-     * Uses the consolidated single-query + 60s cache from ApiController.
-     *
-     * @return array<string, mixed>
-     */
-    private function buildUserStatsResponse(User $user): array
-    {
-        $userStats = $this->userStatsFor($user);
-
-        return [
-            'apiCurrent' => (int) ($userStats->api_count ?? 0),
-            'apiMax' => $user->role->apirequests,
-            'grabCurrent' => (int) ($userStats->grab_count ?? 0),
-            'grabMax' => $user->role->downloadrequests,
-            'apiOldestTime' => $userStats->api_time ? Carbon::parse($userStats->api_time)->toRfc2822String() : '',
-            'grabOldestTime' => $userStats->grab_time ? Carbon::parse($userStats->grab_time)->toRfc2822String() : '',
-        ];
-    }
-
-    private function userStatsFor(User $user): object
-    {
-        return $this->resolvedUserStats[$user->id] ??= $this->usageService->statistics($user->id);
     }
 
     /**
@@ -207,7 +175,24 @@ class ApiV2Controller extends BasePageController
             $pagination = ['next_cursor' => $nextCursor, 'has_more' => $hasMore];
         }
 
-        return $this->presenter->search($rows, $user, $this->buildUserStatsResponse($user), $pagination);
+        // Read display statistics only for responses that actually include them.
+        $usage = $this->presenter->usage($user, $this->usageService->statistics($user->id), $this->reservedRequests);
+
+        return $this->presenter->search($rows, $user, $usage, $pagination);
+    }
+
+    private function cursorCacheKey(): ?string
+    {
+        $cursor = $this->paginationContext['cursor'];
+        if ($cursor === null) {
+            return null;
+        }
+
+        // Encryption randomizes each token. Hash the validated position before cache
+        // normalization can sort or deduplicate the ordered search_after tuple.
+        return hash('sha256', serialize([
+            $cursor->queryHash, $cursor->driver, $cursor->indexGeneration, $cursor->sortValues, $cursor->total,
+        ]));
     }
 
     private function resolvePaginationOffset(Request $request, int $limit): int|JsonResponse
@@ -366,7 +351,7 @@ class ApiV2Controller extends BasePageController
             'tmdbid' => $tmdbId,
             'traktid' => $traktId,
             'offset' => $offset,
-            'cursor' => $request->input('cursor'),
+            'cursor' => $this->cursorCacheKey(),
             'limit' => $limit,
             'id' => $searchName,
             'sort' => $sort,
@@ -436,11 +421,11 @@ class ApiV2Controller extends BasePageController
             }
         }
 
-        $relData = $this->releaseRowCache->remember('v2', 'audio', [
+        $relData = $this->releaseRowCache->remember('v2', $searchName === '' ? 'browse' : 'audio', [
             'id' => $searchName,
             'group' => $groupName,
             'offset' => $offset,
-            'cursor' => $request->input('cursor'),
+            'cursor' => $this->cursorCacheKey(),
             'limit' => $limit,
             'sort' => $sort,
             'category' => $categoryID,
@@ -518,11 +503,11 @@ class ApiV2Controller extends BasePageController
             }
         }
 
-        $relData = $this->releaseRowCache->remember('v2', 'books', [
+        $relData = $this->releaseRowCache->remember('v2', $searchName === '' ? 'browse' : 'books', [
             'id' => $searchName,
             'group' => $groupName,
             'offset' => $offset,
-            'cursor' => $request->input('cursor'),
+            'cursor' => $this->cursorCacheKey(),
             'limit' => $limit,
             'sort' => $sort,
             'category' => $categoryID,
@@ -600,7 +585,7 @@ class ApiV2Controller extends BasePageController
             'anidbid' => $anidb,
             'anilistid' => $anilist,
             'offset' => $offset,
-            'cursor' => $request->input('cursor'),
+            'cursor' => $this->cursorCacheKey(),
             'limit' => $limit,
             'sort' => $sort,
             'category' => $categoryID,
@@ -659,11 +644,11 @@ class ApiV2Controller extends BasePageController
         }
 
         $searchName = $request->input('id');
-        $relData = $this->releaseRowCache->remember('v2', 'search', [
+        $relData = $this->releaseRowCache->remember('v2', $request->has('id') ? 'search' : 'browse', [
             'id' => $searchName,
             'group' => $groupName,
             'offset' => $offset,
-            'cursor' => $request->input('cursor'),
+            'cursor' => $this->cursorCacheKey(),
             'limit' => $limit,
             'sort' => $sort,
             'category' => $categoryID,
@@ -764,7 +749,7 @@ class ApiV2Controller extends BasePageController
             'episode' => $episode,
             'air_date' => $airDate,
             'offset' => $offset,
-            'cursor' => $request->input('cursor'),
+            'cursor' => $this->cursorCacheKey(),
             'limit' => $limit,
             'id' => $searchName,
             'category' => $categoryID,
@@ -806,10 +791,12 @@ class ApiV2Controller extends BasePageController
             return apiJsonError(200, 'Missing parameter (id)');
         }
 
-        if (! Release::checkGuidForApi(str_ireplace('.nzb', '', $guid))) {
+        $release = Release::getForNzbDownload(str_ireplace('.nzb', '', $guid));
+        if ($release === null) {
             return $this->jsonResponse(['error' => 'No such item (the guid you provided has no release in our database)'], 404);
         }
 
+        $request->attributes->set(GetNzbController::REQUEST_RELEASE_ATTRIBUTE, $release);
         $request->attributes->set(GetNzbController::REQUEST_USER_ATTRIBUTE, $user);
         $request->attributes->set(GetNzbController::JSON_ERRORS_ATTRIBUTE, true);
 

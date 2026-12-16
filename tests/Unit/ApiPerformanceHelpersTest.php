@@ -6,13 +6,21 @@ namespace Tests\Unit;
 
 use App\Data\Api\DetailsData;
 use App\Data\Api\ReleaseData;
+use App\Exceptions\SearchUnavailableException;
 use App\Facades\Search;
 use App\Models\Release;
 use App\Models\User;
 use App\Services\Api\ApiReleaseRowCache;
+use App\Services\Api\V1\ReleaseItemPayloadBuilder;
+use App\Services\Search\Support\SearchFailureTracker;
+use App\Support\Configuration\IngestionConfigurationData;
+use App\Support\ReleaseSearchIndexDocument;
+use Illuminate\Cache\Events\CacheMissed;
+use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -84,6 +92,71 @@ class ApiPerformanceHelpersTest extends TestCase
         $this->assertSame(1, $calls);
     }
 
+    public function test_browse_cache_expands_roots_and_keeps_visibility_and_generation_separate(): void
+    {
+        $this->createReleaseDetailsSchema();
+        DB::table('root_categories')->insert(['id' => 5000, 'title' => 'TV']);
+        DB::table('categories')->insert(['id' => 5030, 'title' => 'SD', 'root_categories_id' => 5000]);
+        Search::shouldReceive('getCurrentDriver')->andReturn('manticore');
+        $cache = new ApiReleaseRowCache;
+        $fetch = static fn (array $parameters, int $result) => $cache->remember('v1', 'browse', $parameters, static fn () => [$result]);
+
+        $this->assertSame([1], $fetch(['category' => ['5000']], 1));
+        $this->assertSame([1], $fetch(['category' => ['5030'], 'group' => -1], 2));
+        $this->assertSame([3], $fetch(['category' => ['5030'], 'excluded' => [5030]], 3));
+        config(['search.index_generation' => 'new']);
+        $this->assertSame([4], $fetch(['category' => ['5030']], 4));
+        Cache::put('releases:cache_version', 2);
+        $this->assertSame([5], $fetch(['category' => ['5030']], 5));
+        $defaults = IngestionConfigurationData::defaults();
+        Cache::put('configuration:ingestion', new IngestionConfigurationData(...array_replace(
+            $defaults->toArray(), ['showPasswordedReleases' => ! $defaults->showPasswordedReleases],
+        )));
+        $this->assertSame([6], $fetch(['category' => ['5030']], 6));
+    }
+
+    public function test_one_cache_entry_serves_stale_rows_only_until_the_deadline(): void
+    {
+        Search::shouldReceive('getCurrentDriver')->andReturn('manticore');
+        config(['nntmux.api.release_cache_ttl' => 2, 'nntmux.api.release_cache_jitter' => 0, 'nntmux.api.release_cache_stale_ttl' => 10]);
+        $cache = new ApiReleaseRowCache;
+        $writes = [];
+        Event::listen(KeyWritten::class, static function (KeyWritten $event) use (&$writes): void {
+            if (str_starts_with($event->key, 'api_release_rows:')) {
+                $writes[] = $event->key;
+            }
+        });
+        $cache->remember('v1', 'search', [], static fn () => ['first']);
+        $this->assertCount(1, $writes);
+        $lock = Cache::lock($writes[0].':lock', 30);
+        $this->assertTrue($lock->get());
+        $this->travel(3)->seconds();
+        $this->assertSame(['first'], $cache->remember('v1', 'search', [], static fn () => ['unexpected']));
+        $lock->release();
+        $this->travel(8)->seconds();
+        $this->expectException(SearchUnavailableException::class);
+        $cache->remember('v1', 'search', [], static function (): array {
+            app(SearchFailureTracker::class)->record();
+
+            return [];
+        });
+    }
+
+    public function test_contended_cold_request_reuses_the_owners_result(): void
+    {
+        Search::shouldReceive('getCurrentDriver')->andReturn('manticore');
+        $cache = new ApiReleaseRowCache;
+        // Publish just after the initial miss, while the other request still holds its lock.
+        Event::listen(CacheMissed::class, static function (CacheMissed $event): void {
+            if (str_starts_with($event->key, 'api_release_rows:')) {
+                Cache::lock($event->key.':lock', 10)->get();
+                Cache::put($event->key, ['fresh_until' => now()->addMinute()->timestamp, 'rows' => ['owner']], 60);
+            }
+        });
+
+        $this->assertSame(['owner'], $cache->remember('v1', 'search', [], static fn () => ['duplicate']));
+    }
+
     public function test_get_by_guid_for_api_returns_plain_row_without_model_hydration(): void
     {
         $this->createReleaseDetailsSchema();
@@ -130,6 +203,32 @@ class ApiPerformanceHelpersTest extends TestCase
         $this->assertSame('release-guid', $row->guid);
         $this->assertSame('TV > SD', $row->category_name);
         $this->assertSame('alt.binaries.test', $row->group_name);
+    }
+
+    public function test_compact_index_rows_match_both_api_presenters(): void
+    {
+        $user = new User;
+        $user->api_token = 'example';
+        $builder = new ReleaseItemPayloadBuilder(['extended' => 1, 'token' => 'example'], ['server' => ['url' => 'https://example.test']]);
+        foreach ([5030, 2040] as $category) {
+            $doc = ReleaseSearchIndexDocument::normalize([
+                'id' => 123, 'guid' => 'my-guid', 'categories_id' => $category, 'category_name' => 'TV > SD',
+                'searchname' => 'Release', 'size' => 4200000000, 'postdate' => '2026-01-01 00:00:00',
+                'adddate' => '2026-01-02 00:00:00', 'firstaired' => '2025-10-01 00:00:00',
+                'totalpart' => 30, 'videos_id' => 45, 'episode_title' => 'Pilot', 'series' => 2,
+                'episode' => 3, 'tvdb' => 12, 'trakt' => 23, 'tmdb' => 34, 'imdb' => '0133093',
+                'tvmaze' => 56, 'tvrage' => 67, 'imdbid' => '0133093', 'tmdbid' => 78, 'traktid' => 89,
+                'anidbid' => 11, 'nfostatus' => 1, 'passwordstatus' => -1, 'group_name' => 'example',
+                'comments' => 3, 'grabs' => 10, 'filename' => 'private.mkv',
+            ]);
+            $full = (object) ReleaseSearchIndexDocument::toReleaseRow($doc);
+            $full->title = $full->episode_title;
+            $full->firstaired = date('Y-m-d H:i:s', $full->firstaired_ts);
+            $compact = ReleaseSearchIndexDocument::toApiRow(array_intersect_key($doc, array_flip(ReleaseSearchIndexDocument::API_FIELDS)) + ['id' => 123]);
+            $this->assertSame($builder->build($full), $builder->build($compact));
+            $this->assertSame(ReleaseData::toArrayFromRelease($full, $user), ReleaseData::toArrayFromRelease($compact, $user));
+            $this->assertLessThan(strlen(serialize($full)), strlen(serialize($compact)));
+        }
     }
 
     public function test_v2_details_query_omits_v1_compatibility_fields(): void

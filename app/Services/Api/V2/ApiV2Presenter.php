@@ -31,8 +31,10 @@ final class ApiV2Presenter
     {
         $rows = is_array($rows) ? $rows : iterator_to_array($rows, false);
         $results = [];
+        $detailsUrl = $rows === [] ? '' : url('/details').'/';
+        $downloadUrl = $rows === [] ? '' : url('/getnzb');
         foreach ($rows as $row) {
-            $results[] = ReleaseData::toArrayFromRelease($row, $user, url('/details').'/', url('/getnzb'));
+            $results[] = ReleaseData::toArrayFromRelease($row, $user, $detailsUrl, $downloadUrl);
         }
 
         $payload = array_merge(
@@ -58,10 +60,10 @@ final class ApiV2Presenter
     }
 
     /** @return array<string, mixed> */
-    public function usage(User $user, object $statistics): array
+    public function usage(User $user, object $statistics, ?int $reservedRequests = null): array
     {
         return [
-            'apiCurrent' => (int) ($statistics->api_count ?? 0),
+            'apiCurrent' => $reservedRequests ?? (int) ($statistics->api_count ?? 0),
             'apiMax' => $user->role->apirequests,
             'grabCurrent' => (int) ($statistics->grab_count ?? 0),
             'grabMax' => $user->role->downloadrequests,

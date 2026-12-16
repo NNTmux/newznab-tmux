@@ -6,6 +6,7 @@ namespace Tests\Unit;
 
 use App\Services\Search\Drivers\ElasticSearchDriver;
 use App\Services\Search\Drivers\ManticoreSearchDriver;
+use App\Support\ReleaseSearchIndexDocument;
 use Elastic\Elasticsearch\ClientBuilder;
 use GuzzleHttp\Psr7\Response as HttpResponse;
 use Illuminate\Config\Repository;
@@ -59,6 +60,30 @@ final class ReleaseNameSearchDriverTest extends TestCase
         Facade::setFacadeApplication($this->previousFacadeApplication);
         Container::setInstance($this->previousContainer);
         parent::tearDown();
+    }
+
+    public function test_manticore_browse_requests_only_api_fields_and_preserves_the_hit_id(): void
+    {
+        $client = $this->createMock(Client::class);
+        $client->expects(self::once())->method('search')->willReturnCallback(function (array $request): Response {
+            $fields = $request['body']['_source'];
+            self::assertSame(ReleaseSearchIndexDocument::API_FIELDS, $fields);
+            self::assertNotContains('filename', $fields);
+            self::assertNotContains('media_file_name', $fields);
+            self::assertContains('episode_title', $fields);
+            self::assertContains('nfostatus', $fields);
+            $response = $this->createMock(Response::class);
+            $response->method('getResponse')->willReturn(['hits' => [
+                'hits' => [['_id' => '42', '_source' => ['searchname' => 'Sample']]],
+                'total' => 1,
+            ]]);
+
+            return $response;
+        });
+        $driver = new ManticoreSearchDriver(['indexes' => ['releases' => 'test_releases']]);
+        $driver->manticoreSearch = $client;
+        $result = $driver->searchReleasesFiltered(['include_documents' => true], 100);
+        self::assertSame([['searchname' => 'Sample', 'id' => 42]], $result['documents']);
     }
 
     /** @return iterable<string, array{string, array<string, string>|list<string>|string, bool}> */
@@ -132,6 +157,7 @@ final class ReleaseNameSearchDriverTest extends TestCase
         self::assertSame(2, $request[$backend === 'manticore' ? 'limit' : 'size']);
         self::assertSame(2, $request[$backend === 'manticore' ? 'offset' : 'from']);
         if ($backend === 'manticore') {
+            self::assertSame(['id'], $request['_source']);
             self::assertArrayNotHasKey('fuzzy', $request['options']);
         }
     }
