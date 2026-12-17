@@ -11,7 +11,7 @@
             </a>
         @endforeach
     </nav>
-    <x-admin.card>
+    <x-admin.card class="[--many-columns:true]">
 
         <!-- Reports Table -->
         @if($reportsList->count() > 0)
@@ -62,6 +62,11 @@
                             <x-admin.th>Date</x-admin.th>
                             <x-admin.th>Actions</x-admin.th>
                 </x-slot:head>
+                        @php
+                            $actionClasses = 'inline-flex h-9 items-center justify-center gap-1 rounded-lg px-3 text-sm text-white transition @max-[76rem]/records:h-11 @max-[36rem]/records:w-11';
+                            // Cards have a full row for actions, while the table shares space with eight other columns.
+                            $actionLabelClasses = '@max-[36rem]/records:sr-only @[76rem]/records:@max-[90rem]/records:sr-only';
+                        @endphp
                         @foreach($reportsList as $report)
                             <tr class="hover:bg-gray-50 dark:hover:bg-gray-700">
                                 <td class="px-4 py-4 whitespace-nowrap">
@@ -73,7 +78,7 @@
                                            class="report-checkbox rounded border-gray-300 dark:border-gray-600 text-link focus:ring-primary-500 dark:bg-gray-700">
                                 </td>
                                 <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-200 font-mono">
-                                    #{{ $report->id }}
+                                    <span class="whitespace-nowrap">#{{ $report->id }}</span>
                                 </td>
                                 <td class="px-4 py-4">
                                     <div class="max-w-md">
@@ -163,11 +168,11 @@
                                     @endif
                                 </td>
                                 <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-400">
-                                    {{ $report->created_at->format('M d, Y') }}
+                                    <span class="whitespace-nowrap">{{ $report->created_at->format('M d, Y') }}</span>
                                     <div class="text-xs">{{ $report->created_at->format('H:i') }}</div>
                                 </td>
                                 <td class="px-4 py-4 whitespace-nowrap">
-                                    <div class="flex items-center gap-2 flex-wrap">
+                                    <div class="inline-flex w-max items-center gap-0.5 whitespace-nowrap @[36rem]/records:gap-1.5">
                                         @if($report->release && in_array($report->status, ['pending', 'reviewed']))
                                             <!-- Delete Release Button -->
                                             <form method="POST" action="{{ route('admin.release-reports.delete-release', $report->id) }}" class="inline"
@@ -179,9 +184,10 @@
                                                   @submit.prevent="submit()">
                                                 @csrf
                                                 <button type="submit"
-                                                        class="px-3 py-1.5 bg-danger-600 text-white rounded-lg hover:bg-danger-700 transition text-sm inline-flex items-center"
+                                                        class="{{ $actionClasses }} bg-danger-600 hover:bg-danger-700"
                                                         title="Delete Release">
-                                                    <i aria-hidden="true" class="fas fa-trash mr-1"></i> Delete
+                                                    <i aria-hidden="true" class="fas fa-trash"></i>
+                                                    <span class="{{ $actionLabelClasses }}">Delete</span>
                                                 </button>
                                             </form>
                                         @endif
@@ -192,9 +198,10 @@
                                                 @csrf
                                                 <input type="hidden" name="status" value="reviewed">
                                                 <button type="submit"
-                                                        class="px-3 py-1.5 bg-accent text-white rounded-lg hover:bg-accent-hover transition text-sm inline-flex items-center"
+                                                        class="{{ $actionClasses }} bg-accent hover:bg-accent-hover"
                                                         title="Mark as Reviewed">
-                                                    <i aria-hidden="true" class="fas fa-eye mr-1"></i> Reviewed
+                                                    <i aria-hidden="true" class="fas fa-eye"></i>
+                                                    <span class="{{ $actionLabelClasses }}">Reviewed</span>
                                                 </button>
                                             </form>
 
@@ -202,9 +209,10 @@
                                             <form method="POST" action="{{ route('admin.release-reports.dismiss', $report->id) }}" class="inline">
                                                 @csrf
                                                 <button type="submit"
-                                                        class="px-3 py-1.5 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition text-sm inline-flex items-center"
+                                                        class="{{ $actionClasses }} bg-gray-500 hover:bg-gray-600"
                                                         title="Dismiss Report">
-                                                    <i aria-hidden="true" class="fas fa-ban mr-1"></i> Dismiss
+                                                    <i aria-hidden="true" class="fas fa-ban"></i>
+                                                    <span class="{{ $actionLabelClasses }}">Dismiss</span>
                                                 </button>
                                             </form>
                                         @elseif($report->status === 'reviewed')
@@ -213,9 +221,10 @@
                                                 @csrf
                                                 <input type="hidden" name="status" value="resolved">
                                                 <button type="submit"
-                                                        class="px-3 py-1.5 bg-success-600 text-white rounded-lg hover:bg-success-700 transition text-sm inline-flex items-center"
+                                                        class="{{ $actionClasses }} bg-success-600 hover:bg-success-700"
                                                         title="Mark as Resolved">
-                                                    <i aria-hidden="true" class="fas fa-check mr-1"></i> Resolve
+                                                    <i aria-hidden="true" class="fas fa-check"></i>
+                                                    <span class="{{ $actionLabelClasses }}">Resolve</span>
                                                 </button>
                                             </form>
 
@@ -223,9 +232,10 @@
                                             <form method="POST" action="{{ route('admin.release-reports.dismiss', $report->id) }}" class="inline">
                                                 @csrf
                                                 <button type="submit"
-                                                        class="px-3 py-1.5 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition text-sm inline-flex items-center"
+                                                        class="{{ $actionClasses }} bg-gray-500 hover:bg-gray-600"
                                                         title="Dismiss Report">
-                                                    <i aria-hidden="true" class="fas fa-ban mr-1"></i> Dismiss
+                                                    <i aria-hidden="true" class="fas fa-ban"></i>
+                                                    <span class="{{ $actionLabelClasses }}">Dismiss</span>
                                                 </button>
                                             </form>
                                         @elseif(!$report->release)
@@ -233,13 +243,14 @@
                                         @elseif(in_array($report->status, ['resolved', 'dismissed']))
                                             <!-- Revert Button for resolved/dismissed reports -->
                                             <button type="button"
-                                                    class="revert-report-btn px-3 py-1.5 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition text-sm inline-flex items-center"
+                                                    class="revert-report-btn {{ $actionClasses }} bg-orange-600 hover:bg-orange-700"
                                                     data-report-id="{{ $report->id }}"
                                                     data-report-status="{{ $report->status }}"
                                                     data-action-url="{{ route('admin.release-reports.revert', $report->id) }}"
                                                     @click="showRevert($event.currentTarget.dataset.actionUrl, $event.currentTarget.dataset.reportStatus)"
                                                     title="Revert to Reviewed for further action">
-                                                <i aria-hidden="true" class="fas fa-undo mr-1"></i> Revert
+                                                <i aria-hidden="true" class="fas fa-undo"></i>
+                                                <span class="{{ $actionLabelClasses }}">Revert</span>
                                             </button>
                                              <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium {{ $statusColors[$report->status] ?? 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200' }}">
                                                  <i aria-hidden="true" class="fas {{ $statusIcons[$report->status] ?? 'fa-question' }} mr-1"></i>
@@ -253,19 +264,20 @@
                                         @endif
 
                                         <button type="button"
-                                                class="response-report-btn px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm inline-flex items-center"
+                                                class="response-report-btn {{ $actionClasses }} bg-indigo-600 hover:bg-indigo-700"
                                                 data-action-url="{{ route('admin.release-reports.update-response', $report->id) }}"
                                                 data-response="{{ e($report->response ?? '') }}"
                                                 data-public="{{ $report->response_is_public ? '1' : '0' }}"
                                                 @click="showResponse($event.currentTarget.dataset.actionUrl, $event.currentTarget.dataset.response, $event.currentTarget.dataset.public === '1')"
                                                 title="{{ $report->response ? 'Edit response' : 'Add response' }}">
-                                            <i aria-hidden="true" class="fas fa-reply mr-1"></i> {{ $report->response ? 'Edit Response' : 'Add Response' }}
+                                            <i aria-hidden="true" class="fas fa-reply"></i>
+                                            <span class="{{ $actionLabelClasses }}">{{ $report->response ? 'Edit Response' : 'Add Response' }}</span>
                                         </button>
 
                                         @if($report->release)
                                             <a aria-label="View Release" href="{{ url('/details/' . $report->release->guid) }}"
                                                target="_blank" rel="noopener noreferrer"
-                                               class="px-3 py-1.5 bg-accent text-white rounded-lg hover:bg-accent-hover transition text-sm inline-flex items-center"
+                                               class="{{ $actionClasses }} bg-accent hover:bg-accent-hover"
                                                title="View Release">
                                                 <i aria-hidden="true" class="fas fa-external-link-alt"></i>
                                             </a>
