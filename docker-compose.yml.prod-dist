@@ -158,7 +158,7 @@ services:
         networks:
             - nntmux
     elasticsearch:
-        image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+        image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
         profiles:
             - elasticsearch
         environment:

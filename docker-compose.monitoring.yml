@@ -7,7 +7,7 @@
 # which checks the Laravel session and passes Grafana a JWT signed by the app. Ubuntu hosts use scripts/install-monitoring.sh.
 services:
   prometheus:
-    image: 'prom/prometheus:v3.15.0'
+    image: 'prom/prometheus:v3.17.0'
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
@@ -20,11 +20,11 @@ services:
     networks:
       - sail
   pushgateway:
-    image: 'prom/pushgateway:v1.11.3'
+    image: 'prom/pushgateway:v1.11.5'
     networks:
       - sail
   grafana:
-    image: 'grafana/grafana:13.2.3'
+    image: 'grafana/grafana:13.4.0'
     environment:
       PROMETHEUS_URL: 'http://prometheus:9090'
       # Template form: works whatever APP_URL looks like; the path is what matters behind the proxy.
@@ -64,12 +64,15 @@ services:
       - sail
   # On WSL2 / Docker Desktop this measures the Docker VM, not Windows.
   node-exporter:
-    image: 'prom/node-exporter:v1.12.1'
+    image: 'prom/node-exporter:v1.13.1'
     pid: host
     command:
       - '--path.procfs=/host/proc'
       - '--path.sysfs=/host/sys'
       - '--path.rootfs=/host/root'
+      # Since v1.13 this collector reads /proc/self at startup, which the host's /proc cannot
+      # resolve under Docker Desktop, and the exporter exits. No dashboard uses its metrics.
+      - '--no-collector.netstat'
     volumes:
       - '/proc:/host/proc:ro'
       - '/sys:/host/sys:ro'
@@ -77,7 +80,7 @@ services:
     networks:
       - sail
   mysqld-exporter:
-    image: 'prom/mysqld-exporter:v0.20.0'
+    image: 'prom/mysqld-exporter:v0.21.0'
     command:
       - '--mysqld.address=mariadb:3306'
       - '--mysqld.username=root'
@@ -88,7 +91,7 @@ services:
     depends_on:
       - mariadb
   redis-exporter:
-    image: 'oliver006/redis_exporter:v1.93.0'
+    image: 'oliver006/redis_exporter:v1.100.0'
     environment:
       REDIS_ADDR: 'redis://redis:6379'
     networks:
