@@ -9,9 +9,11 @@ use App\Services\MovieBrowseService;
 use App\Services\Releases\ReleaseBrowseService;
 use App\Support\MovieReleaseFilters;
 use Dom\HTMLDocument;
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Mockery;
@@ -127,6 +129,13 @@ class MovieCoverReleaseToolsTest extends TestCase
         $this->assertCount(3, DB::getQueryLog());
         $this->assertStringContainsString('EXISTS', DB::getQueryLog()[0]['query']);
         $this->assertStringContainsString('AS cutoff', DB::getQueryLog()[1]['query']);
+
+        // Simulate Redis returning the first page's count as a string.
+        $store = Cache::getStore();
+        $this->assertInstanceOf(ArrayStore::class, $store);
+        $countKey = array_find_key($store->all(), static fn ($entry, $key) => str_starts_with($key, 'movie_count_'));
+        $this->assertNotNull($countKey);
+        Cache::put($countKey, (string) Cache::get($countKey));
 
         // The second movie is older than every sampled release.
         DB::flushQueryLog();

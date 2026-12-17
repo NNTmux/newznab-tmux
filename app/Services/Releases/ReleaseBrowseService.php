@@ -286,7 +286,7 @@ class ReleaseBrowseService
         $cacheKey = 'browse_count_'.md5(serialize([$this->getCacheVersion(), $query]));
 
         try {
-            return BrowseCache::remember($cacheKey, $cacheExpiry * 2, static fn (): int => (int) DB::scalar($query));
+            return (int) BrowseCache::remember($cacheKey, $cacheExpiry * 2, static fn () => DB::scalar($query));
         } catch (\Exception $e) {
             Log::error('getBrowseCount failed', ['error' => $e->getMessage()]);
 

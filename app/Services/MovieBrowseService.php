@@ -128,7 +128,7 @@ class MovieBrowseService
         $countSql = "SELECT COUNT(*) FROM movieinfo m WHERE {$movieWhere}
             AND EXISTS (SELECT 1 FROM releases r WHERE r.imdbid = m.imdbid AND {$visibility})";
         $countKey = 'movie_count_v4:'.md5(serialize([$countSql, $bindings]));
-        $totalCount = BrowseCache::remember($countKey, 30, static fn (): int => (int) DB::scalar($countSql, $bindings));
+        $totalCount = (int) BrowseCache::remember($countKey, 30, static fn () => DB::scalar($countSql, $bindings));
         if ($totalCount === 0) {
             return new Collection;
         }

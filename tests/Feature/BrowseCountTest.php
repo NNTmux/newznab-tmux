@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Services\Releases\BrowseCache;
 use App\Services\Releases\ReleaseBrowseService;
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -42,6 +43,13 @@ final class BrowseCountTest extends TestCase
         DB::enableQueryLog();
         $this->assertSame(2, $service->getBrowseCount([-1]));
         $this->assertStringContainsString('LIMIT 2)', DB::getQueryLog()[0]['query']);
+
+        // Redis returns a cached integer as a numeric string.
+        $store = Cache::getStore();
+        $this->assertInstanceOf(ArrayStore::class, $store);
+        $countKey = array_find_key($store->all(), static fn ($entry, $key) => str_starts_with($key, 'browse_count_'));
+        $this->assertNotNull($countKey);
+        Cache::put($countKey, (string) Cache::get($countKey));
         $this->assertSame(2, $service->getBrowseCount([-1]));
         $this->assertCount(1, DB::getQueryLog());
 
