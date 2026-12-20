@@ -45,7 +45,25 @@ final readonly class ReleaseNameQuery
         $position = 0;
         $query = self::parseAnd($tokens, $position, ! $advanced && ! $hasDetails, ! $advanced && ! $complete);
 
-        return $position === count($tokens) && $query->isValid() ? $query : new self('none');
+        return $position === count($tokens) && $query->isValid() && $query->hasWordToMatch() ? $query : new self('none');
+    }
+
+    /**
+     * A search engine cannot run a query that only excludes ("-word"): every
+     * AND group needs a word to match and every OR branch has to be one.
+     * Manticore answers such a query with an error, which must not be taken
+     * for an outage.
+     */
+    private function hasWordToMatch(): bool
+    {
+        return match ($this->type) {
+            'term', 'phrase' => true,
+            'or' => array_all($this->children, static fn (self $child): bool => $child->hasWordToMatch()),
+            'and' => array_any($this->children, static fn (self $child): bool => $child->hasWordToMatch())
+                && array_all($this->children, static fn (self $child): bool => $child->hasWordToMatch()
+                    || ($child->type === 'not' && $child->children[0]->hasWordToMatch())),
+            default => false,
+        };
     }
 
     private function isValid(): bool

@@ -122,9 +122,9 @@ class ManticoreSearchDriver implements SearchDriverInterface
     /**
      * Note a failed query so result caches can tell it apart from an empty result.
      */
-    private function recordSearchFailure(): void
+    private function recordSearchFailure(?\Throwable $cause = null): void
     {
-        app(SearchFailureTracker::class)->record();
+        app(SearchFailureTracker::class)->record($cause);
     }
 
     /**
@@ -1462,7 +1462,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                 return $this->searchIndexes($index, '', [], $searchArray, $normalizedLimit);
             }
 
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch fuzzySearchIndexes ResponseException: '.$message, [
                 'index' => $index,
                 'searchArray' => $searchArray,
@@ -1470,14 +1470,14 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
             return [];
         } catch (RuntimeException $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch fuzzySearchIndexes RuntimeException: '.$e->getMessage(), [
                 'index' => $index,
             ]);
 
             return [];
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch fuzzySearchIndexes unexpected error: '.$e->getMessage(), [
                 'index' => $index,
             ]);
@@ -1723,7 +1723,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                         'index' => $rt_index,
                     ]);
                 } catch (ResponseException $e2) {
-                    $this->recordSearchFailure();
+                    $this->recordSearchFailure($e2);
                     Log::error('ManticoreSearch searchIndexes ResponseException after retry: '.$e2->getMessage(), [
                         'index' => $rt_index,
                         'search' => $searchString,
@@ -1732,7 +1732,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                     return [];
                 }
             } else {
-                $this->recordSearchFailure();
+                $this->recordSearchFailure($e);
                 Log::error('ManticoreSearch searchIndexes ResponseException: '.$e->getMessage(), [
                     'index' => $rt_index,
                     'search' => $searchString,
@@ -1741,7 +1741,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                 return [];
             }
         } catch (RuntimeException $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch searchIndexes RuntimeException: '.$e->getMessage(), [
                 'index' => $rt_index,
                 'search' => $searchString,
@@ -1749,7 +1749,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
             return [];
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch searchIndexes unexpected error: '.$e->getMessage(), [
                 'index' => $rt_index,
                 'search' => $searchString,
@@ -2402,7 +2402,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                 }
             }
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch searchMovieByExternalIds error: '.$e->getMessage(), [
                 'externalIds' => $externalIds,
             ]);
@@ -2629,7 +2629,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                 }
             }
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch searchTvShowByExternalIds error: '.$e->getMessage(), [
                 'externalIds' => $externalIds,
             ]);
@@ -2714,7 +2714,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                 }
             }
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch searchReleasesByMultipleExternalIds error: '.$e->getMessage(), [
                 'externalIdSets' => $externalIdSets,
             ]);
@@ -2780,7 +2780,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
             return $resultIds; // @phpstan-ignore return.type
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch searchReleasesByCategory error: '.$e->getMessage(), [
                 'categoryIds' => $categoryIds,
             ]);
@@ -2851,7 +2851,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
             return $resultIds; // @phpstan-ignore return.type
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ManticoreSearch searchReleasesWithCategoryFilter error: '.$e->getMessage(), [
                 'searchTerm' => $searchTerm,
                 'categoryIds' => $categoryIds,
@@ -2958,7 +2958,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
             try {
                 $results = $query->get();
             } catch (\Throwable $e) {
-                $this->recordSearchFailure();
+                $this->recordSearchFailure($e);
                 Log::error('ManticoreSearch searchReleasesFiltered error: '.$e->getMessage(), [
                     'criteria' => $criteria,
                 ]);

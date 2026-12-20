@@ -70,7 +70,19 @@ final class ReleaseNameQueryTest extends TestCase
             'wildcard only' => ['*', []],
             'invalid group' => ['(Hanuman', []],
             'incomplete OR' => ['Hanuman |', []],
+            'exclusion only' => ['-x265', []],
+            'several exclusions only' => ['-x265 !N3WBR0LONG', []],
+            'OR with an excluded branch' => ['Another | -x265', []],
+            'group of exclusions only' => ['Hanuman (-x265 -S01)', []],
+            'exclusion of a group with its own exclusion' => ['Another -(Hanuman -x265)', [6]],
         ];
+    }
+
+    public function test_query_without_a_word_to_match_is_not_sent_to_the_search_engine(): void
+    {
+        self::assertSame('', ReleaseNameQuery::fromString('-ALLEYESONME')->manticore());
+        self::assertEquals(['match_none' => new \stdClass], ReleaseNameQuery::fromString('-ALLEYESONME')->elasticsearch());
+        self::assertSame('(hanuman !(x265))', ReleaseNameQuery::fromString('Hanuman -x265')->manticore());
     }
 
     public function test_season_is_expanded_as_a_required_alternative_in_both_engines(): void

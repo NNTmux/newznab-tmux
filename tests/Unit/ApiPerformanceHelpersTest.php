@@ -17,6 +17,7 @@ use App\Support\Configuration\IngestionConfigurationData;
 use App\Support\ReleaseSearchIndexDocument;
 use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -140,6 +141,41 @@ class ApiPerformanceHelpersTest extends TestCase
 
             return [];
         });
+    }
+
+    public function test_unavailable_search_carries_the_search_engines_own_error(): void
+    {
+        Search::shouldReceive('getCurrentDriver')->andReturn('manticore');
+        $engineError = new \RuntimeException('connection refused');
+
+        try {
+            (new ApiReleaseRowCache)->remember('v1', 'search', [], static function () use ($engineError): array {
+                app(SearchFailureTracker::class)->record($engineError);
+
+                return [];
+            });
+            $this->fail('An empty result after a failed query must not be served.');
+        } catch (SearchUnavailableException $e) {
+            $this->assertSame($engineError, $e->getPrevious());
+        }
+    }
+
+    public function test_unavailable_search_is_reported_once_a_minute(): void
+    {
+        $reported = 0;
+        app(ExceptionHandler::class)->reportable(static function (SearchUnavailableException $e) use (&$reported): bool {
+            $reported++;
+
+            return false;
+        });
+
+        report(new SearchUnavailableException('v1'));
+        report(new SearchUnavailableException('v2'));
+        $this->assertSame(1, $reported);
+
+        $this->travel(61)->seconds();
+        report(new SearchUnavailableException('v1'));
+        $this->assertSame(2, $reported);
     }
 
     public function test_contended_cold_request_reuses_the_owners_result(): void

@@ -282,7 +282,9 @@ class NNTPService extends NntpClient
                     ': '.
                     $cError;
 
-                return $this->throwError(cli()->error($message));
+                cli()->error($message);
+
+                return $this->throwError($message);
             }
 
             // If we are connected, try to authenticate.
@@ -320,7 +322,9 @@ class NNTPService extends NntpClient
                             $userName.
                             ' ('.$aError.')';
 
-                        return $this->throwError(cli()->error($message));
+                        cli()->error($message);
+
+                        return $this->throwError($message);
                     }
                 }
             }
@@ -344,7 +348,9 @@ class NNTPService extends NntpClient
         // If we somehow got out of the loop, return an error.
         $message = 'Unable to connect to '.$this->_currentServer.$enc;
 
-        return $this->throwError(cli()->error($message));
+        cli()->error($message);
+
+        return $this->throwError($message);
     }
 
     /**
@@ -666,7 +672,9 @@ class NNTPService extends NntpClient
         } else {
             $message = 'Wrong Identifier type, array, int or string accepted. This type of var was passed: '.gettype($identifiers);
 
-            return $this->throwError(cli()->error($message));
+            cli()->error($message);
+
+            return $this->throwError($message);
         }
 
         if ($aConnected === true) {
@@ -956,7 +964,8 @@ class NNTPService extends NntpClient
             if ($buffer === false || $buffer === '') {
                 if (stream_get_meta_data($socket)['timed_out'] || feof($socket)) {
                     $message = 'Error fetching data from usenet server while downloading OVER headers.';
-                    $error = $this->throwError(cli()->error($message), 1000);
+                    cli()->error($message);
+                    $error = $this->throwError($message, 1000);
 
                     return $error;
                 }
@@ -972,7 +981,8 @@ class NNTPService extends NntpClient
                 $out = @inflate_add($inflate, $buffer, ZLIB_SYNC_FLUSH);
                 if ($out === false) {
                     $message = 'Decompression of OVER headers failed.';
-                    $error = $this->throwError(cli()->error($message), 1000);
+                    cli()->error($message);
+                    $error = $this->throwError($message, 1000);
 
                     return $error;
                 }
@@ -1249,14 +1259,23 @@ class NNTPService extends NntpClient
             ? stream_context_create(streamSslContextOptions())
             : null;
 
-        $socket = stream_socket_client(
-            $transport.'://'.$host.':'.$port,
-            $errorNumber,
-            $errorString,
-            $timeout,
-            STREAM_CLIENT_CONNECT,
-            $context
-        );
+        // The framework turns the warning of a failed connect into an exception.
+        // Catch it so the caller gets the error object and can try again.
+        $errorNumber = 0;
+        $errorString = '';
+        try {
+            $socket = stream_socket_client(
+                $transport.'://'.$host.':'.$port,
+                $errorNumber,
+                $errorString,
+                $timeout,
+                STREAM_CLIENT_CONNECT,
+                $context
+            );
+        } catch (\ErrorException $e) {
+            $socket = false;
+            $errorString = $errorString ?: $e->getMessage();
+        }
         if ($socket === false) {
             $message = "Connection to $transport://$host:$port failed.";
             if (preg_match('/tls|ssl/', $transport)) {

@@ -108,9 +108,9 @@ class ElasticSearchDriver implements SearchDriverInterface
     /**
      * Note a failed query so result caches can tell it apart from an empty result.
      */
-    private function recordSearchFailure(): void
+    private function recordSearchFailure(?\Throwable $cause = null): void
     {
-        app(SearchFailureTracker::class)->record();
+        app(SearchFailureTracker::class)->record($cause);
     }
 
     /**
@@ -1074,7 +1074,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             return $result;
 
         } catch (ElasticsearchException $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch indexSearch error: '.$e->getMessage(), [
                 'keywords' => $keywords,
                 'limit' => $limit,
@@ -1122,7 +1122,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             return $result;
 
         } catch (ElasticsearchException $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch indexSearchApi error: '.$e->getMessage(), [
                 'keywords' => $keywords,
                 'limit' => $limit,
@@ -1173,7 +1173,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             return $result;
 
         } catch (ElasticsearchException $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch indexSearchTMA error: '.$e->getMessage(), [
                 'keywords' => $keywords,
                 'limit' => $limit,
@@ -1973,12 +1973,12 @@ class ElasticSearchDriver implements SearchDriverInterface
             return $searchResult; // @phpstan-ignore return.type
 
         } catch (ElasticsearchException $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch search error: '.$e->getMessage());
 
             return [];
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch search unexpected error: '.$e->getMessage());
 
             return [];
@@ -2270,7 +2270,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             return $result;
 
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch searchMovies error: '.$e->getMessage());
 
             return ['id' => [], 'data' => []];
@@ -2337,7 +2337,7 @@ class ElasticSearchDriver implements SearchDriverInterface
                 'data' => $data,
             ];
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch searchMoviesByFields error: '.$e->getMessage());
 
             return ['imdbids' => [], 'movieinfo_ids' => [], 'data' => []];
@@ -2422,7 +2422,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             }
 
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch searchMovieByExternalIds error: '.$e->getMessage(), [
                 'externalIds' => $externalIds,
             ]);
@@ -2656,7 +2656,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             return $result;
 
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch searchTvShows error: '.$e->getMessage());
 
             return ['id' => [], 'data' => []];
@@ -2741,7 +2741,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             }
 
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch searchTvShowByExternalIds error: '.$e->getMessage(), [
                 'externalIds' => $externalIds,
             ]);
@@ -2831,7 +2831,7 @@ class ElasticSearchDriver implements SearchDriverInterface
 
             return $resultIds; // @phpstan-ignore return.type
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch searchReleasesByMultipleExternalIds error: '.$e->getMessage(), [
                 'externalIdSets' => $externalIdSets,
             ]);
@@ -2916,7 +2916,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             return $resultIds; // @phpstan-ignore return.type
 
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch searchReleasesByCategory error: '.$e->getMessage(), [
                 'categoryIds' => $categoryIds,
             ]);
@@ -3003,7 +3003,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             return $resultIds;
 
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch searchReleasesWithCategoryFilter error: '.$e->getMessage(), [
                 'searchTerm' => $searchTerm,
                 'categoryIds' => $categoryIds,
@@ -3153,7 +3153,7 @@ class ElasticSearchDriver implements SearchDriverInterface
                     'has_more' => count($ids) === max(1, min($limit, self::MAX_RESULTS)) && ($total === 0 || count($ids) + $offset < $total),
                 ];
             } catch (\Throwable $e) {
-                $this->recordSearchFailure();
+                $this->recordSearchFailure($e);
                 Log::error('ElasticSearch searchReleasesFiltered error: '.$e->getMessage());
 
                 return ['ids' => [], 'total' => 0, 'fuzzy' => $useFuzzy, 'available' => false];
@@ -3546,7 +3546,7 @@ class ElasticSearchDriver implements SearchDriverInterface
 
             return ['id' => $ids, 'data' => $data];
         } catch (\Throwable $e) {
-            $this->recordSearchFailure();
+            $this->recordSearchFailure($e);
             Log::error('ElasticSearch searchSecondary error: '.$e->getMessage(), ['secondary' => $index->value]);
 
             return ['id' => [], 'data' => []];

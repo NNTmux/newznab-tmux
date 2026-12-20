@@ -6,6 +6,7 @@ namespace App\Exceptions;
 
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 /**
  * An API search failed in the search engine and there is no result to fall
@@ -15,9 +16,9 @@ final class SearchUnavailableException extends RuntimeException
 {
     public const int RETRY_AFTER_SECONDS = 30;
 
-    public function __construct(public readonly string $apiVersion)
+    public function __construct(public readonly string $apiVersion, ?Throwable $cause = null)
     {
-        parent::__construct('Search is temporarily unavailable, retry shortly');
+        parent::__construct('Search is temporarily unavailable, retry shortly', previous: $cause);
     }
 
     public function render(): Response

@@ -112,7 +112,7 @@ class ApiReleaseRowCache
             return $entry['rows'];
         }
 
-        throw new SearchUnavailableException($apiVersion);
+        throw new SearchUnavailableException($apiVersion, $failures->lastCause());
     }
 
     private function isEmptyResult(mixed $rows): bool

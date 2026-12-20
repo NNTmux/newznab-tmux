@@ -74,8 +74,9 @@ Schedule::call(function () {
     rescue(static fn (): int => app(TrendingRollupService::class)->rollUp());
     UserDownload::where('timestamp', '<', now()->subDay())->delete();
 })->name('cleanup-api-request-logs')->hourly()->withoutOverlapping();
-// Check tmux health and auto-restart if monitor pane is dead
-Schedule::command('tmux:health-check --auto-restart')->everyThirtyMinutes()->withoutOverlapping();
+// Check tmux health and auto-restart if monitor pane is dead. In the background, because the command
+// reports each failure under its own name and a foreground exit code would add a second, nameless report.
+Schedule::command('tmux:health-check --auto-restart')->everyThirtyMinutes()->withoutOverlapping()->runInBackground();
 Schedule::command('nntmux:check-service-health')->everyMinute()->withoutOverlapping();
 Schedule::command('nntmux:search-repair --limit=500')->everyMinute()->withoutOverlapping();
 // TV: retry episode lookups for shows whose episode wasn't available yet, and normalize

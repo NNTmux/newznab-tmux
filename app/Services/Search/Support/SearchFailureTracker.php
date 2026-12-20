@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Search\Support;
 
+use Throwable;
+
 /**
  * Counts search-engine query failures within the current request or job.
  *
@@ -15,13 +17,24 @@ final class SearchFailureTracker
 {
     private int $failures = 0;
 
-    public function record(): void
+    private ?Throwable $lastCause = null;
+
+    public function record(?Throwable $cause = null): void
     {
         $this->failures++;
+        $this->lastCause = $cause ?? $this->lastCause;
     }
 
     public function count(): int
     {
         return $this->failures;
+    }
+
+    /**
+     * The engine's own error for the most recent failure that had one.
+     */
+    public function lastCause(): ?Throwable
+    {
+        return $this->lastCause;
     }
 }

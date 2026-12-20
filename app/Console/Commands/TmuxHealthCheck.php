@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Enums\TmuxPaneRole;
+use App\Exceptions\TmuxHealthCheckFailed;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\Configuration\ProcessingRuntimeStateRepository;
 use App\Services\Tmux\TmuxCommand;
@@ -71,9 +72,7 @@ class TmuxHealthCheck extends Command
                     return $this->restartTmux();
                 }
 
-                $this->logHealthCheck('warning', 'session_missing_unrecovered');
-
-                return Command::FAILURE;
+                return $this->failWith('warning', 'session_missing_unrecovered');
             }
 
             if ($this->option('require-session')) {
@@ -103,9 +102,7 @@ class TmuxHealthCheck extends Command
                     return $this->restartMonitor();
                 }
 
-                $this->logHealthCheck('warning', 'monitor_dead_unrecovered');
-
-                return Command::FAILURE;
+                return $this->failWith('warning', 'monitor_dead_unrecovered');
             }
 
             if (! $quiet) {
@@ -115,10 +112,12 @@ class TmuxHealthCheck extends Command
             $heartbeat = (new TmuxPaneManager($this->sessionName))->heartbeatTime();
             $maximumAge = max(60, 6 * (int) config('tmux.monitor.delay', 10));
             if ($heartbeat !== null && time() - $heartbeat > $maximumAge) {
-                $this->logHealthCheck('warning', 'monitor_heartbeat_stale');
                 $this->warn('Monitor heartbeat is stale; its active pane was preserved.');
 
-                return Command::FAILURE;
+                return $this->failWith('warning', 'monitor_heartbeat_stale', [
+                    'heartbeat_age' => time() - $heartbeat,
+                    'maximum_age' => $maximumAge,
+                ]);
             }
 
             $this->logHealthCheck('info', 'healthy');
@@ -131,6 +130,7 @@ class TmuxHealthCheck extends Command
                 'message' => $e->getMessage(),
                 'trace' => $e->getTraceAsString(),
             ]);
+            report($e);
 
             return Command::FAILURE;
         }
@@ -156,10 +156,13 @@ class TmuxHealthCheck extends Command
     {
         $panes = new TmuxPaneManager($this->sessionName);
         $pane = $panes->paneForRole(TmuxPaneRole::Monitor, '0.0');
-        $successful = $panes->respawnPane($pane, TmuxCommand::monitor($this->sessionName));
-        $this->logHealthCheck($successful ? 'notice' : 'error', $successful ? 'monitor_restart_succeeded' : 'monitor_restart_failed');
+        if (! $panes->respawnPane($pane, TmuxCommand::monitor($this->sessionName))) {
+            return $this->failWith('error', 'monitor_restart_failed', ['tmux_error' => $panes->lastError()]);
+        }
 
-        return $successful ? Command::SUCCESS : Command::FAILURE;
+        $this->logHealthCheck('notice', 'monitor_restart_succeeded');
+
+        return Command::SUCCESS;
     }
 
     private function shouldBeRunning(): bool
@@ -179,15 +182,30 @@ class TmuxHealthCheck extends Command
             '--session' => $this->sessionName,
         ]);
 
-        if ($exitCode === Command::SUCCESS) {
-            $this->info("✅ Tmux session '{$this->sessionName}' restarted successfully.");
-            $this->logHealthCheck('notice', 'restart_succeeded', $exitCode);
-        } else {
+        if ($exitCode !== Command::SUCCESS) {
             $this->error("❌ Failed to restart tmux session '{$this->sessionName}'.");
-            $this->logHealthCheck('error', 'restart_failed', $exitCode);
+
+            return $this->failWith('error', 'restart_failed', exitCode: $exitCode);
         }
 
+        $this->info("✅ Tmux session '{$this->sessionName}' restarted successfully.");
+        $this->logHealthCheck('notice', 'restart_succeeded', $exitCode);
+
         return $exitCode;
+    }
+
+    /**
+     * Log a failing outcome and report it under its own name: the scheduler
+     * only ever sees the exit code.
+     *
+     * @param  array<string, mixed>  $details
+     */
+    private function failWith(string $level, string $outcome, array $details = [], ?int $exitCode = null): int
+    {
+        $this->logHealthCheck($level, $outcome, $exitCode);
+        report(new TmuxHealthCheckFailed($outcome, $this->sessionName, $details));
+
+        return $exitCode ?? Command::FAILURE;
     }
 
     private function logHealthCheck(string $level, string $outcome, ?int $exitCode = null): void

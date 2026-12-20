@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\SearchUnavailableException;
 use App\Http\Middleware\BlockAbusiveServices;
 use App\Http\Middleware\ClearanceMiddleware;
 use App\Http\Middleware\ContentSecurityPolicy;
@@ -18,6 +19,7 @@ use App\Http\Middleware\TrustProxies as AppTrustProxies;
 use App\Http\Middleware\ValidateHttpQueryInput;
 use App\Services\Monitoring\GrafanaJwtIssuer;
 use Illuminate\Auth\Middleware\EnsureEmailIsVerified;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -105,5 +107,9 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->dontFlash(['current-password', 'one_time_password', 'verify-code', 'token', 'api_token', 'apikey']);
+        // A search-engine blip fails every API search at once: one report a minute is enough.
+        $exceptions->throttle(static fn (Throwable $e): ?Limit => $e instanceof SearchUnavailableException
+            ? Limit::perMinute(1)
+            : null);
         Integration::handles($exceptions);
     })->create();

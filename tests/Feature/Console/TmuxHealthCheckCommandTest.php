@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature\Console;
 
 use App\Enums\ConfigurationDomain;
+use App\Exceptions\TmuxHealthCheckFailed;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Process\PendingProcess;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Process;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -174,10 +176,39 @@ class TmuxHealthCheckCommandTest extends TestCase
         Process::assertNotRan(fn (PendingProcess $process): bool => $this->isTmuxCommand($process, 'respawn-pane') || $this->isTmuxCommand($process, 'kill-session'));
     }
 
+    public function test_stale_heartbeat_is_reported_under_its_own_outcome(): void
+    {
+        Exceptions::fake();
+        ConfigurationTestBuilder::updateRuntime(['tmux_running' => true]);
+        $this->fakeExistingMonitor(dead: false, heartbeat: time() - 3600);
+
+        $this->artisan('tmux:health-check --auto-restart --session=custom-session')->assertExitCode(1);
+
+        Exceptions::assertReported(fn (TmuxHealthCheckFailed $e): bool => $e->outcome === 'monitor_heartbeat_stale'
+            && $e->context()['session'] === 'custom-session'
+            && $e->context()['heartbeat_age'] >= 3600);
+    }
+
+    public function test_failed_monitor_restart_is_reported_with_the_tmux_error(): void
+    {
+        Exceptions::fake();
+        ConfigurationTestBuilder::updateRuntime(['tmux_running' => true]);
+        $this->fakeExistingMonitor(dead: true, respawnError: 'respawn-pane: no space for new pane');
+
+        $this->artisan('tmux:health-check --auto-restart --session=custom-session')->assertExitCode(1);
+
+        Exceptions::assertReported(fn (TmuxHealthCheckFailed $e): bool => $e->outcome === 'monitor_restart_failed'
+            && str_contains((string) $e->context()['tmux_error'], 'no space for new pane'));
+    }
+
     public function test_session_probe_reports_missing_even_when_stopped(): void
     {
+        Exceptions::fake();
         $this->fakeMissingSession();
+
         $this->artisan('tmux:health-check --require-session --quiet --session=custom-session')->assertExitCode(1);
+
+        Exceptions::assertNothingReported();
     }
 
     #[DataProvider('stopConfirmationModes')]
@@ -261,10 +292,13 @@ class TmuxHealthCheckCommandTest extends TestCase
         Process::assertNotRan(fn (PendingProcess $process): bool => $this->isTmuxCommand($process, 'new-session'));
     }
 
-    private function fakeExistingMonitor(bool $dead, ?int $heartbeat = null): void
+    private function fakeExistingMonitor(bool $dead, ?int $heartbeat = null, ?string $respawnError = null): void
     {
-        Process::fake(function (PendingProcess $process) use ($dead, $heartbeat) {
+        Process::fake(function (PendingProcess $process) use ($dead, $heartbeat, $respawnError) {
             $command = $process->command;
+            if ($respawnError !== null && in_array('respawn-pane', $command, true)) {
+                return Process::result('', $respawnError, 1);
+            }
             if (in_array('#{session_id}', $command, true)) {
                 return Process::result('$3');
             }
