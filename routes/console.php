@@ -91,3 +91,4 @@ Schedule::command('nntmux:index-logs')->everyMinute()->withoutOverlapping()->run
 // Keep the admin dashboard snapshot (Cache::flexible) hot so admins never pay
 // the cold-cache cost when opening /admin/index.
 Schedule::command('admin:warm-dashboard')->everyFifteenMinutes()->withoutOverlapping();
+Schedule::command('admin:regenerate-api-tokens')->everyMinute()->withoutOverlapping(10)->runInBackground();

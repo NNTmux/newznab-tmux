@@ -4,6 +4,7 @@
 @php
     $editing = $user->exists;
     $currentRole = $roles->find($user->roles_id)?->name;
+    $manageable = $editing && auth()->id() !== $user->id && $currentRole !== 'Admin' && !$user->roles->contains('name', 'Admin');
     $backUrl = route('admin.user-list', $list);
 @endphp
 <div class="user-admin" x-data="adminUserEdit" data-zone="{{ config('app.timezone') }}">
@@ -45,8 +46,16 @@
                 @include('admin.users.partials.view-preferences')
             </form>
             @if($editing)
+                @if($manageable)
+                    <section class="user-panel">
+                        <h2><i class="fas fa-key" aria-hidden="true"></i> API token</h2>
+                        <p class="mb-3 text-fg-muted">Replace the token used by API clients, RSS feeds and NZB download links.</p>
+                        <x-admin.button tone="gray" data-id="{{ $user->id }}" data-username="{{ $user->username }}" @click="openSingleToken">Regenerate API token</x-admin.button>
+                        @include('admin.users.partials.api-tokens')
+                    </section>
+                @endif
                 @include('admin.users.partials.passkeys')
-                @if(auth()->id() !== $user->id && $currentRole !== 'Admin' && !$user->roles->contains('name', 'Admin'))
+                @if($manageable)
                     <form class="user-panel" method="post" action="{{ route('admin.user-delete', ['list'=>$list]) }}">
                         @csrf
                         <input type="hidden" name="id" value="{{ $user->id }}">

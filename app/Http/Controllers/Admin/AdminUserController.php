@@ -9,8 +9,10 @@ use App\Http\Controllers\BasePageController;
 use App\Http\Requests\Admin\AdminUserBulkRequest;
 use App\Http\Requests\Admin\AdminUserListRequest;
 use App\Http\Requests\Admin\AdminUserSaveRequest;
+use App\Models\ApiTokenRegeneration;
 use App\Models\Invitation;
 use App\Models\User;
+use App\Services\Admin\ApiTokenRegenerator;
 use App\Services\AdminDashboardSnapshotService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -44,6 +46,7 @@ class AdminUserController extends BasePageController
             'title' => $title, 'meta_title' => $title,
             'deleted' => $deleted, 'filters' => $filters, 'params' => $params,
             'userlist' => $users,
+            'tokenRun' => $deleted ? null : ApiTokenRegeneration::query()->latest('id')->first()?->progress(),
             'role_names' => Cache::remember('admin:user-list:role-names', 60,
                 fn () => Role::query()->orderBy('name')->pluck('name', 'id')->all()),
         ]));
@@ -147,10 +150,37 @@ class AdminUserController extends BasePageController
         return redirect()->route('admin.user-list', $this->listContext($request))->with('success', 'User saved successfully.');
     }
 
-    public function bulkAction(AdminUserBulkRequest $request): RedirectResponse
+    public function tokenStatus(Request $request): JsonResponse
+    {
+        return response()->json([
+            'run' => ApiTokenRegeneration::query()->latest('id')->first()?->progress(),
+            'eligible' => $request->boolean('preview') ? User::query()->manageableBy((int) Auth::id())->count() : null,
+        ]);
+    }
+
+    public function regenerateAllTokens(Request $request, ApiTokenRegenerator $regenerator): JsonResponse
+    {
+        $request->validate([
+            'confirmation' => ['required', 'string', 'in:REGENERATE ALL'],
+            'notify_users' => ['sometimes', 'boolean'],
+            'total' => ['required', 'integer', 'min:1'],
+            'user_ids' => ['prohibited'],
+            'id' => ['prohibited'],
+        ]);
+        $run = $regenerator->start((int) Auth::id(), $request->boolean('notify_users'), $request->integer('total'));
+
+        return response()->json(['run' => $run->progress()], 202);
+    }
+
+    public function bulkAction(AdminUserBulkRequest $request, ApiTokenRegenerator $regenerator): RedirectResponse|JsonResponse
     {
         $ids = $request->ids();
         $action = $request->validated('action');
+        if ($action === 'regenerate_api_tokens') {
+            $result = $regenerator->selected((int) Auth::id(), $ids, $request->boolean('notify_users'));
+
+            return response()->json($result);
+        }
         $query = User::query()->manageableBy((int) Auth::id())->whereKey($ids);
         if ($action !== 'delete') {
             $query->where('verified', false)->whereNull('email_verified_at');

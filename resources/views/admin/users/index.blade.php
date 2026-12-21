@@ -20,11 +20,17 @@
             @if($deleted)
                 <x-admin.button :href="route('admin.user-list')" tone="gray" icon="fas fa-arrow-left">All users</x-admin.button>
             @else
+                @if($status !== 'deleted')
+                    <x-admin.button tone="gray" icon="fas fa-key" @click="previewAllTokens" x-bind:disabled="tokenRunActive">Regenerate all API tokens</x-admin.button>
+                @endif
                 <x-admin.button :href="route('admin.deleted.users.index')" tone="gray" icon="fas fa-trash-can">Manage deleted</x-admin.button>
                 <x-admin.button :href="route('admin.user-edit', ['action'=>'add', 'list'=>$context])" icon="fas fa-plus">Add user</x-admin.button>
             @endif
         </x-slot:actions>
     </x-admin.page-header>
+    @if(!$deleted && $status !== 'deleted')
+        @include('admin.users.partials.api-tokens')
+    @endif
     @if($errors->any())
         <p role="alert" class="mb-3 text-danger-600">{{ $errors->first() }}</p>
     @endif
@@ -118,6 +124,9 @@
                         <option value="restore">Restore</option>
                         <option value="delete" data-permanent>Delete permanently</option>
                     @else
+                        @if($status !== 'deleted')
+                            <option value="regenerate_api_tokens">Regenerate API tokens</option>
+                        @endif
                         <option value="verify">Mark verified</option>
                         <option value="resend_verification">Resend verification</option>
                         <option value="delete">Move to deleted</option>
@@ -199,6 +208,7 @@
                                             <button form="user-single" formaction="{{ route('admin.resend-verification') }}" value="{{ $id }}">Resend verification</button>
                                         @endunless
                                         @unless($protected)
+                                            <button type="button" data-id="{{ $id }}" data-username="{{ $member->username }}" @click="openSingleToken">Regenerate API token</button>
                                             <button form="user-single" formaction="{{ route('admin.user-delete') }}" value="{{ $id }}" data-danger>Move to deleted</button>
                                         @endunless
                                     </div>

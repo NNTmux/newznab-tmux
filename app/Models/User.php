@@ -1871,11 +1871,16 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
      */
     public static function updateRssKey(int $uid): int
     {
-        self::find($uid)?->update([
-            'api_token' => md5(Str::random(60)),
-        ]);
+        self::find($uid)?->regenerateApiToken();
 
         return SignupError::SUCCESS->value;
+    }
+
+    public function regenerateApiToken(): bool
+    {
+        $this->api_token = bin2hex(random_bytes(16));
+
+        return $this->save();
     }
 
     /**

@@ -5,17 +5,28 @@ declare(strict_types=1);
 namespace Tests\Feature\Admin;
 
 use App\Http\Middleware\Google2FAMiddleware;
+use App\Models\ApiTokenRegeneration;
 use App\Models\User;
+use App\Notifications\ApiTokenRegenerated;
 use App\Notifications\VerifyEmailBranded;
+use App\Services\Admin\ApiTokenRegenerator;
+use App\Services\Api\ApiUserResolver;
 use App\Services\Gdpr\GdprErasureService;
+use Illuminate\Contracts\Notifications\Dispatcher;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Mockery;
+use Psr\Log\LoggerInterface;
+use RuntimeException;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\Support\CreatesContentTable;
@@ -111,6 +122,220 @@ class AdminUserControllerTest extends TestCase
         $verifiedResponse->assertOk();
         $verifiedResponse->assertSee($verifiedUser->username);
         $verifiedResponse->assertDontSee($unverifiedUser->username);
+    }
+
+    public function test_single_token_regeneration_revokes_cached_credentials_without_touching_account_activity(): void
+    {
+        $admin = $this->createUserWithRole('Admin', false);
+        $member = $this->createUserWithRole('User', true);
+        User::whereKey($member->id)->update(['updated_at' => now()->subYear()]);
+        $before = $member->refresh()->getAttributes();
+        Notification::fake();
+        $audit = Mockery::spy(LoggerInterface::class);
+        Log::partialMock()->shouldReceive('channel')->with('admin')->andReturn($audit);
+        $resolver = new ApiUserResolver;
+        $old = $member->api_token;
+        $this->assertSame($member->id, $resolver->v1($old)?->id);
+        $this->assertSame($member->id, $resolver->v2($old)?->id);
+        // Simulate entries cached before migration from a case-insensitive token lookup.
+        $alias = strtoupper($old).' ';
+        foreach (ApiUserResolver::cacheKeys($alias) as $key) {
+            Cache::put($key, $member, 300);
+        }
+
+        $this->actingAs($admin)->get(route('admin.user-edit', ['id' => $member->id]))
+            ->assertOk()->assertSee('Regenerate API token')->assertDontSee($old);
+        $response = $this->postJson(route('admin.user-list.bulk'), [
+            'action' => 'regenerate_api_tokens', 'user_ids' => [$member->id], 'confirmed' => true,
+        ]);
+        $new = $member->refresh()->api_token;
+        $response->assertOk()->assertExactJson(['regenerated' => 1, 'skipped' => 0, 'failed' => 0, 'notice_failures' => 0]);
+        $this->assertNotSame($old, $new);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $new);
+        $audit->shouldHaveReceived('notice')->once()->withArgs(
+            static fn (string $message, array $context): bool => $context['admin_user_id'] === $admin->id
+                && $context['target_user_ids'] === [$member->id] && ! $context['notify_users']
+                && ! str_contains($message.json_encode($context), $old)
+                && ! str_contains($message.json_encode($context), $new)
+        );
+        $this->assertSame(array_replace($before, ['api_token' => $new]), $member->getAttributes());
+        $this->assertNull($resolver->v1($old));
+        $this->assertNull($resolver->v2($old));
+        $this->assertNull($resolver->v1($alias));
+        $this->assertNull($resolver->v2($alias));
+        $this->assertSame($member->id, $resolver->v1($new)?->id);
+        $this->assertSame($member->id, $resolver->v2($new)?->id);
+        User::updateRssKey($member->id);
+        $this->assertNull($resolver->v1($new));
+        $this->assertNull($resolver->v2($new));
+        Notification::assertNothingSent();
+    }
+
+    public function test_selected_token_regeneration_skips_protected_accounts_and_can_notify_changed_users(): void
+    {
+        $admin = $this->createUserWithRole('Admin', false);
+        $other = $this->createUserWithRole('Admin', false);
+        $secondary = $this->createUserWithRole('User', true);
+        $secondary->assignRole('Admin');
+        $deleted = $this->createUserWithRole('User', true);
+        $deleted->delete();
+        $sharing = $this->createUserWithRole('User', true);
+        $sharing->update(['email' => 'sharing@nZEDb.com']);
+        $untouched = $this->createUserWithRole('User', true);
+        $pending = $this->createUserWithRole('User', true);
+        $pending->update(['verified' => false, 'email_verified_at' => null]);
+        $disabled = $this->createUserWithRole('Disabled', false);
+        Notification::fake();
+        $this->actingAs($admin)->get(route('admin.user-edit', ['id' => $secondary->id]))->assertDontSee('Regenerate API token');
+        $this->get(route('admin.deleted.users.index'))->assertDontSee('Regenerate API token');
+        $this->postJson(route('admin.user-list.bulk'), [
+            'action' => 'regenerate_api_tokens', 'notify_users' => 1, 'confirmed' => 1,
+            'user_ids' => [$admin->id, $other->id, $secondary->id, $deleted->id, $sharing->id, $pending->id, $disabled->id, $disabled->id],
+        ])->assertOk()->assertJson(['regenerated' => 2, 'skipped' => 5]);
+        foreach ([$admin, $other, $secondary, $deleted, $sharing, $untouched] as $excluded) {
+            $this->assertDatabaseHas('users', ['id' => $excluded->id, 'api_token' => $excluded->api_token]);
+            Notification::assertNothingSentTo($excluded);
+        }
+        foreach ([$disabled, $pending] as $changed) {
+            $new = $changed->fresh()->api_token;
+            $this->assertNotSame($changed->api_token, $new);
+            Notification::assertSentToTimes($changed, ApiTokenRegenerated::class, 1);
+            $mail = (string) (new ApiTokenRegenerated)->toMail($changed)->render();
+            $this->assertStringContainsString(route('profile'), $mail);
+            $this->assertStringNotContainsString($new, $mail);
+            $this->assertStringNotContainsString($changed->api_token, $mail);
+        }
+        $this->assertNotSame($disabled->fresh()->api_token, $pending->fresh()->api_token);
+        $this->assertFalse($pending->fresh()->hasVerifiedEmail());
+    }
+
+    public function test_token_actions_require_admin_access(): void
+    {
+        $member = $this->createUserWithRole('User', true);
+        $selected = ['action' => 'regenerate_api_tokens', 'user_ids' => [$member->id]];
+        $all = ['confirmation' => 'REGENERATE ALL', 'total' => 1];
+        $this->actingAs($member)->postJson(route('admin.user-list.bulk'), $selected + ['confirmed' => 1])->assertForbidden();
+        $this->postJson(route('admin.user-tokens.all'), $all)->assertForbidden();
+        $this->getJson(route('admin.user-tokens.status'))->assertForbidden();
+        $this->assertDatabaseCount('api_token_regenerations', 0);
+        $this->assertDatabaseHas('users', ['id' => $member->id, 'api_token' => $member->api_token]);
+    }
+
+    public function test_token_actions_require_explicit_confirmation(): void
+    {
+        $admin = $this->createUserWithRole('Admin', false);
+        $member = $this->createUserWithRole('User', true);
+        $selected = ['action' => 'regenerate_api_tokens', 'user_ids' => [$member->id]];
+        $all = ['confirmation' => 'REGENERATE ALL', 'total' => 1];
+        $this->actingAs($admin)->postJson(route('admin.user-list.bulk'), $selected)->assertJsonValidationErrors('confirmed');
+        $this->postJson(route('admin.deleted.users.bulk'), $selected + ['confirmed' => 1])->assertJsonValidationErrors('action');
+        $this->postJson(route('admin.user-tokens.all'), ['confirmation' => 'yes', 'total' => 1])->assertJsonValidationErrors('confirmation');
+        $this->postJson(route('admin.user-tokens.all'), ['total' => 2] + $all)->assertJsonValidationErrors('total');
+        $this->postJson(route('admin.user-tokens.all'), ['notify_users' => 'yes'] + $all)->assertJsonValidationErrors('notify_users');
+        $this->assertDatabaseCount('api_token_regenerations', 0);
+        $this->assertDatabaseHas('users', ['id' => $member->id, 'api_token' => $member->api_token]);
+    }
+
+    public function test_site_wide_run_resumes_at_its_cursor_and_rechecks_eligibility_before_saving(): void
+    {
+        $admin = $this->createUserWithRole('Admin', false);
+        $member = $this->createUserWithRole('User', true);
+        $rows = [];
+        for ($i = 0; $i < 100; $i++) {
+            $rows[] = ['username' => "member$i", 'email' => "member$i@example.test", 'password' => 'unused',
+                'roles_id' => $member->roles_id, 'api_token' => "old-$i"];
+        }
+        DB::table('users')->insert($rows);
+        $promoted = $this->createUserWithRole('User', true);
+        Notification::fake();
+        $this->actingAs($admin)->getJson(route('admin.user-tokens.status', ['preview' => 1, 'q' => 'missing']))
+            ->assertJsonPath('eligible', 102);
+        $all = ['confirmation' => 'REGENERATE ALL', 'total' => 102, 'notify_users' => true];
+        $this->postJson(route('admin.user-tokens.all'), $all)->assertAccepted()->assertJsonPath('run.active', true);
+        $this->postJson(route('admin.user-tokens.all'), $all)->assertJsonValidationErrors('confirmation');
+        $this->assertDatabaseCount('api_token_regenerations', 1);
+        $this->assertDatabaseHas('users', ['id' => $member->id, 'api_token' => $member->api_token]);
+        $newcomer = $this->createUserWithRole('User', true);
+        $run = ApiTokenRegeneration::firstOrFail();
+        $this->assertTrue(app(ApiTokenRegenerator::class)->processBatch($run->id));
+        $this->assertSame(100, $run->refresh()->regenerated);
+        $firstToken = $member->fresh()->api_token;
+        $this->assertNotSame($member->api_token, $firstToken);
+        $promoted->assignRole('Admin');
+        $this->artisan('admin:regenerate-api-tokens')->assertSuccessful();
+        $this->artisan('admin:regenerate-api-tokens')->assertSuccessful();
+        $this->getJson(route('admin.user-tokens.status'))->assertJson(['run' => [
+            'active' => false, 'regenerated' => 101, 'skipped' => 1, 'failed' => 0,
+        ]]);
+        $this->assertSame($firstToken, $member->fresh()->api_token);
+        foreach ([$admin, $promoted, $newcomer] as $excluded) {
+            $this->assertDatabaseHas('users', ['id' => $excluded->id, 'api_token' => $excluded->api_token]);
+        }
+        Notification::assertSentTimes(ApiTokenRegenerated::class, 101);
+        $this->postJson(route('admin.user-tokens.all'), $all)->assertAccepted();
+    }
+
+    public function test_interrupted_batch_rolls_back_tokens_and_cursor_before_retry(): void
+    {
+        $admin = $this->createUserWithRole('Admin', false);
+        $first = $this->createUserWithRole('User', true);
+        $second = $this->createUserWithRole('User', true);
+        Notification::fake();
+        $this->actingAs($admin)->postJson(route('admin.user-tokens.all'), [
+            'confirmation' => 'REGENERATE ALL', 'total' => 2,
+        ])->assertAccepted();
+        $interrupt = true;
+        User::updating(function (User $user) use ($second, &$interrupt): void {
+            if ($interrupt && $user->id === $second->id) {
+                throw new RuntimeException('Temporary interruption');
+            }
+        });
+        $this->artisan('admin:regenerate-api-tokens')->assertFailed();
+        $this->assertDatabaseHas('api_token_regenerations', ['retrying' => true, 'last_user_id' => 0, 'regenerated' => 0]);
+        $this->assertSame($first->api_token, $first->fresh()->api_token);
+        $interrupt = false;
+        $this->artisan('admin:regenerate-api-tokens')->assertSuccessful();
+        $this->assertDatabaseHas('api_token_regenerations', ['retrying' => false, 'active' => null, 'regenerated' => 2]);
+        $this->assertNotSame($first->api_token, $first->fresh()->api_token);
+        $this->assertNotSame($second->api_token, $second->fresh()->api_token);
+        Notification::assertNothingSent();
+    }
+
+    public function test_failed_selected_write_does_not_expose_query_bindings_or_dispatch_mail(): void
+    {
+        $admin = $this->createUserWithRole('Admin', false);
+        $member = $this->createUserWithRole('User', true);
+        Notification::fake();
+        $audit = Mockery::spy(LoggerInterface::class);
+        Log::partialMock()->shouldReceive('channel')->with('admin')->andReturn($audit);
+        User::updating(static function (): void {
+            throw new QueryException('sqlite', 'update users set api_token = ?', ['private-binding'], new RuntimeException);
+        });
+
+        $this->actingAs($admin)->postJson(route('admin.user-list.bulk'), [
+            'action' => 'regenerate_api_tokens', 'user_ids' => [$member->id], 'notify_users' => 1, 'confirmed' => 1,
+        ])->assertJsonValidationErrors('user_ids')->assertDontSee('private-binding');
+        $audit->shouldHaveReceived('error')->once()->withArgs(
+            static fn (string $message, array $context): bool => ! str_contains($message.json_encode($context), 'private-binding')
+        );
+        $this->assertSame($member->api_token, $member->fresh()->api_token);
+        Notification::assertNothingSent();
+    }
+
+    public function test_email_failure_never_replays_a_site_wide_token_change(): void
+    {
+        $admin = $this->createUserWithRole('Admin', false);
+        $member = $this->createUserWithRole('User', true);
+        $this->mock(Dispatcher::class)->shouldReceive('send')->once()->andThrow(new RuntimeException('Mail unavailable'));
+        $this->actingAs($admin)->postJson(route('admin.user-tokens.all'), [
+            'confirmation' => 'REGENERATE ALL', 'total' => 1, 'notify_users' => 1,
+        ])->assertAccepted();
+        $this->artisan('admin:regenerate-api-tokens')->assertSuccessful();
+        $this->assertDatabaseHas('api_token_regenerations', ['regenerated' => 1, 'notice_failures' => 1, 'active' => null]);
+        $updated = $member->fresh()->api_token;
+        $this->assertNotSame($member->api_token, $updated);
+        $this->artisan('admin:regenerate-api-tokens')->assertSuccessful();
+        $this->assertSame($updated, $member->fresh()->api_token);
     }
 
     public function test_admin_can_bulk_soft_delete_selected_users(): void
@@ -409,6 +634,7 @@ class AdminUserControllerTest extends TestCase
 
     private function createSchema(): void
     {
+        (require database_path('migrations/2026_12_21_082600_create_api_token_regenerations_table.php'))->up();
 
         Schema::create('roles', function (Blueprint $table): void {
             $table->increments('id');

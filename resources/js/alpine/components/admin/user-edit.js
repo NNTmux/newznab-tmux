@@ -1,4 +1,5 @@
 import Alpine from '@alpinejs/csp';
+import { tokenActions } from './user-tokens.js';
 
 // datetime-local represents wall time in the application zone, independent of the browser zone.
 function localTime(zone) {
@@ -9,6 +10,7 @@ function localTime(zone) {
 }
 
 Alpine.data('adminUserEdit', () => ({
+    ...tokenActions(),
     passwordLabel: 'Show',
     editedInvites: false,
     changing: false,

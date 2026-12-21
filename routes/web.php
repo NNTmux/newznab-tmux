@@ -284,6 +284,8 @@ Route::middleware(['role:Admin', '2fa'])->prefix('admin')->group(function () {
     Route::delete('category-delete', [AdminCategoryController::class, 'destroy'])->name('admin.category-delete');
     Route::get('user-list', [AdminUserController::class, 'index'])->name('admin.user-list');
     Route::post('user-list/bulk', [AdminUserController::class, 'bulkAction'])->name('admin.user-list.bulk');
+    Route::get('user-list/api-tokens', [AdminUserController::class, 'tokenStatus'])->name('admin.user-tokens.status');
+    Route::post('user-list/api-tokens/all', [AdminUserController::class, 'regenerateAllTokens'])->name('admin.user-tokens.all');
     Route::get('user-edit', [AdminUserController::class, 'edit'])->name('admin.user-edit');
     Route::post('user-edit', [AdminUserController::class, 'save']);
     Route::get('user-list/{id}/country', [AdminUserController::class, 'country'])->whereNumber('id')->name('admin.user-country');

@@ -1,6 +1,8 @@
 import Alpine from '@alpinejs/csp';
+import { tokenActions } from './user-tokens.js';
 
 Alpine.data('adminUserList', () => ({
+    ...tokenActions(),
     selected: 0,
     eligible: 0,
     skipped: '',
@@ -9,7 +11,10 @@ Alpine.data('adminUserList', () => ({
         this.$root.addEventListener('change', event => {
             if (event.target.name === 'user_ids[]') this.updateSelection();
         });
-        this.$nextTick(() => this.updateSelection());
+        this.$nextTick(() => {
+            this.updateSelection();
+            this.initTokens();
+        });
     },
 
     applyFilters(event) {
@@ -37,7 +42,7 @@ Alpine.data('adminUserList', () => ({
         all.indeterminate = checked.length > 0 && !all.checked;
         this.eligible = checked.filter(box => {
             if (action === 'restore') return true;
-            if (action === 'delete') return !box.hasAttribute('data-protected');
+            if (action === 'delete' || action === 'regenerate_api_tokens') return !box.hasAttribute('data-protected');
             return box.hasAttribute('data-unverified');
         }).length;
         const skips = checked.length - this.eligible;
@@ -48,6 +53,10 @@ Alpine.data('adminUserList', () => ({
         const form = event.target;
         const option = form.elements.namedItem('action').selectedOptions[0];
         if (!this.eligible || !option.value) return;
+        if (option.value === 'regenerate_api_tokens') {
+            this.openSelectedTokens(this.boxes().filter(box => box.checked).map(box => box.value));
+            return;
+        }
         window.showConfirm({
             title: option.text,
             message: option.text + ' for ' + this.eligible + (this.eligible === 1 ? ' selected account?' : ' selected accounts?'),

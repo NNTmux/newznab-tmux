@@ -18,12 +18,14 @@ class AdminUserBulkRequest extends FormRequest
     /** @return array<string, list<string>> */
     public function rules(): array
     {
-        $actions = $this->routeIs('admin.deleted.users.bulk') ? 'restore,delete' : 'delete,verify,resend_verification';
+        $actions = $this->routeIs('admin.deleted.users.bulk') ? 'restore,delete' : 'delete,verify,resend_verification,regenerate_api_tokens';
 
         return [
             'action' => ['required', 'string', 'in:'.$actions],
             'user_ids' => ['bail', 'required', 'array', 'list', 'min:1', 'max:100'],
             'user_ids.*' => ['integer', 'min:1'],
+            'confirmed' => ['accepted_if:action,regenerate_api_tokens'],
+            'notify_users' => ['sometimes', 'boolean'],
         ];
     }
 

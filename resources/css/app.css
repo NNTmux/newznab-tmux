@@ -1942,6 +1942,8 @@ mark {
 .user-admin :is(label, dt) { @apply font-medium; }
 .user-admin :is(label input:not([type=checkbox]), label select, textarea) { @apply mt-1 block; }
 .user-admin input[type=checkbox] { @apply size-4 shrink-0 cursor-pointer disabled:cursor-default disabled:opacity-40; }
+/* The dark theme sets input text to white, which also sets the default checkmark background. */
+.user-admin input[type=checkbox]:is(:checked, :indeterminate) { @apply border-transparent bg-accent; }
 .user-admin :is(a, button, summary, select, input, textarea):focus-visible {
     @apply outline-2 outline-offset-2 outline-primary-500;
 }
@@ -1958,7 +1960,7 @@ mark {
 .user-bulk {
     @apply rounded-t-2xl border border-line bg-surface p-3;
 }
-.user-admin .user-bulk select { @apply w-auto max-w-full; }
+.user-admin .user-bulk select { @apply w-auto max-w-full pr-10; }
 .user-table {
     @apply w-full table-fixed border-collapse border border-line bg-surface text-left tabular-nums;
 }

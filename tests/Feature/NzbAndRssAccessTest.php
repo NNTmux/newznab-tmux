@@ -11,6 +11,7 @@ use App\Jobs\UpdateUserApiAccess;
 use App\Models\PasswordSecurity;
 use App\Models\TrustedDevice;
 use App\Models\User;
+use App\Services\Admin\ApiTokenRegenerator;
 use App\Support\Google2FAAuthenticator;
 use App\View\Composers\GlobalDataComposer;
 use Illuminate\Contracts\Console\Kernel;
@@ -291,6 +292,19 @@ class NzbAndRssAccessTest extends TestCase
         ]);
         $response->assertDontSee('name="login"', false);
         $response->assertDontSee('<title>Login', false);
+    }
+
+    public function test_regeneration_rejects_the_cached_token_on_rss_and_nzb_downloads(): void
+    {
+        $id = $this->rssUser('prior-rss-token');
+        $this->fakeRssFeed();
+        $this->get('/rss/full-feed?api_token=prior-rss-token')->assertOk();
+        app(ApiTokenRegenerator::class)->selected(999, [$id], false);
+        $this->get('/rss/full-feed?api_token=prior-rss-token')->assertUnauthorized();
+        $this->get('/getnzb?r=prior-rss-token&id=test-guid')->assertUnauthorized();
+        // The observer also evicted the cached exclusions supplied by rssUser().
+        Cache::put(User::categoryExclusionCacheKey($id), [], 300);
+        $this->get('/rss/full-feed?api_token='.User::findOrFail($id)->api_token)->assertOk();
     }
 
     public function test_authenticated_rss_feed_returns_output_response_body(): void
