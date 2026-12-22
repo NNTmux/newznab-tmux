@@ -2,32 +2,25 @@
 
 declare(strict_types=1);
 
-use Rector\CodeQuality\Rector\Class_\InlineConstructorDefaultToPropertyRector;
 use Rector\Config\RectorConfig;
-use Rector\Set\ValueObject\SetList;
+use Rector\ValueObject\PhpVersion;
 use RectorLaravel\Set\LaravelSetList;
 
-return static function (RectorConfig $rectorConfig): void {
-    $rectorConfig->paths([
-        __DIR__.'/Blacklight',
+return RectorConfig::configure()
+    ->withPaths([
         __DIR__.'/app',
-        __DIR__.'/bootstrap',
-        __DIR__.'/cli',
+        __DIR__.'/bootstrap/app.php',
+        __DIR__.'/bootstrap/providers.php',
         __DIR__.'/config',
-        __DIR__.'/misc',
-        __DIR__.'/public',
-        __DIR__.'/resources',
+        __DIR__.'/database/factories',
+        __DIR__.'/database/seeders',
+        __DIR__.'/database/support',
+        __DIR__.'/public/index.php',
         __DIR__.'/routes',
         __DIR__.'/tests',
-    ]);
-
-    // register a single rule
-    // $rectorConfig->rule(InlineConstructorDefaultToPropertyRector::class);
-
-    // define sets of rules
-    $rectorConfig->sets([
-        LaravelSetList::LARAVEL_130,
-        SetList::PHP_84,
-        SetList::CODE_QUALITY,
-    ]);
-};
+    ])
+    // CI and the locked NNTP client require PHP 8.5 even though composer.json allows 8.4.
+    ->withPhpVersion(PhpVersion::PHP_85)
+    ->withPhpSets(php85: true)
+    ->withSets([LaravelSetList::LARAVEL_130])
+    ->withPreparedSets(codeQuality: true);
