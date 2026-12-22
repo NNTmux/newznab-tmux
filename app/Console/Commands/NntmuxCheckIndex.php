@@ -10,7 +10,7 @@ use App\Services\Search\Support\ManticoreClientFactory;
 use Elastic\Elasticsearch\Client as ElasticsearchClient;
 use Exception;
 use GuzzleHttp\Client;
-use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Exception\ResponseException;
 use Illuminate\Console\Command;
 
 class NntmuxCheckIndex extends Command
@@ -264,7 +264,7 @@ class NntmuxCheckIndex extends Command
 
         } catch (Exception $e) {
             $this->error("Error checking ManticoreSearch table: {$e->getMessage()}");
-            if ($e instanceof RequestException && $e->hasResponse()) {
+            if ($e instanceof ResponseException) {
                 $this->error('Response body: '.$e->getResponse()->getBody());
             }
         }
