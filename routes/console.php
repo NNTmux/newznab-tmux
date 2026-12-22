@@ -62,10 +62,10 @@ if (config('nntmux.purge_inactive_users') === true) {
     Schedule::job(new PurgeDeletedAccounts)->daily();
 }
 
-if (config('nntmux.nzb_import_folder') !== null) {
-    Schedule::command('nntmux:import-nzbs --folder='.config('nntmux.nzb_import_folder').' --delete --filename')->everyFiveMinutes()->withoutOverlapping();
+if (filled(config('nntmux.nzb_import_folder'))) {
+    Schedule::command('nntmux:import-nzbs', ['--folder' => config('nntmux.nzb_import_folder'), '--delete', '--filename'])->everyFiveMinutes()->withoutOverlapping();
     // Import NFO files from the same folder (offset 2 min after NZB import)
-    Schedule::command('nntmux:import-nfos --folder='.config('nntmux.nzb_import_folder').' --delete --delete-failed')->cron('2-59/5 * * * *')->withoutOverlapping();
+    Schedule::command('nntmux:import-nfos', ['--folder' => config('nntmux.nzb_import_folder'), '--delete', '--delete-failed'])->cron('2-59/5 * * * *')->withoutOverlapping();
 }
 // Cleanup old API requests and download logs (older than 1 day) - deferred from inline API calls.
 // The trending roll-up reads the download log, so it runs first; if it fails the log is still pruned.

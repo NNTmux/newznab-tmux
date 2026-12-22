@@ -346,6 +346,21 @@ class NfoService
      */
     public function isNFO(bool|string &$possibleNFO, string $guid): bool
     {
+        try {
+            return $this->validateNfoForImport($possibleNFO, $guid);
+        } catch (Throwable $e) {
+            Log::error("Error processing potential NFO for GUID {$guid}: ".$e->getMessage());
+
+            return false;
+        }
+    }
+
+    /**
+     * Importers must distinguish an invalid file from a failed inspection
+     * before applying --delete-failed.
+     */
+    public function validateNfoForImport(bool|string $possibleNFO, string $guid): bool
+    {
         if ($possibleNFO === false || $possibleNFO === '') {
             return false;
         }
@@ -372,7 +387,9 @@ class NfoService
 
         try {
             // File/GetId3 work with files, so save to disk.
-            File::put($tmpPath, $possibleNFO);
+            if (File::put($tmpPath, $possibleNFO) !== $size) {
+                throw new \RuntimeException('Incomplete temporary NFO write');
+            }
 
             // Use 'file' command via fileInfo if available
             $result = fileInfo($tmpPath);
@@ -415,9 +432,6 @@ class NfoService
             // Final content-based validation
             $isNfo = $this->validateNfoContent($possibleNFO);
 
-        } catch (Throwable $e) {
-            Log::error("Error processing potential NFO for GUID {$guid}: ".$e->getMessage());
-            $isNfo = false;
         } finally {
             // Ensure temporary file is always deleted
             if (File::exists($tmpPath)) {

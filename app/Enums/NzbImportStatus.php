@@ -17,5 +17,17 @@ enum NzbImportStatus: string
 
     case NoGroup = 'nogroup';
 
+    case Invalid = 'invalid';
+
     case Failed = 'failed';
+
+    public function shouldDeletePayload(bool $delete, bool $deleteFailed): bool
+    {
+        return match ($this) {
+            self::Inserted => $delete,
+            self::Duplicate, self::Blacklisted, self::NoGroup => $delete || $deleteFailed,
+            self::Invalid => $deleteFailed,
+            self::Failed => false,
+        };
+    }
 }

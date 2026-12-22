@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Fixtures\NzbUpload;
 use Tests\TestCase;
 
 final class NzbImportServiceTest extends TestCase
@@ -58,6 +59,7 @@ final class NzbImportServiceTest extends TestCase
 
         config([
             'database.default' => 'sqlite',
+            'nntmux.echocli' => false,
             'database.connections.sqlite.database' => $this->databasePath,
             'app.key' => 'base64:'.base64_encode(random_bytes(32)),
         ]);
@@ -140,7 +142,8 @@ final class NzbImportServiceTest extends TestCase
         $this->assertFileDoesNotExist($duplicateFile);
         $this->assertFileDoesNotExist($blacklistedFile);
         $this->assertFileDoesNotExist($noGroupFile);
-        $this->assertFileDoesNotExist($failedFile);
+        $this->assertFileExists($failedFile);
+        unlink($failedFile);
     }
 
     public function test_begin_import_deletes_duplicate_blacklisted_and_no_group_files_when_delete_is_enabled(): void
@@ -291,6 +294,44 @@ final class NzbImportServiceTest extends TestCase
         $this->assertNull($this->resolveNzbCategory('<meta type="password">secret</meta>'));
     }
 
+    public function test_cli_bounds_decompressed_gzip_and_rejects_empty_nzbs_before_scanning(): void
+    {
+        $service = new class extends NzbImportService
+        {
+            protected function getAllGroups(): bool
+            {
+                return true;
+            }
+
+            protected function scanNZBFile(mixed &$nzbXML, mixed $nzbFileName = '', mixed $source = ''): NzbImportStatus
+            {
+                return NzbImportStatus::Duplicate;
+            }
+        };
+        $prefix = sys_get_temp_dir().'/nntmux-import-'.bin2hex(random_bytes(6));
+        $gzip = $prefix.'.nzb.gz';
+        $empty = $prefix.'.nzb';
+        file_put_contents($gzip, gzencode(NzbUpload::XML));
+        file_put_contents($empty, '<nzb/>');
+        $results = [];
+        $capture = static function (array $result) use (&$results): void {
+            $results[] = $result['status'];
+        };
+
+        try {
+            config(['nntmux.nzb_max_bytes' => strlen(NzbUpload::XML) - 1]);
+            self::assertFalse($service->beginImport([$gzip, $empty], resultCallback: $capture));
+            self::assertSame([NzbImportStatus::Invalid, NzbImportStatus::Invalid], $results);
+            self::assertFileExists($gzip);
+            config(['nntmux.nzb_max_bytes' => strlen(NzbUpload::XML)]);
+            self::assertTrue($service->beginImport([$gzip], resultCallback: $capture));
+            self::assertSame(NzbImportStatus::Duplicate, $results[2]);
+        } finally {
+            unlink($gzip);
+            unlink($empty);
+        }
+    }
+
     public function test_compressed_nzb_write_returns_false_for_an_unwritable_destination(): void
     {
         $service = new class(['Browser' => true]) extends NzbImportService
@@ -310,7 +351,7 @@ final class NzbImportServiceTest extends TestCase
     private function makeNzbFile(string $suffix): string
     {
         $path = sys_get_temp_dir().'/'.$suffix.'-'.bin2hex(random_bytes(5)).'.nzb';
-        file_put_contents($path, '<nzb></nzb>');
+        file_put_contents($path, NzbUpload::XML);
 
         return $path;
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Models\Country as CountryModel;
 use App\Models\Release;
+use App\Services\Nzb\NzbPayloadValidator;
 use App\Services\Nzb\NzbService;
 use GuzzleHttp\Client;
 use GuzzleHttp\Cookie\CookieJar;
@@ -1121,29 +1122,7 @@ if (! function_exists('isValidNewznabNzb')) {
      */
     function isValidNewznabNzb(string $content): bool
     {
-        // Check if content starts with valid XML declaration and contains NZB namespace
-        if (empty($content)) {
-            return false;
-        }
-
-        // Try to load as XML
-        libxml_use_internal_errors(true);
-        $xml = @simplexml_load_string($content);
-
-        if ($xml === false) {
-            libxml_clear_errors();
-
-            return false;
-        }
-
-        // Check for NZB namespace or nzb root element
-        $namespaces = $xml->getNamespaces(true);
-        $hasNzbNamespace = isset($namespaces['']) && str_contains($namespaces[''], 'nzb');
-        $isNzbRoot = strtolower($xml->getName()) === 'nzb';
-
-        libxml_clear_errors();
-
-        return $hasNzbNamespace || $isNzbRoot;
+        return NzbPayloadValidator::parse($content) !== false;
     }
 }
 

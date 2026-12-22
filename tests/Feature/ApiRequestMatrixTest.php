@@ -9,7 +9,9 @@ use App\Http\Controllers\Api\ApiController;
 use App\Http\Controllers\Api\ApiV2Controller;
 use App\Models\Category;
 use App\Services\Api\ApiUsageService;
+use App\Services\Nzb\NzbImportService;
 use App\Services\Nzb\NzbService;
+use App\Services\Nzb\NzbUploadManifestService;
 use App\Services\Releases\ReleaseBrowseService;
 use App\Services\Releases\ReleaseSearchService;
 use App\Services\Search\DTO\ReleaseSearchQuery;
@@ -34,6 +36,8 @@ use PDO;
 use Pdo\Sqlite;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
+use Tests\Fixtures\NzbUpload;
+use Tests\Support\ConfigurationTestBuilder;
 use Tests\TestCase;
 
 class ApiRequestMatrixTest extends TestCase
@@ -776,7 +780,7 @@ class ApiRequestMatrixTest extends TestCase
             'cat' => '5040',
             'nzb' => UploadedFile::fake()->createWithContent(
                 'Release.nzb',
-                '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+                NzbUpload::XML,
             ),
             'nfo' => UploadedFile::fake()->createWithContent('scene-info.nfo', 'release information'),
         ])->assertOk()
@@ -795,7 +799,7 @@ class ApiRequestMatrixTest extends TestCase
         $this->post('/api/v1/api?t=nzbadd&apikey='.$token, [
             'file' => UploadedFile::fake()->createWithContent(
                 'Legacy.nzb',
-                '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+                NzbUpload::XML,
             ),
         ])->assertOk()
             ->assertSee('name="Legacy"', false);
@@ -805,11 +809,11 @@ class ApiRequestMatrixTest extends TestCase
         $this->post('/api/v1/api?t=nzbadd&apikey='.$token, [
             'file' => UploadedFile::fake()->createWithContent(
                 'Mixed.nzb',
-                '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+                NzbUpload::XML,
             ),
             'nzb' => UploadedFile::fake()->createWithContent(
                 'Modern.nzb',
-                '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+                NzbUpload::XML,
             ),
         ])->assertBadRequest()
             ->assertSee('<error code="201"', false);
@@ -820,7 +824,7 @@ class ApiRequestMatrixTest extends TestCase
         $token = (string) DB::table('users')->value('api_token');
         $nzb = UploadedFile::fake()->createWithContent(
             'Release.nzb',
-            '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+            NzbUpload::XML,
         );
         $nfo = UploadedFile::fake()->createWithContent('scene-info.nfo', 'release information');
 
@@ -843,6 +847,122 @@ class ApiRequestMatrixTest extends TestCase
         $this->assertSame(0, DB::table('user_requests')->count());
     }
 
+    public function test_v2_nzbadd_publishes_before_indexing_and_archives_only_after_nfo_import(): void
+    {
+        $manifest = $this->stageImportPair();
+        $folder = $this->nzbUploadFolder;
+        $this->artisan('nntmux:import-nzbs', ['--folder' => $folder, '--filename' => true, '--delete' => true])->assertSuccessful();
+        $record = app(NzbUploadManifestService::class)->read($manifest);
+        self::assertSame('nzb_imported', $record['state']);
+        self::assertSame(3072, DB::table('releases')->where('id', $record['release_id'])->value('size'));
+        self::assertFileDoesNotExist(dirname($manifest).'/Release.nzb');
+        self::assertFileExists(dirname($manifest).'/other.nfo');
+
+        $this->artisan('nntmux:import-nfos', ['--folder' => $folder, '--delete' => true, '--delete-failed' => true])->assertSuccessful();
+        self::assertSame('release information', gzuncompress(substr(DB::table('release_nfos')->where('releases_id', $record['release_id'])->value('nfo'), 4)));
+        self::assertFileExists($folder.'/.completed/'.$record['upload_id'].'/nntmux-upload.json');
+        self::assertSame([], app(NzbUploadManifestService::class)->findManifests($folder));
+        $this->artisan('nntmux:import-nzbs', ['--folder' => $folder])->assertSuccessful();
+        self::assertSame(2, DB::table('releases')->count());
+    }
+
+    public function test_v2_nzbadd_retries_after_failed_publication_without_losing_either_file(): void
+    {
+        $path = $this->stageImportPair();
+        $args = ['--folder' => $this->nzbUploadFolder, '--delete' => true, '--delete-failed' => true];
+        $this->app->instance(NzbImportService::class, new class extends NzbImportService
+        {
+            protected function writeCompressedNzb(string $path, string $contents): bool
+            {
+                return false;
+            }
+        });
+        $this->artisan('nntmux:import-nzbs', $args)->assertFailed();
+        self::assertSame(1, DB::table('releases')->count());
+        $manifest = app(NzbUploadManifestService::class)->read($path);
+        self::assertSame('nzb_failed', $manifest['state']);
+        self::assertSame(1, $manifest['retry_count']);
+        $this->artisan('nntmux:import-nfos', $args)->assertSuccessful();
+        self::assertFileExists(dirname($path).'/other.nfo');
+        self::assertFileExists(dirname($path).'/Release.nzb');
+        $this->app->forgetInstance(NzbImportService::class);
+        $this->artisan('nntmux:import-nzbs', $args)->assertSuccessful();
+        self::assertSame($manifest['pending_guid'], app(NzbUploadManifestService::class)->read($path)['release_guid']);
+        $this->artisan('nntmux:import-nfos', $args)->assertSuccessful();
+        self::assertSame(1, DB::table('release_nfos')->count());
+    }
+
+    public function test_v2_nzbadd_reconciles_commit_before_manifest_write_and_isolates_corrupt_neighbors(): void
+    {
+        $path = $this->stageImportPair(indexUpdates: 2);
+        $args = ['--folder' => $this->nzbUploadFolder, '--filename' => true];
+        $manifests = app(NzbUploadManifestService::class);
+        $guid = $manifests->reserveGuid($path, NzbUpload::XML);
+        $pending = file_get_contents($path);
+        $bad = $this->nzbUploadFolder.'/000-bad';
+        mkdir($bad);
+        file_put_contents($bad.'/nntmux-upload.json', '{');
+        file_put_contents($bad.'/invalid.nzb', NzbUpload::XML);
+        $this->artisan('nntmux:import-nzbs', $args)->assertFailed();
+        self::assertFileExists($bad.'/invalid.nzb');
+        self::assertSame($guid, $manifests->read($path)['release_guid']);
+
+        // Emulate a worker disappearing between SQL commit and manifest rename.
+        file_put_contents($path, $pending);
+        $this->artisan('nntmux:import-nzbs', ['--folder' => dirname($path), '--delete' => true])->assertSuccessful();
+        self::assertSame(2, DB::table('releases')->count());
+        self::assertSame('nzb_imported', $manifests->read($path)['state']);
+        self::assertSame($guid, $manifests->read($path)['release_guid']);
+    }
+
+    public function test_v2_nzbadd_refuses_empty_xml_without_staging_either_payload(): void
+    {
+        $this->post('/api/v2/nzbadd', [
+            'api_token' => $this->apiToken(),
+            'nzb' => UploadedFile::fake()->createWithContent('Empty.nzb', '<nzb/>'),
+            'nfo' => UploadedFile::fake()->createWithContent('other.nfo', 'release information'),
+        ])->assertBadRequest()->assertJsonPath('error', 'Invalid NZB payload');
+        self::assertDirectoryDoesNotExist($this->nzbUploadFolder);
+    }
+
+    private function stageImportPair(int $indexUpdates = 1): string
+    {
+        config([
+            'nntmux.nzb_import_folder' => $this->nzbUploadFolder,
+            'nntmux_settings.path_to_nzbs' => $this->nzbUploadFolder.'/.storage/',
+            'nntmux.echocli' => false,
+        ]);
+        ConfigurationTestBuilder::installDefaults();
+        Schema::table('releases', function (Blueprint $table): void {
+            $table->string('name')->default('');
+            $table->string('leftguid')->default('');
+            foreach (['nzbstatus', 'isrenamed', 'iscategorized', 'predb_id'] as $column) {
+                $table->integer($column)->default(0);
+            }
+        });
+        DB::statement('CREATE TABLE binaryblacklist (id INTEGER, optype INTEGER, status INTEGER, description TEXT, groupname TEXT, regex TEXT, msgcol INTEGER, last_activity TEXT)');
+        DB::statement('CREATE TABLE release_nfos (releases_id INTEGER PRIMARY KEY, nfo BLOB)');
+        $pdo = DB::connection()->getPdo();
+        if ($pdo instanceof Sqlite) {
+            $pdo->createFunction('REGEXP', static fn (): int => 0);
+        }
+        Search::shouldReceive('matchPredbExact')->andReturnNull();
+        Search::shouldReceive('updateRelease')->times($indexUpdates)->andReturnUsing(function (int $id): void {
+            self::assertSame(0, DB::transactionLevel());
+            $guid = DB::table('releases')->where('id', $id)->value('guid');
+            self::assertSame(NzbUpload::XML, app(NzbService::class)->readNzbContents($guid));
+        });
+        $this->post('/api/v2/nzbadd', [
+            'api_token' => $this->apiToken(),
+            'nzb' => UploadedFile::fake()->createWithContent('Release.nzb', NzbUpload::XML),
+            'nfo' => UploadedFile::fake()->createWithContent('other.nfo', 'release information'),
+        ])->assertCreated();
+        $manifest = $this->findStagedFile('nntmux-upload.json');
+        self::assertNotNull($manifest);
+
+        return $manifest;
+    }
+
     public function test_v2_nzbadd_ignores_an_exhausted_api_quota_without_recording_usage(): void
     {
         $userId = (int) DB::table('users')->value('id');
@@ -858,7 +978,7 @@ class ApiRequestMatrixTest extends TestCase
             'api_token' => $token,
             'nzb' => UploadedFile::fake()->createWithContent(
                 'QuotaExempt.nzb',
-                '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+                NzbUpload::XML,
             ),
         ])->assertCreated();
 
@@ -875,7 +995,7 @@ class ApiRequestMatrixTest extends TestCase
             'api_token' => $token,
             'nzb' => UploadedFile::fake()->createWithContent(
                 'Release.nzb',
-                '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+                NzbUpload::XML,
             ),
         ])->assertForbidden()
             ->assertJsonPath('error', 'Insufficient privileges/not authorized');

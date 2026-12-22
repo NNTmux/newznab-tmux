@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Nzb;
 
 use App\Enums\NzbImportStatus;
+use App\Facades\Search;
 use App\Models\Category;
 use App\Models\Predb;
 use App\Models\Release;
@@ -15,11 +16,13 @@ use App\Services\Configuration\ConfigurationProvider;
 use App\Services\ReleaseCleaningService;
 use App\Services\Releases\ReleaseDuplicateFinder;
 use App\Support\Utf8;
-use Illuminate\Contracts\Filesystem\FileNotFoundException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
 
 /**
  * Service for importing NZB files into the database.
@@ -58,7 +61,9 @@ class NzbImportService
     /**
      * Guid of the current releases.
      */
-    protected string $relGuid;
+    protected string $relGuid = '';
+
+    private readonly NzbUploadManifestService $manifests;
 
     protected ?int $relId = null;
 
@@ -71,6 +76,7 @@ class NzbImportService
      */
     public function __construct(array $options = [])
     {
+        $this->manifests = app(NzbUploadManifestService::class);
         $this->echoCLI = config('nntmux.echocli');
         $this->blacklistService = new BlacklistService;
         $this->category = new CategorizationService;
@@ -88,8 +94,6 @@ class NzbImportService
      * Begin importing NZB files.
      *
      * @param  null|callable(array{path:string,status:NzbImportStatus,release_id:int|null,release_guid:string|null}):void  $resultCallback
-     *
-     * @throws FileNotFoundException
      */
     public function beginImport(
         mixed $filesToProcess,
@@ -99,206 +103,203 @@ class NzbImportService
         int $source = 1,
         ?callable $resultCallback = null,
     ): bool|string {
-        // Get all the groups in the DB.
-        if (! $this->getAllGroups()) {
-            if ($this->browser) {
-                return $this->retVal;
-            }
+        $start = now()->toImmutable();
+        $imported = $skipped = $duplicates = $failed = 0;
+        $loadedGroups = false;
 
-            return false;
-        }
-
-        $start = now()->toImmutable()->format('Y-m-d H:i:s');
-        $nzbsImported = $nzbsSkipped = $nzbsDuplicate = 0;
-
-        // Convert all files to string paths and filter to only process NZB files
-        $nzbFiles = [];
         foreach ($filesToProcess as $file) {
-            $filePath = $file instanceof \SplFileInfo ? $file->getPathname() : (string) $file;
-            $lowerFilePath = strtolower($filePath);
-            if (Str::endsWith($lowerFilePath, '.nzb') || Str::endsWith($lowerFilePath, '.nzb.gz')) {
-                $nzbFiles[] = $filePath;
+            $path = $file instanceof \SplFileInfo ? $file->getPathname() : (string) $file;
+            if (! Str::endsWith(strtolower($path), ['.nzb', '.nzb.gz'])) {
+                continue;
+            }
+
+            if (! $loadedGroups) {
+                if (! $this->getAllGroups()) {
+                    return $this->browser ? $this->retVal : false;
+                }
+                $loadedGroups = true;
+            }
+
+            $this->relId = null;
+            $this->relGuid = '';
+            try {
+                $manifest = dirname($path).DIRECTORY_SEPARATOR.NzbUploadManifestService::FILENAME;
+                $manifest = File::isFile($manifest) ? $manifest : null;
+                $status = $this->manifests->withLock(
+                    $manifest !== null ? dirname($path) : $path,
+                    fn () => $this->importLocked($path, $manifest, $useNzbName, $source, $delete, $deleteFailed, $resultCallback),
+                );
+            } catch (Throwable $exception) {
+                // A bad manifest or failed acknowledgement must never block the rest of the inbox.
+                Log::channel('nzb_import')->error('Unable to process NZB upload', ['path' => $path, 'exception' => $exception]);
+                $status = NzbImportStatus::Failed;
+            }
+
+            match ($status) {
+                NzbImportStatus::Inserted => $imported++,
+                NzbImportStatus::Duplicate => $duplicates++,
+                default => $skipped++,
+            };
+            if (in_array($status, [NzbImportStatus::Failed, NzbImportStatus::Invalid], true)) {
+                $failed++;
             }
         }
 
-        if (empty($nzbFiles)) {
-            $this->echoOut('No NZB files found to process.');
-            if ($this->browser) {
-                return $this->retVal;
-            }
+        $this->echoOut("Processed {$imported} NZBs in ".now()->diffInSeconds($start, true)
+            ." seconds, {$skipped} NZBs were skipped, {$duplicates} were duplicates.");
 
-            return false;
+        return $this->browser ? $this->retVal : $failed === 0;
+    }
+
+    private function importLocked(
+        string $path,
+        ?string $manifest,
+        bool $useNzbName,
+        int $source,
+        bool $delete,
+        bool $deleteFailed,
+        ?callable $resultCallback,
+    ): ?NzbImportStatus {
+        if (! File::isFile($path)) {
+            return null;
         }
 
-        $totalFilesFiltered = count($filesToProcess) - count($nzbFiles);
-        if ($totalFilesFiltered > 0) {
-            $this->echoOut("Filtered out {$totalFilesFiltered} non-NZB files. Processing ".count($nzbFiles).' NZB files.');
+        if ($manifest !== null) {
+            if (! $this->manifests->shouldImportNzb($path)) {
+                $this->cleanupFinishedUpload($manifest, $path, $delete, $deleteFailed);
+
+                return null;
+            }
+            $this->manifests->resolvePayloadPath($manifest, basename($path), 'nzb');
         }
 
-        $reportResult = static function (
-            string $path,
-            NzbImportStatus $status,
-            ?int $releaseId = null,
-            ?string $releaseGuid = null,
-        ) use ($resultCallback): void {
-            if ($resultCallback === null) {
-                return;
-            }
+        $error = null;
+        try {
+            $status = $this->importPayload($path, $manifest, $useNzbName, $source);
+        } catch (Throwable $exception) {
+            $status = NzbImportStatus::Failed;
+            $error = $exception->getMessage();
+            Log::channel('nzb_import')->error('NZB import failed', ['path' => $path, 'exception' => $exception]);
+        }
 
-            $resultCallback([
-                'path' => $path,
-                'status' => $status,
-                'release_id' => $status === NzbImportStatus::Inserted ? $releaseId : null,
-                'release_guid' => $status === NzbImportStatus::Inserted ? $releaseGuid : null,
-            ]);
+        $inserted = $status === NzbImportStatus::Inserted;
+        $result = [
+            'path' => $path,
+            'status' => $status,
+            'release_id' => $inserted ? $this->relId : null,
+            'release_guid' => $inserted ? $this->relGuid : null,
+        ];
+        if ($manifest !== null) {
+            $this->manifests->recordNzbOutcome($path, $status, $result['release_id'], $result['release_guid'], $error);
+        }
+        if ($resultCallback !== null) {
+            $resultCallback($result);
+        }
+
+        if ($status === NzbImportStatus::Failed) {
+            $this->echoOut('ERROR: Failed to insert NZB!');
+        } elseif ($status->shouldDeletePayload($delete, $deleteFailed)) {
+            $this->removeProcessedFile($path, $manifest);
+        }
+
+        return $status;
+    }
+
+    private function cleanupFinishedUpload(string $manifest, string $path, bool $delete, bool $deleteFailed): void
+    {
+        $state = $this->manifests->read($manifest)['state'];
+        $remove = match ($state) {
+            NzbUploadManifestService::STATE_NZB_DUPLICATE => $delete || $deleteFailed,
+            NzbUploadManifestService::STATE_NZB_REJECTED => $deleteFailed,
+            NzbUploadManifestService::STATE_NZB_IMPORTED,
+            NzbUploadManifestService::STATE_NFO_IMPORTED,
+            NzbUploadManifestService::STATE_NFO_FAILED,
+            NzbUploadManifestService::STATE_NFO_ORPHANED,
+            NzbUploadManifestService::STATE_NFO_INVALID => $delete,
+            default => false,
         };
 
-        // Loop over the NZB file names only.
-        foreach ($nzbFiles as $nzbFilePath) {
-            // Check if the file is really there.
-            if (File::isFile($nzbFilePath)) {
-                $this->relGuid = '';
-                $this->relId = null;
+        if ($remove) {
+            $this->removeProcessedFile($path, $manifest);
+        }
+    }
 
-                // Get the contents of the NZB file as a string.
-                if (Str::endsWith(strtolower($nzbFilePath), '.nzb.gz')) {
-                    $nzbString = unzipGzipFile($nzbFilePath);
-                } else {
-                    $nzbString = File::get($nzbFilePath);
+    private function removeProcessedFile(string $path, ?string $manifest): void
+    {
+        if (! File::delete($path)) {
+            throw new RuntimeException("Unable to remove processed NZB: {$path}");
+        }
+        if ($manifest !== null) {
+            $this->manifests->archiveCompleted($manifest);
+        }
+    }
+
+    private function importPayload(string $path, ?string $manifest, bool $useNzbName, int $source): NzbImportStatus
+    {
+        $contents = $this->readPayload($path);
+        $xml = NzbPayloadValidator::parse($contents);
+        if ($xml === false) {
+            Log::channel('nzb_import')->warning('Invalid or oversized NZB payload', ['path' => $path]);
+
+            return NzbImportStatus::Invalid;
+        }
+
+        if ($manifest !== null) {
+            $this->relGuid = $this->manifests->reserveGuid($manifest, $contents);
+            $existing = Release::query()->where('guid', $this->relGuid)->first(['id', 'nzbstatus']);
+            if ($existing !== null) {
+                // A crash after commit but before recording the outcome is not a duplicate.
+                $stored = $this->nzb->nzbPath($this->relGuid);
+                if ((int) $existing->nzbstatus !== NzbService::NZB_ADDED || $stored === false || $this->readPayload($stored) !== $contents) {
+                    throw new RuntimeException('Pending release does not match its published NZB');
                 }
+                $this->relId = (int) $existing->id;
+                Search::updateRelease($this->relId);
 
-                if ($nzbString === false) {
-                    $this->echoOut('ERROR: Unable to read: '.$nzbFilePath);
-                    Log::channel('nzb_import')->error('Unable to read: '.$nzbFilePath);
-                    $reportResult($nzbFilePath, NzbImportStatus::Failed);
-
-                    if ($deleteFailed) {
-                        File::delete($nzbFilePath);
-                    }
-                    $nzbsSkipped++;
-
-                    continue;
-                }
-
-                // Load it as an XML object.
-                $nzbXML = @simplexml_load_string($nzbString);
-                if ($nzbXML === false || strtolower($nzbXML->getName()) !== 'nzb') {
-                    $this->echoOut('ERROR: Unable to load NZB XML data: '.$nzbFilePath);
-                    Log::channel('nzb_import')->error('Unable to load NZB XML data: '.$nzbFilePath);
-                    $reportResult($nzbFilePath, NzbImportStatus::Failed);
-
-                    if ($deleteFailed) {
-                        File::delete($nzbFilePath);
-                    }
-                    $nzbsSkipped++;
-
-                    continue;
-                }
-
-                // Try to insert the NZB details into the DB.
-                $nzbFileName = $useNzbName === true ? $this->deriveReleaseNameFromNzbPath($nzbFilePath) : '';
-                try {
-                    $importStatus = $this->scanNZBFile($nzbXML, $nzbFileName, $source);
-                } catch (\Throwable $exception) {
-                    Log::error('NZB import failed while scanning or inserting a release.', [
-                        'path' => $nzbFilePath,
-                        'exception' => $exception,
-                    ]);
-
-                    $message = 'ERROR: Problem inserting: '.$nzbFilePath;
-                    if (! $this->browser) {
-                        $message .= ': '.$exception->getMessage();
-                    }
-
-                    $this->echoOut($message);
-                    $importStatus = NzbImportStatus::Failed;
-                }
-
-                if ($importStatus === NzbImportStatus::Inserted) {
-                    $path = null;
-                    try {
-                        $path = $this->nzb->getNzbPath($this->relGuid, 0, true);
-                        $stored = $this->writeCompressedNzb($path, $nzbString);
-                    } catch (\Throwable $exception) {
-                        Log::error('NZB import failed while storing the compressed file.', [
-                            'guid' => $this->relGuid,
-                            'path' => $path,
-                            'exception' => $exception,
-                        ]);
-                        $stored = false;
-                    }
-
-                    if (! $stored) {
-                        $destination = $path ?? $this->relGuid;
-                        $this->echoOut('ERROR: Problem compressing NZB file to: '.$destination);
-                        Log::channel('nzb_import')->error('Problem compressing NZB file to: '.$destination);
-
-                        // Remove the release.
-                        Release::query()->where('guid', $this->relGuid)->delete();
-                        $reportResult($nzbFilePath, NzbImportStatus::Failed);
-
-                        if ($deleteFailed) {
-                            File::delete($nzbFilePath);
-                        }
-                        $nzbsSkipped++;
-                    } else {
-                        $reportResult($nzbFilePath, NzbImportStatus::Inserted, $this->relId, $this->relGuid);
-
-                        if ($delete) {
-                            // Remove the nzb file.
-                            File::delete($nzbFilePath);
-                        }
-
-                        $nzbsImported++;
-                        Log::channel('nzb_import')->info('Imported: '.$nzbFilePath);
-                    }
-                } else {
-                    $reportResult($nzbFilePath, $importStatus);
-
-                    if ($importStatus === NzbImportStatus::Duplicate) {
-                        $nzbsDuplicate++;
-
-                        if ($delete || $deleteFailed) {
-                            File::delete($nzbFilePath);
-                        }
-                    } else {
-                        if (in_array($importStatus, [NzbImportStatus::Blacklisted, NzbImportStatus::NoGroup], true)) {
-                            if ($delete || $deleteFailed) {
-                                File::delete($nzbFilePath);
-                            }
-                        } else {
-                            $this->echoOut('ERROR: Failed to insert NZB!');
-                            if ($deleteFailed) {
-                                File::delete($nzbFilePath);
-                            }
-                        }
-
-                        $nzbsSkipped++;
-                    }
-                }
-            } else {
-                $this->echoOut('ERROR: Unable to fetch: '.$nzbFilePath);
-                Log::channel('nzb_import')->error('Unable to fetch: '.$nzbFilePath);
-                $reportResult($nzbFilePath, NzbImportStatus::Failed);
-                $nzbsSkipped++;
+                return NzbImportStatus::Inserted;
             }
         }
-        $this->echoOut(
-            'Processed '.
-            $nzbsImported.
-            ' NZBs in '.
-            now()->diffInSeconds($start, true).' seconds, '.
-            $nzbsSkipped.
-            ' NZBs were skipped, '.
-            $nzbsDuplicate.
-            ' were duplicates.'
-        );
 
-        if ($this->browser) {
-            return $this->retVal;
+        $name = $useNzbName ? $this->deriveReleaseNameFromNzbPath($path) : '';
+        $groups = $this->allGroups ?? [];
+        try {
+            // Release::insertRelease schedules indexing after commit. Roll back
+            // both the row and callback if the gzip cannot be published.
+            return DB::transaction(function () use ($xml, $name, $source, $contents): NzbImportStatus {
+                $status = $this->scanNZBFile($xml, $name, $source);
+                if ($status === NzbImportStatus::Inserted) {
+                    $destination = $this->nzb->getNzbPath($this->relGuid, 0, true);
+                    if (! $this->writeCompressedNzb($destination, $contents)) {
+                        throw new RuntimeException("Cannot publish compressed NZB: {$destination}");
+                    }
+                }
+
+                return $status;
+            });
+        } catch (Throwable $exception) {
+            // Group additions may have rolled back with the release.
+            $this->allGroups = $groups;
+            throw $exception;
         }
+    }
 
-        return true;
+    private function readPayload(string $path): string
+    {
+        $limit = NzbPayloadValidator::maxBytes();
+        $stream = fopen(str_ends_with(strtolower($path), '.gz') ? 'compress.zlib://'.$path : $path, 'rb');
+        if ($stream === false) {
+            throw new RuntimeException("Cannot open NZB: {$path}");
+        }
+        try {
+            $contents = stream_get_contents($stream, $limit + 1);
+            if ($contents === false || (! feof($stream) && strlen($contents) <= $limit)) {
+                throw new RuntimeException("Cannot read NZB: {$path}");
+            }
+
+            return $contents;
+        } finally {
+            fclose($stream);
+        }
     }
 
     /**
@@ -327,40 +328,27 @@ class NzbImportService
 
     protected function writeCompressedNzb(string $path, string $contents): bool
     {
-        $handle = @gzopen($path, 'w5');
+        $temporary = $path.'.tmp.'.getmypid().'.'.bin2hex(random_bytes(6));
+        $handle = @gzopen($temporary, 'wb5');
         if ($handle === false) {
-            Log::error('Unable to open imported NZB destination for writing.', ['path' => $path]);
-
             return false;
         }
 
-        $stored = false;
-
         try {
             $written = gzwrite($handle, $contents);
-            if ($written !== \strlen($contents) || ! gzclose($handle)) {
-                Log::error('Unable to write the complete imported NZB file.', ['path' => $path]);
-
+            $closed = gzclose($handle);
+            $handle = null;
+            if ($written !== strlen($contents) || ! $closed) {
                 return false;
             }
 
-            $handle = null;
-            $stored = File::isFile($path);
-
-            return $stored;
-        } catch (\Throwable $exception) {
-            Log::error('Imported NZB compression failed.', [
-                'path' => $path,
-                'exception' => $exception,
-            ]);
-
-            return false;
+            return File::move($temporary, $path) && is_file($path) && is_readable($path);
         } finally {
-            if (\is_resource($handle)) {
-                @gzclose($handle);
+            if (is_resource($handle)) {
+                gzclose($handle);
             }
-            if (! $stored) {
-                File::delete($path);
+            if (File::isFile($temporary)) {
+                File::delete($temporary);
             }
         }
     }
@@ -372,13 +360,11 @@ class NzbImportService
      */
     protected function scanNZBFile(mixed &$nzbXML, mixed $nzbFileName = '', mixed $source = ''): NzbImportStatus
     {
-        $binary_names = [];
         $totalFiles = $totalSize = $groupID = 0;
         $isBlackListed = $groupName = $firstName = $posterName = $postDate = false;
 
         // Go through the NZB, get the details, look if it's blacklisted, look if we have the groups.
         foreach ($nzbXML->file as $file) {
-            $binary_names[] = $file['subject'];
             $totalFiles++;
             $groupID = -1;
 
@@ -538,8 +524,9 @@ class NzbImportService
      */
     protected function insertNZB(mixed $nzbDetails): NzbImportStatus
     {
-        // Make up a GUID for the release.
-        $this->relGuid = Str::uuid()->toString();
+        if ($this->relGuid === '') {
+            $this->relGuid = Str::uuid()->toString();
+        }
 
         // Remove part count from subject.
         $partLess = preg_replace('/(\(\d+\/\d+\))*$/', 'yEnc', $nzbDetails['subject']);
@@ -641,7 +628,7 @@ class NzbImportService
             ]
         );
 
-        if ($relID === null) {
+        if (! is_int($relID) || $relID <= 0) {
             $this->echoOut('ERROR: Problem inserting: '.$subject);
 
             return NzbImportStatus::Failed;

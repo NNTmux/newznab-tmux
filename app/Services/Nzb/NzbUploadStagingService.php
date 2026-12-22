@@ -17,8 +17,6 @@ final class NzbUploadStagingService
      */
     public const STAGING_DIRECTORY = '.staging';
 
-    private const MAX_NFO_SIZE = 65535;
-
     private NzbUploadManifestService $manifests;
 
     public function __construct(
@@ -52,7 +50,7 @@ final class NzbUploadStagingService
         try {
             foreach ($files as [$filename, $content, $type]) {
                 $path = $stagingDirectory.DIRECTORY_SEPARATOR.$filename;
-                if ($this->filesystem->put($path, $content) === false) {
+                if ($this->filesystem->put($path, $content) !== strlen($content)) {
                     throw new NzbUploadException("Failed to write {$filename} to disk", 500);
                 }
             }
@@ -123,14 +121,14 @@ final class NzbUploadStagingService
         }
 
         [$filename, $basename, $content] = $this->validateFile($file, 'nfo');
-        $folder = $this->ensureUploadFolder();
+        $folder = $this->ensureUploadFolder(standaloneNfo: true);
         $path = $folder.DIRECTORY_SEPARATOR.$filename;
         if ($this->filesystem->exists($path)) {
             throw new NzbUploadException("A staged file named {$filename} already exists", 409);
         }
         $temporaryPath = $this->ensureStagingFolder($folder).DIRECTORY_SEPARATOR.Str::uuid()->toString().'.nfo';
         try {
-            if ($this->filesystem->put($temporaryPath, $content) === false) {
+            if ($this->filesystem->put($temporaryPath, $content) !== strlen($content)) {
                 throw new NzbUploadException("Failed to write {$filename} to disk", 500);
             }
 
@@ -158,8 +156,7 @@ final class NzbUploadStagingService
 
         $filename = $file->getClientOriginalName();
         if ($filename === ''
-            || $filename === '.'
-            || $filename === '..'
+            || str_starts_with($filename, '.')
             || str_contains($filename, '/')
             || str_contains($filename, '\\')
             || str_contains($filename, "\0")) {
@@ -173,16 +170,28 @@ final class NzbUploadStagingService
         }
 
         try {
+            $size = $file->getSize();
+        } catch (\Throwable) {
+            throw new NzbUploadException("Failed to read {$expectedExtension} upload", 400);
+        }
+        if ($expectedExtension === 'nzb' && $size > NzbPayloadValidator::maxBytes()) {
+            throw new NzbUploadException('NZB upload exceeds the configured size limit', 400);
+        }
+        if ($expectedExtension === 'nfo' && ($size === 0 || $size > NzbPayloadValidator::MAX_NFO_BYTES)) {
+            throw new NzbUploadException('NFO upload must not be empty or exceed 65535 bytes', 400);
+        }
+
+        try {
             $content = $file->getContent();
         } catch (\Throwable) {
             throw new NzbUploadException("Failed to read {$expectedExtension} upload", 400);
         }
 
+        if ($size !== strlen($content)) {
+            throw new NzbUploadException("Incomplete {$expectedExtension} upload", 400);
+        }
         if ($expectedExtension === 'nzb' && ! isValidNewznabNzb($content)) {
             throw new NzbUploadException('Invalid NZB payload', 400);
-        }
-        if ($expectedExtension === 'nfo' && ($content === '' || strlen($content) > self::MAX_NFO_SIZE)) {
-            throw new NzbUploadException('NFO upload must not be empty or exceed 65535 bytes', 400);
         }
 
         return [$filename, $basename, $content];
@@ -223,7 +232,7 @@ final class NzbUploadStagingService
         }
     }
 
-    private function ensureUploadFolder(): string
+    private function ensureUploadFolder(bool $standaloneNfo = false): string
     {
         $folder = config('nntmux.nzb_upload_folder');
         if (! is_string($folder) || trim($folder) === '') {
@@ -231,9 +240,20 @@ final class NzbUploadStagingService
         }
 
         $folder = rtrim($folder, DIRECTORY_SEPARATOR);
-        if (! $this->filesystem->isDirectory($folder)
-            && ! $this->filesystem->makeDirectory($folder, 0775, true)) {
+        $this->filesystem->makeDirectory($folder, 0775, true, true);
+        if (! $this->filesystem->isDirectory($folder)) {
             throw new NzbUploadException('Failed to create NZB upload folder', 500);
+        }
+
+        $import = config('nntmux.nzb_import_folder');
+        $root = is_string($import) && trim($import) !== '' ? realpath($import) : false;
+        $upload = realpath($folder);
+        if ($root === false || $upload === false || ($standaloneNfo && $root !== $upload)
+            || ! str_starts_with($upload.'/', rtrim($root, '/').'/')
+            || str_contains(substr($upload, strlen($root)), '/.')) {
+            Log::channel('nzb_upload')->warning('Scheduled NZB imports cannot discover the upload folder', [
+                'upload_folder' => $folder, 'import_folder' => $import,
+            ]);
         }
 
         return $folder;

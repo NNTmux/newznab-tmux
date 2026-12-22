@@ -58,11 +58,19 @@ final class ImportNfos extends Command
             return self::FAILURE;
         }
 
-        if ($manifestPaths !== []) {
-            return $this->importManifests($manifestPaths, $manifestImporter);
+        $result = $manifestPaths === [] ? self::SUCCESS : $this->importManifests($manifestPaths, $manifestImporter);
+        // Standalone NFOs live directly in the inbox. Never fall back to
+        // filename matching when --folder points at an individual upload.
+        if (in_array($folder.DIRECTORY_SEPARATOR.NzbUploadManifestService::FILENAME, $manifestPaths, true)) {
+            return $result;
+        }
+        foreach (File::files($folder) as $file) {
+            if (in_array(strtolower($file->getExtension()), ['nfo', 'txt'], true)) {
+                return max($result, $this->importStandaloneNfos(app(LegacyNfoImportService::class), $folder));
+            }
         }
 
-        return $this->importStandaloneNfos(app(LegacyNfoImportService::class), $folder);
+        return $result;
     }
 
     /**

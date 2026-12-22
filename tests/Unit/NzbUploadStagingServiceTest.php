@@ -12,6 +12,8 @@ use Illuminate\Filesystem\Filesystem;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Fixtures\NzbUpload;
 use Tests\TestCase;
 
 final class NzbUploadStagingServiceTest extends TestCase
@@ -123,6 +125,85 @@ final class NzbUploadStagingServiceTest extends TestCase
         $this->assertCount(2, $directories);
         foreach ($directories as $directory) {
             $this->assertFileExists($directory.'/info.nfo');
+        }
+    }
+
+    /** @return array<string, array{string}> */
+    public static function invalidPayloads(): array
+    {
+        return [
+            'empty' => ['<nzb/>'],
+            'wrong root' => [str_replace(['<nzb ', '</nzb>'], ['<other ', '</other>'], NzbUpload::XML)],
+            'empty subject' => [str_replace('Release.mkv yEnc (1/3)', ' ', NzbUpload::XML)],
+            'invalid group' => [str_replace('alt.binaries.test', 'invalid', NzbUpload::XML)],
+            'no segments' => ['<nzb><file subject="test"><groups><group>alt.test</group></groups></file></nzb>'],
+            'empty message ID' => [str_replace('part1@example.test', ' ', NzbUpload::XML)],
+            'overflowing segment total' => [str_replace('2048', (string) PHP_INT_MAX, NzbUpload::XML)],
+            'bad segment bytes' => [str_replace('2048', '-1', NzbUpload::XML)],
+        ];
+    }
+
+    #[DataProvider('invalidPayloads')]
+    public function test_structurally_invalid_nzbs_are_never_staged(string $xml): void
+    {
+        $previous = libxml_use_internal_errors(false);
+        try {
+            (new NzbUploadStagingService(new Filesystem))->stage(UploadedFile::fake()->createWithContent('Test.nzb', $xml));
+            self::fail('Expected a validation error');
+        } catch (NzbUploadException $exception) {
+            self::assertSame(400, $exception->status);
+            self::assertDirectoryDoesNotExist($this->uploadFolder);
+            self::assertFalse(libxml_use_internal_errors());
+        } finally {
+            libxml_use_internal_errors($previous);
+        }
+    }
+
+    public function test_missing_ordinals_are_accepted_and_upload_size_is_bounded(): void
+    {
+        $xml = str_replace(' number="1"', '', NzbUpload::XML);
+        config(['nntmux.nzb_max_bytes' => strlen($xml)]);
+        self::assertTrue(isValidNewznabNzb($xml));
+        $this->expectExceptionMessage('NZB upload exceeds the configured size limit');
+        (new NzbUploadStagingService(new Filesystem))->stage($this->nzb('Test.nzb'));
+    }
+
+    public function test_hidden_payload_names_are_rejected(): void
+    {
+        $this->expectExceptionMessage('Unsafe nzb filename');
+        (new NzbUploadStagingService(new Filesystem))->stage($this->nzb('.hidden.nzb'));
+    }
+
+    /** @return array<string,array{bool}> */
+    public static function shortWrites(): array
+    {
+        return ['payload' => [false], 'manifest' => [true]];
+    }
+
+    #[DataProvider('shortWrites')]
+    public function test_short_writes_never_publish_a_partial_upload(bool $manifest): void
+    {
+        $filesystem = new class($manifest) extends Filesystem
+        {
+            public function __construct(private bool $manifest) {}
+
+            public function put($path, $contents, $lock = false): int|bool
+            {
+                if (str_contains($path, NzbUploadManifestService::FILENAME) === $this->manifest) {
+                    $contents = substr($contents, 0, -1);
+                }
+
+                return parent::put($path, $contents, $lock);
+            }
+        };
+
+        try {
+            (new NzbUploadStagingService($filesystem))->stage($this->nzb('Release.nzb'));
+            self::fail('Expected a short write error');
+        } catch (NzbUploadException $exception) {
+            self::assertSame(500, $exception->status);
+            self::assertSame([], $filesystem->directories($this->uploadFolder));
+            self::assertSame([], $this->stagingEntries());
         }
     }
 
@@ -332,7 +413,7 @@ final class NzbUploadStagingServiceTest extends TestCase
     {
         return UploadedFile::fake()->createWithContent(
             $name,
-            '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+            NzbUpload::XML,
         );
     }
 

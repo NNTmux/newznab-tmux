@@ -6,6 +6,8 @@ namespace App\Services\Nzb;
 
 use App\Enums\NzbImportStatus;
 use Illuminate\Filesystem\Filesystem;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use RuntimeException;
 use SplFileInfo;
 
@@ -20,6 +22,12 @@ final class NzbUploadManifestService
     public const STATE_NZB_DUPLICATE = 'nzb_duplicate';
 
     public const STATE_NZB_FAILED = 'nzb_failed';
+
+    public const STATE_NZB_REJECTED = 'nzb_rejected';
+
+    public const STATE_NFO_ORPHANED = 'nfo_orphaned';
+
+    public const STATE_NFO_INVALID = 'nfo_invalid';
 
     public const STATE_NFO_IMPORTED = 'nfo_imported';
 
@@ -41,6 +49,7 @@ final class NzbUploadManifestService
             'nfo' => $nfoFilename === null ? null : ['filename' => $nfoFilename],
             'release_id' => null,
             'release_guid' => null,
+            'retry_count' => 0,
             'last_error' => null,
             'created_at' => $timestamp,
             'updated_at' => $timestamp,
@@ -56,7 +65,7 @@ final class NzbUploadManifestService
      */
     public function read(string $manifestPath): array
     {
-        if (! $this->filesystem->isFile($manifestPath)) {
+        if (is_link($manifestPath) || ! $this->filesystem->isFile($manifestPath)) {
             throw new RuntimeException("Upload manifest does not exist: {$manifestPath}");
         }
 
@@ -70,7 +79,11 @@ final class NzbUploadManifestService
         if (! is_array($manifest)
             || ($manifest['version'] ?? null) !== 1
             || ! is_string($manifest['upload_id'] ?? null)
-            || ! is_string($manifest['state'] ?? null)
+            || ! in_array($manifest['state'] ?? null, [
+                self::STATE_STAGED, self::STATE_NZB_IMPORTED, self::STATE_NZB_FAILED,
+                self::STATE_NZB_DUPLICATE, self::STATE_NZB_REJECTED, self::STATE_NFO_IMPORTED,
+                self::STATE_NFO_FAILED, self::STATE_NFO_ORPHANED, self::STATE_NFO_INVALID,
+            ], true)
             || ! is_array($manifest['nzb'] ?? null)
             || ! is_string($manifest['nzb']['filename'] ?? null)) {
             throw new RuntimeException("Invalid upload manifest structure: {$manifestPath}");
@@ -84,7 +97,67 @@ final class NzbUploadManifestService
             $this->assertSafeFilename($manifest['nfo']['filename'], 'nfo');
         }
 
+        // Old manifests used the same state for transient and terminal NZB errors.
+        if ($manifest['state'] === self::STATE_NZB_FAILED && in_array($manifest['last_error'] ?? null, [
+            'NZB import ended with status blacklisted', 'NZB import ended with status nogroup',
+        ], true)) {
+            $manifest['state'] = self::STATE_NZB_REJECTED;
+        }
+
         return $manifest;
+    }
+
+    /**
+     * Lock the directory, since each manifest update replaces the JSON inode.
+     * Standalone files are locked individually. A busy upload waits for the next scan.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T|null
+     */
+    public function withLock(string $path, callable $work): mixed
+    {
+        $handle = @fopen($path, 'r');
+        if ($handle === false) {
+            if (! file_exists($path)) {
+                return null;
+            }
+            throw new RuntimeException("Cannot open upload for locking: {$path}");
+        }
+
+        try {
+            if (! flock($handle, LOCK_EX | LOCK_NB, $busy)) {
+                if ($busy) {
+                    return null;
+                }
+                throw new RuntimeException("Cannot lock upload: {$path}");
+            }
+
+            return $work();
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    public function reserveGuid(string $manifestPath, string $contents): string
+    {
+        $manifest = $this->read($manifestPath);
+        $fingerprint = hash('sha256', $contents);
+        if (isset($manifest['pending_guid'])) {
+            if (! is_string($manifest['pending_guid']) || ! Str::isUuid($manifest['pending_guid'])
+                || ($manifest['pending_hash'] ?? null) !== $fingerprint) {
+                throw new RuntimeException('Pending NZB identity or contents changed');
+            }
+
+            return $manifest['pending_guid'];
+        }
+
+        $manifest['pending_guid'] = Str::uuid()->toString();
+        $manifest['pending_hash'] = $fingerprint;
+        $this->write($manifestPath, $manifest);
+
+        return $manifest['pending_guid'];
     }
 
     /**
@@ -113,17 +186,13 @@ final class NzbUploadManifestService
         ?string $error = null,
     ): void {
         $manifestPath = dirname($nzbPath).DIRECTORY_SEPARATOR.self::FILENAME;
-        if (! $this->filesystem->isFile($manifestPath)) {
-            return;
-        }
-
         $manifest = $this->read($manifestPath);
         if (! hash_equals($manifest['nzb']['filename'], basename($nzbPath))) {
             throw new RuntimeException("NZB path does not match its upload manifest: {$nzbPath}");
         }
 
         if ($status === NzbImportStatus::Inserted) {
-            if ($releaseId === null || $releaseGuid === null || $releaseGuid === '') {
+            if ($releaseId === null || $releaseId <= 0 || $releaseGuid === null || $releaseGuid === '') {
                 throw new RuntimeException("Inserted NZB has no release identity: {$nzbPath}");
             }
 
@@ -137,14 +206,16 @@ final class NzbUploadManifestService
             $manifest['release_guid'] = null;
             $manifest['last_error'] = $error ?? 'NZB import detected an existing duplicate release';
         } else {
-            $manifest['state'] = self::STATE_NZB_FAILED;
+            $manifest['state'] = $status === NzbImportStatus::Failed ? self::STATE_NZB_FAILED : self::STATE_NZB_REJECTED;
             $manifest['release_id'] = null;
             $manifest['release_guid'] = null;
             $manifest['last_error'] = $error ?? "NZB import ended with status {$status->value}";
         }
 
-        $manifest['updated_at'] = now()->toIso8601String();
-        $this->write($manifestPath, $manifest);
+        if ($status !== NzbImportStatus::Failed) {
+            unset($manifest['pending_guid'], $manifest['pending_hash']);
+        }
+        $this->saveOutcome($manifestPath, $manifest);
     }
 
     public function shouldImportNzb(string $nzbPath): bool
@@ -162,13 +233,56 @@ final class NzbUploadManifestService
         return in_array($manifest['state'], [self::STATE_STAGED, self::STATE_NZB_FAILED], true);
     }
 
-    public function recordNfoOutcome(string $manifestPath, bool $imported, ?string $error = null): void
+    public function recordNfoOutcome(string $manifestPath, string $state, ?string $error = null): void
     {
         $manifest = $this->read($manifestPath);
-        $manifest['state'] = $imported ? self::STATE_NFO_IMPORTED : self::STATE_NFO_FAILED;
-        $manifest['last_error'] = $imported ? null : ($error ?? 'NFO import failed');
+        $manifest['state'] = $state;
+        $manifest['last_error'] = $error;
+        $this->saveOutcome($manifestPath, $manifest);
+    }
+
+    /** @param array<string, mixed> $manifest */
+    private function saveOutcome(string $path, array $manifest): void
+    {
+        $retryable = in_array($manifest['state'], [self::STATE_NZB_FAILED, self::STATE_NFO_FAILED], true);
+        $manifest['retry_count'] = (int) ($manifest['retry_count'] ?? 0) + (int) $retryable;
         $manifest['updated_at'] = now()->toIso8601String();
-        $this->write($manifestPath, $manifest);
+        $this->write($path, $manifest);
+
+        Log::channel('nzb_upload')->log($retryable ? 'warning' : 'info', 'Upload import outcome', [
+            'upload_id' => $manifest['upload_id'],
+            'outcome' => $manifest['state'],
+            'release_id' => $manifest['release_id'] ?? null,
+            'release_guid' => $manifest['release_guid'] ?? null,
+            'retry_count' => $manifest['retry_count'],
+            'reason' => $manifest['last_error'],
+        ]);
+    }
+
+    /**
+     * Move only finished, empty upload directories. Leave loose manifests,
+     * retained payloads and unrelated files in place.
+     */
+    public function archiveCompleted(string $path): void
+    {
+        $manifest = $this->read($path);
+        $directory = dirname($path);
+        if (basename($directory) !== $manifest['upload_id'] || ! Str::isUuid($manifest['upload_id'])
+            || in_array($manifest['state'], [self::STATE_STAGED, self::STATE_NZB_FAILED, self::STATE_NFO_FAILED], true)
+            || ($manifest['state'] === self::STATE_NZB_IMPORTED && isset($manifest['nfo']))
+            || scandir($directory) !== ['.', '..', self::FILENAME]) {
+            return;
+        }
+
+        $archive = dirname($directory).'/.completed';
+        $this->filesystem->makeDirectory($archive, 0775, true, true);
+        if (is_link($archive) || ! $this->filesystem->isDirectory($archive)) {
+            throw new RuntimeException("Invalid upload archive: {$archive}");
+        }
+        $destination = $archive.'/'.basename($directory);
+        if (file_exists($destination) || ! $this->filesystem->move($directory, $destination)) {
+            throw new RuntimeException("Could not archive upload: {$path}");
+        }
     }
 
     /**
@@ -185,7 +299,7 @@ final class NzbUploadManifestService
 
         $path = $directory.DIRECTORY_SEPARATOR.$filename;
         $realPath = realpath($path);
-        if ($realPath === false || ! is_file($realPath) || dirname($realPath) !== $directory) {
+        if (is_link($path) || $realPath === false || ! is_file($realPath) || dirname($realPath) !== $directory) {
             throw new RuntimeException("Upload payload is missing or outside its manifest directory: {$filename}");
         }
 
@@ -208,7 +322,7 @@ final class NzbUploadManifestService
 
         $temporaryPath = $manifestPath.'.tmp.'.bin2hex(random_bytes(6));
         try {
-            if ($this->filesystem->put($temporaryPath, $json) === false
+            if ($this->filesystem->put($temporaryPath, $json) !== strlen($json)
                 || ! $this->filesystem->move($temporaryPath, $manifestPath)) {
                 throw new RuntimeException("Failed to write upload manifest: {$manifestPath}");
             }
@@ -222,8 +336,8 @@ final class NzbUploadManifestService
     private function assertSafeFilename(string $filename, string $extension): void
     {
         if ($filename === ''
-            || $filename === '.'
-            || $filename === '..'
+            || str_starts_with($filename, '.')
+            || str_contains($filename, '\\')
             || basename($filename) !== $filename
             || str_contains($filename, "\0")
             || strtolower((string) pathinfo($filename, PATHINFO_EXTENSION)) !== $extension

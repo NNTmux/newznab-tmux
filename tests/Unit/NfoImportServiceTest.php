@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Enums\NzbImportStatus;
+use App\Services\MovieService;
+use App\Services\NfoImportService as LegacyNfoImportService;
 use App\Services\NfoService;
 use App\Services\Nzb\NfoImportService;
 use App\Services\Nzb\NzbUploadManifestService;
@@ -16,6 +18,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use PDO;
 use Psr\Log\LoggerInterface;
+use Tests\Support\ConfigurationTestBuilder;
 use Tests\TestCase;
 
 final class NfoImportServiceTest extends TestCase
@@ -58,6 +61,7 @@ final class NfoImportServiceTest extends TestCase
 
         config([
             'database.default' => 'sqlite',
+            'nntmux.echocli' => false,
             'database.connections.sqlite.database' => $this->databasePath,
             'nntmux.tmp_unrar_path' => sys_get_temp_dir().'/nntmux-nfo-import-tmp',
         ]);
@@ -68,6 +72,8 @@ final class NfoImportServiceTest extends TestCase
         Schema::create('releases', function (Blueprint $table): void {
             $table->increments('id');
             $table->string('guid')->unique();
+            $table->string('searchname')->nullable();
+            $table->string('name')->nullable();
             $table->integer('nfostatus')->default(-1);
         });
         Schema::create('release_nfos', function (Blueprint $table): void {
@@ -160,6 +166,93 @@ final class NfoImportServiceTest extends TestCase
         $this->assertSame('skipped', $result['status']);
         $this->assertFileDoesNotExist($directory.'/different.nfo');
         $this->assertSame(NzbUploadManifestService::STATE_NZB_DUPLICATE, $manifests->read($manifestPath)['state']);
+    }
+
+    public function test_missing_release_is_terminal_and_cleanup_respects_delete_failed(): void
+    {
+        [$path, $nfo, $manifests] = $this->makeResolvedUpload('missing');
+        $args = ['--folder' => $this->uploadFolder, '--delete' => true];
+        $this->artisan('nntmux:import-nfos', $args)->assertFailed();
+        self::assertSame('nfo_orphaned', $manifests->read($path)['state']);
+        self::assertFileExists($nfo);
+        $this->artisan('nntmux:import-nfos', $args)->assertSuccessful();
+        self::assertFileExists($nfo);
+        $this->artisan('nntmux:import-nfos', $args + ['--delete-failed' => true])->assertSuccessful();
+        self::assertFileDoesNotExist($nfo);
+    }
+
+    public function test_reused_release_ids_never_receive_paired_nfos(): void
+    {
+        [$path, $nfo, $manifests] = $this->makeResolvedUpload('previous');
+        DB::table('releases')->insert(['id' => 1, 'guid' => 'replacement']);
+        $args = ['--folder' => $this->uploadFolder, '--delete' => true, '--delete-failed' => true];
+        $this->artisan('nntmux:import-nfos', $args)->assertFailed();
+        $this->artisan('nntmux:import-nfos', $args)->assertSuccessful();
+        self::assertSame('nfo_orphaned', $manifests->read($path)['state']);
+        self::assertFileDoesNotExist($nfo);
+        self::assertSame(0, DB::table('release_nfos')->count());
+    }
+
+    public function test_database_errors_keep_the_paired_payload_until_the_next_successful_run(): void
+    {
+        [$path, $nfo, $manifests] = $this->makeResolvedUpload('original');
+        DB::table('releases')->insert(['id' => 1, 'guid' => 'original']);
+        $args = ['--folder' => $this->uploadFolder, '--delete' => true, '--delete-failed' => true];
+        Schema::rename('releases', 'offline');
+        $this->artisan('nntmux:import-nfos', $args)->assertFailed();
+        self::assertSame('nfo_failed', $manifests->read($path)['state']);
+        Schema::rename('offline', 'releases');
+        Schema::rename('release_nfos', 'offline_nfos');
+        $this->artisan('nntmux:import-nfos', $args)->assertFailed();
+        self::assertSame(2, $manifests->read($path)['retry_count']);
+        self::assertFileExists($nfo);
+        Schema::rename('offline_nfos', 'release_nfos');
+        $this->artisan('nntmux:import-nfos', $args)->assertSuccessful();
+        self::assertSame('nfo_imported', $manifests->read($path)['state']);
+        self::assertFileDoesNotExist($nfo);
+    }
+
+    public function test_standalone_inspection_failure_does_not_delete_the_upload(): void
+    {
+        ConfigurationTestBuilder::installDefaults();
+        $file = $this->uploadFolder.'/Standalone.nfo';
+        file_put_contents($file, 'standalone release information');
+        config(['nntmux.tmp_unrar_path' => $this->uploadFolder.'/unavailable/']);
+        DB::table('releases')->insert(['id' => 1, 'guid' => 'legacy', 'searchname' => 'Standalone']);
+        $this->app->instance(LegacyNfoImportService::class, new LegacyNfoImportService(
+            new NfoService, $this->createStub(MovieService::class),
+        ));
+        $this->artisan('nntmux:import-nfos', ['--folder' => $this->uploadFolder, '--delete-failed' => true])->assertFailed();
+        self::assertFileExists($file);
+        self::assertSame(0, DB::table('release_nfos')->count());
+    }
+
+    public function test_mixed_inbox_processes_standalone_nfos_while_a_paired_upload_is_locked(): void
+    {
+        ConfigurationTestBuilder::installDefaults();
+        [$path, $nfo, $manifests] = $this->makeResolvedUpload('paired');
+        DB::table('releases')->insert([
+            ['id' => 1, 'guid' => 'paired', 'searchname' => 'Paired'],
+            ['id' => 2, 'guid' => 'legacy', 'searchname' => 'Standalone'],
+            ['id' => 3, 'guid' => 'unrelated', 'searchname' => 'different'],
+        ]);
+        $legacy = $this->uploadFolder.'/Standalone.nfo';
+        file_put_contents($legacy, 'standalone info');
+        $validator = $this->createMock(NfoService::class);
+        $validator->expects(self::once())->method('validateNfoForImport')->willReturn(true);
+        $this->app->instance(LegacyNfoImportService::class, new LegacyNfoImportService(
+            $validator, $this->createStub(MovieService::class),
+        ));
+        $args = ['--folder' => $this->uploadFolder, '--delete' => true, '--delete-failed' => true,
+            '--no-process-tv' => true, '--no-process-imdb' => true];
+        $manifests->withLock(dirname($path), function () use ($args): void {
+            $this->artisan('nntmux:import-nfos', $args)->assertSuccessful();
+        });
+        self::assertFileExists($nfo);
+        self::assertFileDoesNotExist($legacy);
+        self::assertSame([2], DB::table('release_nfos')->pluck('releases_id')->all());
+        $this->artisan('nntmux:import-nfos', $args)->assertSuccessful();
+        self::assertSame([1, 2], DB::table('release_nfos')->orderBy('releases_id')->pluck('releases_id')->all());
     }
 
     public function test_it_rejects_a_manifest_path_that_escapes_the_upload_directory(): void

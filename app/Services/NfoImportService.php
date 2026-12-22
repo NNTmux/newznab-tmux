@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\Release;
 use App\Models\ReleaseNfo;
 use App\Services\Configuration\ConfigurationProvider;
+use App\Services\Nzb\NzbUploadManifestService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
@@ -89,7 +90,7 @@ class NfoImportService
         }
 
         $start = now();
-        $nfosImported = $nfosSkipped = $nfosMatched = 0;
+        $nfosImported = $nfosSkipped = $nfosMatched = $failed = 0;
 
         // Get all .nfo files from the directory
         $nfoFiles = $this->getNfoFiles($importPath);
@@ -104,15 +105,16 @@ class NfoImportService
         $this->echoOut('Found '.count($nfoFiles)." NFO files to process in: {$importPath}");
 
         // Process each NFO file
+        $locks = app(NzbUploadManifestService::class);
         foreach (array_slice($nfoFiles, 0, $this->maxNfos) as $nfoFile) {
             try {
-                $result = $this->processSingleNfo(
+                $result = $locks->withLock($nfoFile, fn () => $this->processSingleNfo(
                     $nfoFile,
                     $processImdb,
                     $processTv,
                     $delete,
                     $deleteFailed
-                );
+                )) ?? 'skipped';
 
                 switch ($result) {
                     case 'imported':
@@ -133,9 +135,7 @@ class NfoImportService
                     'trace' => $e->getTraceAsString(),
                 ]);
 
-                if ($deleteFailed) {
-                    $this->safeDeleteFile($nfoFile);
-                }
+                $failed++;
                 $nfosSkipped++;
             }
         }
@@ -154,7 +154,7 @@ class NfoImportService
         $this->echoOut($summary);
         Log::channel('nfo_import')->info($summary);
 
-        return true;
+        return $failed === 0;
     }
 
     /**
@@ -165,6 +165,10 @@ class NfoImportService
      */
     protected function getNfoFiles(string $path): array
     {
+        if (File::isFile($path.DIRECTORY_SEPARATOR.NzbUploadManifestService::FILENAME)) {
+            return [];
+        }
+
         try {
             $files = File::files($path);
             $nfoFiles = [];
@@ -219,7 +223,10 @@ class NfoImportService
 
         // Read NFO content
         $nfoContent = File::get($nfoFile);
-        if ($nfoContent === false || empty(trim($nfoContent))) {
+        if ($nfoContent === false || strlen($nfoContent) !== File::size($nfoFile)) {
+            throw new \RuntimeException('Incomplete standalone NFO read');
+        }
+        if (trim($nfoContent) === '') {
             $this->echoOut('SKIP: Could not read or empty NFO file: '.basename($nfoFile));
             if ($deleteFailed) {
                 $this->safeDeleteFile($nfoFile);
@@ -238,7 +245,7 @@ class NfoImportService
         }
 
         // Validate that this is actually an NFO file
-        if (! $this->nfoService->isNFO($nfoContent, $release->guid)) {
+        if (! $this->nfoService->validateNfoForImport($nfoContent, $release->guid)) {
             $this->echoOut('SKIP: File is not a valid NFO: '.basename($nfoFile));
             if ($deleteFailed) {
                 $this->safeDeleteFile($nfoFile);
@@ -274,14 +281,9 @@ class NfoImportService
             }
 
             return 'imported';
-        } else {
-            $this->echoOut("ERROR: Failed to import NFO for: {$expectedReleaseName}");
-            if ($deleteFailed) {
-                $this->safeDeleteFile($nfoFile);
-            }
-
-            return 'skipped';
         }
+
+        throw new \RuntimeException("Failed to import NFO for: {$expectedReleaseName}");
     }
 
     /**
