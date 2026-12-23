@@ -96,7 +96,8 @@ final class PartHandler
     /** @param array<string, mixed> $header */
     public static function validationError(array $header): ?string
     {
-        if ((int) ($header['matches'][2] ?? 0) <= 0) {
+        $part = (int) ($header['matches'][2] ?? 0);
+        if ($part <= 0 || $part > (int) ($header['matches'][3] ?? 0)) {
             return 'Invalid part number';
         }
 

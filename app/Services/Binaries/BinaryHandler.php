@@ -25,6 +25,9 @@ final class BinaryHandler
     /** @var array<int, true> IDs of binaries created in this batch */
     private array $insertedBinaryIds = [];
 
+    /** @var list<int> Binaries whose expected segment count increased in this chunk. */
+    public private(set) array $expandedBinaryIds = [];
+
     /** @var array<string, array{CollectionID: int, BinaryID: int}> Processed articles */
     private array $articles = [];
 
@@ -41,6 +44,7 @@ final class BinaryHandler
     public function reset(): void
     {
         $this->insertedBinaryIds = [];
+        $this->expandedBinaryIds = [];
         $this->articles = [];
         $this->lastException = null;
     }
@@ -121,6 +125,8 @@ final class BinaryHandler
 
             $indexesByArticleKey[$articleKey][] = $index;
             if (isset($pending[$articleKey])) {
+                $pending[$articleKey]['totalparts'] = max($pending[$articleKey]['totalparts'], (int) $header['matches'][3]);
+
                 continue;
             }
 
@@ -251,6 +257,7 @@ final class BinaryHandler
                     'UPDATE binaries SET totalparts = ? WHERE id IN ('.RawSql::placeholders(\count($chunk)).') AND totalparts < ?',
                     [$totalParts, ...$chunk, $totalParts]
                 );
+                array_push($this->expandedBinaryIds, ...$chunk);
             }
         }
     }
@@ -493,7 +500,9 @@ final class BinaryHandler
             if (DB::getDriverName() === 'sqlite') {
                 foreach ($binaryIds as $binaryId) {
                     $aggregate = DB::selectOne(
-                        'SELECT COUNT(*) AS currentparts, COALESCE(SUM(size), 0) AS partsize FROM parts WHERE binaries_id = ?',
+                        'SELECT COUNT(*) AS currentparts, COALESCE(SUM(p.size), 0) AS partsize
+                         FROM parts p JOIN binaries b ON b.id = p.binaries_id
+                         WHERE p.binaries_id = ? AND p.partnumber BETWEEN 1 AND b.totalparts',
                         [$binaryId]
                     );
                     DB::update(
@@ -511,10 +520,11 @@ final class BinaryHandler
                 DB::update(
                     "UPDATE binaries b
                      INNER JOIN (
-                         SELECT p.binaries_id, COUNT(*) AS currentparts, COALESCE(SUM(p.size), 0) AS partsize
-                         FROM parts p
-                         WHERE p.binaries_id IN ({$placeholders})
-                         GROUP BY p.binaries_id
+                         SELECT selected.id AS binaries_id, COUNT(p.partnumber) AS currentparts, COALESCE(SUM(p.size), 0) AS partsize
+                         FROM binaries selected LEFT JOIN parts p ON p.binaries_id = selected.id
+                             AND p.partnumber BETWEEN 1 AND selected.totalparts
+                         WHERE selected.id IN ({$placeholders})
+                         GROUP BY selected.id
                      ) a ON a.binaries_id = b.id
                      SET b.currentparts = a.currentparts,
                          b.partsize = a.partsize,

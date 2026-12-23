@@ -188,15 +188,15 @@ final class HeaderStorageService
 
             // Flush binary aggregate updates
             if (! $transaction->hasErrors()) {
-                $touchedBinaryIds = $this->partHandler->getTouchedBinaryIds();
+                // A repeat header can raise the expected count without inserting a new segment.
+                $touchedBinaryIds = [...$this->partHandler->getTouchedBinaryIds(), ...$this->binaryHandler->expandedBinaryIds];
                 if (! $this->binaryHandler->refreshAggregates(
                     $touchedBinaryIds,
                     $this->config->sqlChunkSize
                 )) {
                     $transaction->markError();
                 }
-                // Only collections that gained parts are re-aggregated; the
-                // rest of the chunk's collections just get last_seen_at.
+                // Unchanged collections only need their last_seen_at refreshed.
                 $changedCollectionIds = $this->binaryHandler->collectionIdsForBinaries($touchedBinaryIds);
                 if (! $transaction->hasErrors() && ! $this->collectionHandler->refreshAggregates(
                     $changedCollectionIds,

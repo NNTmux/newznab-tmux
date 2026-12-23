@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Enums\ConfigurationDomain;
 use App\Models\Release;
 use App\Services\Binaries\BinariesConfig;
 use App\Services\CollectionCleanupService;
@@ -17,7 +18,9 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\AbstractLogger;
+use Tests\Support\ConfigurationTestBuilder;
 use Tests\TestCase;
 
 class NzbCreationReliabilityTest extends TestCase
@@ -258,6 +261,7 @@ class NzbCreationReliabilityTest extends TestCase
             'updated_at' => now(),
         ]);
         $this->insertWritableCbp(200, 2000, 1);
+        DB::table('binaries')->where('id', 2000)->update(['totalparts' => 3, 'currentparts' => 3]);
         DB::table('parts')->where('binaries_id', 2000)->delete();
         DB::table('parts')->insert([
             ['binaries_id' => 2000, 'messageid' => '<part02@example.test>', 'partnumber' => 2, 'size' => 200],
@@ -277,6 +281,7 @@ class NzbCreationReliabilityTest extends TestCase
         $this->assertLessThan(strpos($xml, 'part03@example.test'), strpos($xml, 'part02@example.test'));
         $this->assertStringContainsString('<group>alt.test</group>', $xml);
         $this->assertSame(0, DB::table('release_nzb_creation_failures')->count());
+        $this->assertDatabaseHas('releases', ['id' => 1, 'completion' => 100, 'size' => 600, 'totalpart' => 1]);
     }
 
     public function test_writer_orders_files_by_collection_then_name_across_batches(): void
@@ -330,6 +335,105 @@ class NzbCreationReliabilityTest extends TestCase
 
         $this->assertSame(['2000-1', '2000-2', '2000-3', '2000-4', '2000-5'], $this->segmentIds($xml));
         $this->assertSame(1, substr_count($xml, '<file '));
+    }
+
+    public function test_writer_uses_actual_segment_totals_and_bytes_for_small_releases(): void
+    {
+        ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['completion_percent' => 75]);
+        $this->insertRelease(1, 'j');
+        $this->insertRelease(2, 'k');
+        $this->insertWritableCbp(200, 2000, 1);
+        DB::table('binaries')->where('id', 2000)->update(['totalparts' => 4, 'currentparts' => 4]);
+        DB::table('parts')->insert([
+            ['binaries_id' => 2000, 'messageid' => '<third@example.test>', 'partnumber' => 3, 'size' => 300],
+            ['binaries_id' => 2000, 'messageid' => '<fourth@example.test>', 'partnumber' => 4, 'size' => 400],
+        ]);
+        $this->writeNzb(new BinariesConfig(nzbStreamRows: 2));
+
+        $this->assertDatabaseHas('releases', ['id' => 1, 'nzbstatus' => 1, 'completion' => 75, 'size' => 800, 'totalpart' => 1]);
+        $this->assertDatabaseHas('releases', ['id' => 2, 'completion' => 0]);
+    }
+
+    public function test_writer_refuses_a_sparse_nzb_even_when_the_cached_count_was_complete(): void
+    {
+        $this->insertRelease(1, 'j');
+        $this->insertWritableCbp(200, 2000, 1);
+        DB::table('binaries')->update(['totalparts' => 10, 'currentparts' => 10]);
+        $release = Release::query()->findOrFail(1);
+        $nzb = app(NzbService::class);
+        $result = $nzb->createNzbForRelease($release);
+
+        self::assertTrue($result->isDeterministicFailure());
+        self::assertFileDoesNotExist($nzb->getNzbPath($release->guid));
+        $this->assertDatabaseHas('releases', ['id' => 1, 'nzbstatus' => 0, 'completion' => 0]);
+    }
+
+    public function test_each_collection_must_pass_before_combining_segment_counts(): void
+    {
+        ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['completion_percent' => 60]);
+        $this->insertRelease(1, 'j');
+        $this->insertWritableCbp(200, 2000, 1);
+        DB::table('collections')->insert([
+            'id' => 201, 'releases_id' => 1, 'fromname' => 'poster@example.test',
+            'date' => '2026-07-13 10:00:00', 'xref' => 'alt.test:1', 'groups_id' => 1, 'totalfiles' => 1,
+        ]);
+        DB::table('binaries')->insert(['id' => 2001, 'collections_id' => 201, 'name' => 'Second.rar', 'totalparts' => 2]);
+        DB::table('parts')->insert(['binaries_id' => 2001, 'messageid' => '<second@example.test>', 'partnumber' => 1, 'size' => 200]);
+
+        $release = Release::query()->findOrFail(1);
+        $nzb = app(NzbService::class);
+        $this->assertTrue($nzb->createNzbForRelease($release)->isDeterministicFailure());
+        $this->assertFileDoesNotExist($nzb->getNzbPath($release->guid));
+
+        ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['completion_percent' => 50]);
+        $this->writeNzb(new BinariesConfig(nzbStreamRows: 1));
+        $this->assertEqualsWithDelta(200 / 3, (float) $release->refresh()->completion, 0.00001);
+        $this->assertDatabaseHas('releases', ['id' => 1, 'size' => 300, 'totalpart' => 2]);
+    }
+
+    public function test_split_sets_require_every_segment_even_if_the_site_threshold_is_met(): void
+    {
+        ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['completion_percent' => 50]);
+        $this->insertRelease(1, 'j');
+        $this->insertWritableCbp(200, 2000, 1);
+        DB::table('collections')->update(['subject' => 'Example__NZBSPLIT__12345678__NZBSPLIT__Example.7z.001', 'totalfiles' => 1]);
+        DB::table('binaries')->update(['totalparts' => 2]);
+        $release = Release::query()->findOrFail(1);
+        $nzb = app(NzbService::class);
+
+        $this->assertTrue($nzb->createNzbForRelease($release)->isDeterministicFailure());
+        $this->assertFileDoesNotExist($nzb->getNzbPath($release->guid));
+    }
+
+    /** @return array<string, array{int, int}> */
+    public static function invalidSegments(): array
+    {
+        return [
+            'duplicate within a batch' => [1, 10],
+            'duplicate across pages' => [1, 1],
+            'zero before the first page' => [0, 1],
+            'above the declared total' => [3, 10],
+        ];
+    }
+
+    #[DataProvider('invalidSegments')]
+    public function test_writer_rejects_invalid_segment_numbers(int $number, int $pageSize): void
+    {
+        $this->insertRelease(1, 'j');
+        $this->insertWritableCbp(200, 2000, 1);
+        DB::table('binaries')->update(['totalparts' => 2, 'currentparts' => 3]);
+        DB::table('parts')->insert([
+            ['binaries_id' => 2000, 'messageid' => '<extra@example.test>', 'partnumber' => $number, 'size' => 100],
+            ['binaries_id' => 2000, 'messageid' => '<last@example.test>', 'partnumber' => 2, 'size' => 100],
+        ]);
+        $release = Release::query()->findOrFail(1);
+        $nzb = new NzbService(app(CollectionCleanupService::class), new BinariesConfig(nzbStreamRows: $pageSize));
+        $result = $nzb->createNzbForRelease($release);
+
+        $this->assertTrue($result->isDeterministicFailure());
+        $this->assertSame('Invalid segment number for binary 2000.', $result->reason);
+        $this->assertFileDoesNotExist($nzb->getNzbPath($release->guid));
+        $this->assertSame([], glob(\dirname($nzb->getNzbPath($release->guid)).'/*.tmp*') ?: []);
     }
 
     public function test_writer_fails_deterministically_when_a_binary_has_no_parts(): void
@@ -509,6 +613,9 @@ class NzbCreationReliabilityTest extends TestCase
             categories_id INTEGER,
             postdate DATETIME NULL,
             nzbstatus INTEGER,
+            size INTEGER DEFAULT 0,
+            totalpart INTEGER DEFAULT 0,
+            completion REAL DEFAULT 0,
             nzb_creation_claimed_at DATETIME NULL,
             nzb_creation_claim_token VARCHAR(64) NULL
         )');
@@ -529,6 +636,8 @@ class NzbCreationReliabilityTest extends TestCase
         DB::statement('CREATE TABLE collections (
             id INTEGER PRIMARY KEY,
             releases_id INTEGER NULL,
+            totalfiles INTEGER DEFAULT 0,
+            subject VARCHAR(255) NULL,
             fromname VARCHAR(255) NULL,
             date DATETIME NULL,
             xref TEXT NULL,
@@ -539,6 +648,7 @@ class NzbCreationReliabilityTest extends TestCase
             collections_id INTEGER,
             name VARCHAR(255) NULL,
             totalparts INTEGER NULL,
+            filenumber INTEGER DEFAULT 0,
             currentparts INTEGER NOT NULL DEFAULT 0
         )');
         DB::statement('CREATE TABLE parts (

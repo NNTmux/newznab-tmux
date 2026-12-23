@@ -762,17 +762,18 @@ final class CollectionHandler
             return true;
         }
 
-        $inProgressStatuses = [
-            CollectionFileCheckStatus::Default->value,
-            CollectionFileCheckStatus::CompleteCollection->value,
+        // Late articles can both fill gaps and introduce a new, unfinished file.
+        $recheck = [
+            CollectionFileCheckStatus::PendingCompletion->value,
+            CollectionFileCheckStatus::Sized->value,
             CollectionFileCheckStatus::CompleteParts->value,
-            CollectionFileCheckStatus::TempComplete->value,
-            CollectionFileCheckStatus::ZeroPart->value,
         ];
+        $inProgressStatuses = [...CollectionFileCheckStatus::staleReconcilableValues(), ...$recheck];
 
         try {
             $chunkSize = max(1, min($chunkSize, $this->sqlChunkSize));
             if (DB::getDriverName() === 'sqlite') {
+                $readyIds = [];
                 foreach ($collectionIds as $collectionId) {
                     $aggregate = DB::selectOne(
                         'SELECT COUNT(*) AS currentfiles,
@@ -794,17 +795,28 @@ final class CollectionHandler
                     $ready = \in_array((int) $collection->filecheck, $inProgressStatuses, true)
                         && $totalFiles > 0
                         && ($currentFiles === $totalFiles || $currentFiles === $totalFiles + 1)
-                        && (int) $aggregate->completefiles >= $totalFiles;
+                        && (int) $aggregate->completefiles === $currentFiles;
+                    $status = (int) $collection->filecheck;
+                    if ($ready) {
+                        $readyIds[] = $collectionId;
+                        $status = CollectionFileCheckStatus::Sized->value;
+                    } elseif (in_array($status, $recheck, true)) {
+                        $status = CollectionFileCheckStatus::Default->value;
+                    }
 
                     DB::update(
                         'UPDATE collections SET filesize = ?, last_seen_at = ?, filecheck = ? WHERE id = ?',
                         [
                             (int) $aggregate->filesize,
                             now()->format('Y-m-d H:i:s'),
-                            $ready ? CollectionFileCheckStatus::Sized->value : (int) $collection->filecheck,
+                            $status,
                             $collectionId,
                         ]
                     );
+                }
+
+                foreach (array_chunk($readyIds, $chunkSize) as $chunk) {
+                    CollectionCompletion::holdIncomplete($chunk, CollectionFileCheckStatus::Sized, 100);
                 }
 
                 return true;
@@ -813,6 +825,7 @@ final class CollectionHandler
             foreach (array_chunk($collectionIds, $chunkSize) as $chunk) {
                 $idPlaceholders = RawSql::placeholders(\count($chunk));
                 $statusPlaceholders = RawSql::placeholders(\count($inProgressStatuses));
+                $recheckPlaceholders = RawSql::placeholders(\count($recheck));
                 DB::update(
                     "UPDATE collections c
                      INNER JOIN (
@@ -830,10 +843,13 @@ final class CollectionHandler
                              WHEN c.filecheck IN ({$statusPlaceholders})
                               AND c.totalfiles > 0
                               AND a.currentfiles IN (c.totalfiles, c.totalfiles + 1)
-                              AND a.completefiles >= c.totalfiles
-                             THEN ? ELSE c.filecheck END",
-                    [...$chunk, ...$inProgressStatuses, CollectionFileCheckStatus::Sized->value]
+                              AND a.completefiles = a.currentfiles
+                             THEN ?
+                             WHEN c.filecheck IN ({$recheckPlaceholders}) THEN ?
+                             ELSE c.filecheck END",
+                    [...$chunk, ...$inProgressStatuses, CollectionFileCheckStatus::Sized->value, ...$recheck, CollectionFileCheckStatus::Default->value]
                 );
+                CollectionCompletion::holdIncomplete($chunk, CollectionFileCheckStatus::Sized, 100);
             }
 
             return true;

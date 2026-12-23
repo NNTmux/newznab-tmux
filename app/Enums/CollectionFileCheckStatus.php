@@ -45,6 +45,9 @@ enum CollectionFileCheckStatus: int
      */
     case ObfuscatedHold = 17;
 
+    /** Waiting for additional articles before checking coverage again. */
+    case PendingCompletion = 19;
+
     /**
      * Get the human-readable description for this status.
      */
@@ -61,6 +64,7 @@ enum CollectionFileCheckStatus: int
             self::TempComplete => 'Temporarily complete',
             self::ZeroPart => 'Zero-part collection',
             self::ObfuscatedHold => 'Held for obfuscated upload assembly',
+            self::PendingCompletion => 'Waiting for missing files or segments',
         };
     }
 
@@ -86,10 +90,7 @@ enum CollectionFileCheckStatus: int
     }
 
     /**
-     * Incomplete statuses that take the stale path once the collection delay
-     * passes: totalfiles is lowered to the files present and the collection
-     * is promoted. Legacy 10/15/16 rows used to be re-reconciled every cycle
-     * until the collection timeout because only 0/1/10 were promoted.
+     * Incomplete statuses checked for coverage after the collection delay.
      *
      * @return list<int>
      */
@@ -111,7 +112,7 @@ enum CollectionFileCheckStatus: int
      */
     public static function stuckCleanupValues(): array
     {
-        return [...self::staleReconcilableValues(), self::ObfuscatedHold->value];
+        return [...self::staleReconcilableValues(), self::ObfuscatedHold->value, self::PendingCompletion->value];
     }
 
     /**
@@ -127,6 +128,7 @@ enum CollectionFileCheckStatus: int
             self::CompleteParts,
             self::TempComplete,
             self::ZeroPart,
+            self::PendingCompletion,
         ];
     }
 }

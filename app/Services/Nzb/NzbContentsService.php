@@ -188,10 +188,10 @@ class NzbContentsService
             }
         } // End foreach $nzbFile->file
 
-        // Calculate completion
-        $completion = $this->calculateCompletion($actualParts, $artificialParts);
-
-        Release::query()->where('id', $relID)->update(['completion' => $completion]);
+        // Subject estimates only fill unknown completion. The writer counts actual segments.
+        Release::query()->where('id', $relID)->where('completion', 0)->update([
+            'completion' => $this->calculateCompletion($actualParts, $artificialParts),
+        ]);
 
         // If NFO check was requested, return the found message ID (prioritizing explicit)
         if ($nfoCheck && $nfoMessageId !== null && \strlen($nfoMessageId['id']) > 1) {

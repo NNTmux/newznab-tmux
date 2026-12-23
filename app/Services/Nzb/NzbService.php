@@ -10,6 +10,7 @@ use App\Services\Binaries\BinariesConfig;
 use App\Services\CollectionCleanupService;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\NameFixing\NzbSplitUnwrapper;
+use App\Support\Configuration\IngestionConfigurationData;
 use App\Support\Data\NzbCreationResult;
 use App\Support\Database\RawSql;
 use Illuminate\Database\QueryException;
@@ -72,12 +73,13 @@ class NzbService
     ) {
         $this->binariesConfig = $binariesConfig ?? BinariesConfig::fromSettings();
         try {
-            $nzbSplitLevel = (int) app(ConfigurationProvider::class)->ingestion()->nzbSplitLevel;
+            $ingestion = app(ConfigurationProvider::class)->ingestion();
         } catch (QueryException $e) {
             // Table doesn't exist yet (e.g., during migrations or tests)
-            $nzbSplitLevel = 1;
+            $ingestion = null;
         }
-        $this->nzbSplitLevel = $nzbSplitLevel;
+        $this->nzbSplitLevel = $ingestion->nzbSplitLevel ?? 1;
+        $this->completionPercent = ($ingestion ?? IngestionConfigurationData::defaults())->completionPercent;
         $this->siteNzbPaths = $this->buildCandidateNzbBasePaths((string) config('nntmux_settings.path_to_nzbs'));
         $this->siteNzbPath = $this->selectPreferredNzbBasePath($this->siteNzbPaths);
         $this->nzbCommentString = sprintf(
@@ -91,6 +93,8 @@ class NzbService
     }
 
     private readonly BinariesConfig $binariesConfig;
+
+    private readonly int $completionPercent;
 
     /**
      * Write an NZB file for a release.
@@ -107,7 +111,7 @@ class NzbService
         try {
             $collections = [];
             $rows = DB::select(
-                'SELECT c.id, c.fromname, c.xref, UNIX_TIMESTAMP(c.date) AS udate
+                'SELECT c.id, c.totalfiles, c.subject, c.fromname, c.xref, UNIX_TIMESTAMP(c.date) AS udate
                  FROM collections c
                  INNER JOIN usenet_groups g ON g.id = c.groups_id
                  WHERE c.releases_id = ? ORDER BY c.id',
@@ -208,6 +212,12 @@ class NzbService
                 }
             }
 
+            // Check the segments actually emitted, including any late changes since sizing.
+            $completion = $context->completion($this->completionPercent);
+            if ($completion === null) {
+                return NzbCreationResult::deterministic('Incomplete files or segments in NZB.', $collectionIds, $path);
+            }
+
             $XMLWriter->writeComment($this->siteCommentString);
             $XMLWriter->endElement(); // nzb
             $XMLWriter->endDocument();
@@ -230,8 +240,12 @@ class NzbService
                 return NzbCreationResult::transient("Final NZB file is missing or unreadable: {$path}", $collectionIds, $path);
             }
 
-            DB::transaction(function () use ($release): void {
-                $release->update($this->successfulReleaseUpdateValues());
+            DB::transaction(function () use ($release, $context, $completion): void {
+                $release->update($this->successfulReleaseUpdateValues() + [
+                    'completion' => $completion,
+                    'size' => $context->bytes,
+                    'totalpart' => $context->files,
+                ]);
 
                 if (NzbCreationCandidateQuery::supportsFailureState()) {
                     ReleaseNzbCreationFailure::query()
@@ -309,7 +323,7 @@ class NzbService
     private function releaseBinaries(int $releaseId): \Generator
     {
         yield from DB::cursor(
-            'SELECT b.id, b.collections_id, b.name, b.totalparts, b.currentparts
+            'SELECT b.id, b.collections_id, b.name, b.filenumber, b.totalparts, b.currentparts
              FROM collections c
              INNER JOIN binaries b ON b.collections_id = c.id
              WHERE c.releases_id = ?
@@ -336,7 +350,7 @@ class NzbService
         foreach ($batch as $binary) {
             $binaryId = (int) $binary->id;
             $collectionId = (int) $binary->collections_id;
-            $parts = $paged ? $this->loadBinaryPartPage($binaryId, 0, $pageSize) : ($partsByBinary[$binaryId] ?? []);
+            $parts = $paged ? $this->loadBinaryPartPage($binaryId, null, $pageSize) : ($partsByBinary[$binaryId] ?? []);
             if ($parts === []) {
                 return NzbCreationResult::deterministic("Binary {$binaryId} has no parts.", $context->collectionIds, $context->path);
             }
@@ -358,9 +372,19 @@ class NzbService
             $XMLWriter->endElement(); // groups
             $XMLWriter->startElement('segments');
 
+            $lastPartNumber = 0;
+            $segments = 0;
             do {
-                $lastPartNumber = 0;
-                foreach ($parts as $part) {
+                foreach ($parts as $index => $part) {
+                    if ((int) $part->partnumber <= $lastPartNumber || (int) $part->partnumber > (int) $binary->totalparts) {
+                        return NzbCreationResult::deterministic("Invalid segment number for binary {$binaryId}.", $context->collectionIds, $context->path);
+                    }
+                    // Validate one extra row so a duplicate at the page boundary cannot be skipped.
+                    if ($paged && $index === $pageSize) {
+                        break;
+                    }
+                    $segments++;
+                    $context->bytes += (int) $part->size;
                     $messageId = $this->normalizeSegmentMessageId($part->messageid);
                     if ($messageId === '') {
                         return NzbCreationResult::deterministic("Part {$part->partnumber} for binary {$binaryId} has an empty message ID.", $context->collectionIds, $context->path);
@@ -374,7 +398,7 @@ class NzbService
                     $lastPartNumber = (int) $part->partnumber;
                 }
 
-                $morePages = $paged && \count($parts) === $pageSize;
+                $morePages = $paged && \count($parts) > $pageSize;
                 if ($morePages) {
                     if (! $this->flushXmlWriter($XMLWriter, $gz)) {
                         return NzbCreationResult::transient("Failed to write NZB file entry to temporary file: {$context->tempPath}", $context->collectionIds, $context->path);
@@ -383,6 +407,7 @@ class NzbService
                 }
             } while ($morePages && $parts !== []);
 
+            $context->recordFile($binary, $segments);
             $XMLWriter->endElement(); // segments
             $XMLWriter->endElement(); // file
             if (! $this->flushXmlWriter($XMLWriter, $gz)) {
@@ -420,13 +445,13 @@ class NzbService
      *
      * @return list<object>
      */
-    private function loadBinaryPartPage(int $binaryId, int $afterPartNumber, int $pageSize): array
+    private function loadBinaryPartPage(int $binaryId, ?int $afterPartNumber, int $pageSize): array
     {
         return DB::select(
-            'SELECT partnumber, messageid, size FROM parts
-             WHERE binaries_id = ? AND partnumber > ?
-             ORDER BY partnumber LIMIT '.$pageSize,
-            [$binaryId, $afterPartNumber]
+            'SELECT partnumber, messageid, size FROM parts WHERE binaries_id = ?'
+            .($afterPartNumber === null ? '' : ' AND partnumber > ?')
+            .' ORDER BY partnumber LIMIT '.($pageSize + 1),
+            $afterPartNumber === null ? [$binaryId] : [$binaryId, $afterPartNumber]
         );
     }
 

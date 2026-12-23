@@ -119,7 +119,7 @@ final class ObfuscatedUploadAssemblerTest extends TestCase
         $this->assertNotContains(CollectionFileCheckStatus::ObfuscatedHold->value, $this->statuses());
     }
 
-    public function test_disabled_assembler_leaves_articles_to_the_stale_path(): void
+    public function test_disabled_assembler_leaves_incomplete_articles_waiting_for_segments(): void
     {
         $this->ingestCountedUpload('bob@home.com', [3, 2]);
         $this->travel(3)->hours();
@@ -127,7 +127,7 @@ final class ObfuscatedUploadAssemblerTest extends TestCase
         $this->processor(enabled: false)->processIncompleteCollections(self::GROUP);
 
         $this->assertSame(5, DB::table('collections')->count());
-        $this->assertSame([CollectionFileCheckStatus::CompleteParts->value], $this->statuses());
+        $this->assertSame([CollectionFileCheckStatus::PendingCompletion->value], $this->statuses());
     }
 
     public function test_command_dry_run_reports_without_writing(): void

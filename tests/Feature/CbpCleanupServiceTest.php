@@ -572,6 +572,7 @@ class CbpCleanupServiceTest extends TestCase
             name VARCHAR(255),
             searchname VARCHAR(255),
             totalpart INTEGER,
+            completion REAL DEFAULT 0,
             groups_id INTEGER,
             adddate DATETIME NULL,
             guid VARCHAR(64),
@@ -616,6 +617,7 @@ class CbpCleanupServiceTest extends TestCase
             name VARCHAR(255),
             collections_id INTEGER,
             totalparts INTEGER,
+            filenumber INTEGER DEFAULT 0,
             currentparts INTEGER NOT NULL DEFAULT 0
         )');
         DB::statement('CREATE TABLE parts (

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Enums\CollectionFileCheckStatus;
+use App\Enums\ConfigurationDomain;
 use App\Services\Binaries\BinariesConfig;
 use App\Services\Binaries\CollectionHandler;
 use App\Services\Binaries\HeaderStorageService;
@@ -14,6 +15,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\ConfigurationTestBuilder;
 use Tests\TestCase;
 
 class CbpReleaseEligibilityTest extends TestCase
@@ -114,6 +116,23 @@ class CbpReleaseEligibilityTest extends TestCase
         $this->assertSame(200, (int) DB::table('collections')->value('filesize'));
     }
 
+    public function test_an_increased_segment_total_reopens_a_sized_collection_even_for_a_duplicate(): void
+    {
+        $storage = $this->storage();
+        $group = ['id' => 1, 'name' => 'alt.test'];
+        $name = 'Example [1/1] ';
+        $first = $this->header(1, 1, $name, 1);
+        $second = $this->header(2, 2, $name);
+        $this->assertSame([], $storage->store([$first, $second], $group));
+        $id = (int) DB::table('collections')->value('id');
+        $this->assertStatus($id, CollectionFileCheckStatus::Sized);
+        $this->assertDatabaseHas('binaries', ['totalparts' => 2, 'currentparts' => 2]);
+
+        $this->assertSame([], $storage->store([$this->header(2, 2, $name, 3)], $group));
+        $this->assertStatus($id, CollectionFileCheckStatus::Default);
+        $this->assertDatabaseHas('binaries', ['totalparts' => 3, 'currentparts' => 2, 'partcheck' => 0]);
+    }
+
     public function test_bounded_pages_preserve_completed_statuses_and_reconcile_all_eligible_collections(): void
     {
         $pending = [];
@@ -164,6 +183,121 @@ class CbpReleaseEligibilityTest extends TestCase
         $this->assertFalse(DB::table('collections')->where('id', $id)->exists());
     }
 
+    public function test_sparse_collection_waits_for_articles_without_blocking_other_rows_and_expires(): void
+    {
+        $stale = now()->subHours(3)->format('Y-m-d H:i:s');
+        $id = $this->nzbSplitCollection(0, 2, $stale, 'Example');
+        DB::table('binaries')->where('collections_id', $id)->update(['totalparts' => 10, 'filenumber' => 0]);
+        $next = $this->collection(1, $stale);
+
+        $this->process(1);
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+        $this->assertSame(0, (int) DB::table('collections')->where('id', $id)->value('totalfiles'));
+        $this->assertStatus($next, CollectionFileCheckStatus::Sized);
+
+        $this->travel(3)->days();
+        $this->process(1);
+        $this->assertDatabaseMissing('collections', ['id' => $id]);
+        $this->assertDatabaseMissing('binaries', ['collections_id' => $id]);
+        $this->assertStatus($next, CollectionFileCheckStatus::Sized);
+    }
+
+    public function test_a_collection_without_binaries_cannot_be_promoted(): void
+    {
+        $id = DB::table('collections')->insertGetId(['groups_id' => 1, 'dateadded' => now()->subHours(3)]);
+        $this->process(1);
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+    }
+
+    #[DataProvider('completionCases')]
+    public function test_delayed_segment_coverage_uses_the_site_setting(int $threshold, int $received, bool $eligible): void
+    {
+        ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['completion_percent' => $threshold]);
+        $id = $this->collection(1, now()->subHours(3)->format('Y-m-d H:i:s'));
+        $binary = DB::table('binaries')->where('collections_id', $id)->value('id');
+        DB::table('binaries')->where('id', $binary)->update(['totalparts' => 100]);
+        $parts = [];
+        for ($i = 2; $i <= $received; $i++) {
+            $parts[] = ['binaries_id' => $binary, 'partnumber' => $i, 'size' => 100, 'number' => $i, 'messageid' => "<$i@example.test>"];
+        }
+        DB::table('parts')->insert($parts);
+        $this->process(1);
+        $this->assertStatus($id, $eligible ? CollectionFileCheckStatus::Sized : CollectionFileCheckStatus::PendingCompletion);
+    }
+
+    /** @return list<array{int, int, bool}> */
+    public static function completionCases(): array
+    {
+        return [[97, 96, false], [97, 97, true], [90, 96, true], [100, 99, false], [0, 5, true]];
+    }
+
+    public function test_late_segments_reopen_a_held_collection(): void
+    {
+        ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['completion_percent' => 95]);
+        $group = ['id' => 1, 'name' => 'alt.test'];
+        $storage = $this->storage();
+        $name = 'Late.Release [1/1] ';
+        $this->assertSame([], $storage->store([$this->header(1, 1, $name)], $group));
+        DB::table('collections')->update(['dateadded' => now()->subHours(3)]);
+        $this->process(1);
+        $id = (int) DB::table('collections')->value('id');
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+        $this->assertSame([], $storage->store([$this->header(2, 2, $name)], $group));
+        $this->assertStatus($id, CollectionFileCheckStatus::Sized);
+    }
+
+    public function test_volume_gaps_block_both_paths_until_the_missing_volume_arrives(): void
+    {
+        $id = $this->nzbSplitCollection(0, 2, now()->subHours(3)->format('Y-m-d H:i:s'), 'Set');
+        foreach ([1 => 1, 2 => 3] as $file => $volume) {
+            DB::table('binaries')->where('filenumber', $file)->update([
+                'name' => "\"Example.part00$volume.rar\" yEnc", 'filenumber' => 0,
+            ]);
+        }
+        $this->process(1);
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+
+        $binary = DB::table('binaries')->insertGetId(['collections_id' => $id, 'totalparts' => 1, 'name' => '"Example.part002.rar" yEnc', 'currentparts' => 1, 'partcheck' => 1]);
+        DB::table('parts')->insert(['binaries_id' => $binary, 'partnumber' => 1, 'size' => 100, 'number' => 3, 'messageid' => '<3@example.test>']);
+        $handler = new CollectionHandler;
+        $this->assertTrue($handler->refreshAggregates([$id]));
+        $this->process(1);
+        $this->assertStatus($id, CollectionFileCheckStatus::Sized);
+        $this->assertSame(3, (int) DB::table('collections')->where('id', $id)->value('totalfiles'));
+
+        DB::table('binaries')->where('id', $binary)->update(['name' => '"Example.part002.rar.par2" yEnc']);
+        $this->assertTrue($handler->refreshAggregates([$id]));
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+    }
+
+    public function test_a_segment_outside_the_declared_range_cannot_replace_a_missing_one(): void
+    {
+        ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['completion_percent' => 97]);
+        $id = $this->collection(1, now()->subHours(3)->format('Y-m-d H:i:s'));
+        DB::table('binaries')->update(['totalparts' => 2]);
+        DB::table('parts')->insert(['binaries_id' => DB::table('binaries')->value('id'), 'partnumber' => 3, 'size' => 100, 'number' => 3, 'messageid' => '<3@example.test>']);
+        $this->process(1);
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+        $this->assertSame(1, (int) DB::table('binaries')->value('currentparts'));
+    }
+
+    public function test_file_zero_does_not_substitute_for_a_missing_numbered_file(): void
+    {
+        $id = $this->nzbSplitCollection(2, 2, now()->subHours(3)->format('Y-m-d H:i:s'), 'Regular');
+        DB::table('binaries')->update(['filenumber' => 0]);
+        DB::table('binaries')->where('id', DB::table('binaries')->max('id'))->update(['name' => '[0/2] "Example.nzb.gz" yEnc']);
+        $this->process(1);
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+    }
+
+    public function test_extra_files_cannot_replace_a_gap_in_the_declared_file_numbers(): void
+    {
+        $id = $this->nzbSplitCollection(3, 3, now()->subHours(3)->format('Y-m-d H:i:s'), 'Regular');
+        DB::table('binaries')->where('filenumber', 2)->update(['filenumber' => 4]);
+        $this->process(1);
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+    }
+
     public function test_stale_collection_above_a_younger_reset_collection_is_still_reconciled(): void
     {
         // tmux:start --reset-collections moves dateadded forward on old rows,
@@ -205,7 +339,7 @@ class CbpReleaseEligibilityTest extends TestCase
         }
     }
 
-    public function test_incomplete_ordinary_set_still_takes_the_stale_path(): void
+    public function test_missing_whole_files_cannot_be_hidden_by_lowering_the_declared_count(): void
     {
         $id = $this->nzbSplitCollection(
             declaredFiles: 5,
@@ -216,18 +350,18 @@ class CbpReleaseEligibilityTest extends TestCase
 
         $this->process(1);
 
-        $this->assertStatus($id, CollectionFileCheckStatus::Sized);
-        $this->assertSame(3, (int) DB::table('collections')->where('id', $id)->value('totalfiles'));
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+        $this->assertSame(5, (int) DB::table('collections')->where('id', $id)->value('totalfiles'));
     }
 
-    public function test_nzb_split_hold_can_be_disabled(): void
+    public function test_disabling_special_nzb_split_rules_still_requires_all_declared_files(): void
     {
         config(['nntmux.nzbsplit_require_complete_sets' => false]);
         $id = $this->nzbSplitCollection(declaredFiles: 5, presentFiles: 3, createdAt: now()->subHours(3)->format('Y-m-d H:i:s'));
 
         $this->process(1);
 
-        $this->assertStatus($id, CollectionFileCheckStatus::Sized);
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
     }
 
     public function test_nzb_split_set_without_declared_file_count_takes_the_stale_path(): void
@@ -239,7 +373,16 @@ class CbpReleaseEligibilityTest extends TestCase
         $this->assertStatus($id, CollectionFileCheckStatus::Sized);
     }
 
-    public function test_legacy_incomplete_statuses_take_the_stale_path(): void
+    public function test_split_sets_with_unknown_file_counts_are_checked_before_sizing(): void
+    {
+        ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['completion_percent' => 50]);
+        $id = $this->nzbSplitCollection(0, 1, now()->subHours(3)->format('Y-m-d H:i:s'));
+        DB::table('binaries')->update(['totalparts' => 2]);
+        $this->process(1);
+        $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+    }
+
+    public function test_legacy_incomplete_statuses_are_also_checked_for_missing_files(): void
     {
         $ids = [];
         foreach ([CollectionFileCheckStatus::LegacyIncomplete, CollectionFileCheckStatus::TempComplete, CollectionFileCheckStatus::ZeroPart] as $status) {
@@ -251,8 +394,8 @@ class CbpReleaseEligibilityTest extends TestCase
         $this->process(1);
 
         foreach ($ids as $id) {
-            $this->assertStatus($id, CollectionFileCheckStatus::Sized);
-            $this->assertSame(1, (int) DB::table('collections')->where('id', $id)->value('totalfiles'));
+            $this->assertStatus($id, CollectionFileCheckStatus::PendingCompletion);
+            $this->assertSame(5, (int) DB::table('collections')->where('id', $id)->value('totalfiles'));
         }
     }
 
@@ -368,9 +511,9 @@ class CbpReleaseEligibilityTest extends TestCase
             'dateadded' => $createdAt,
             'added' => $createdAt,
             'last_seen_at' => now(),
-            'totalfiles' => 2,
+            'totalfiles' => 1,
         ]);
-        $binaryId = DB::table('binaries')->insertGetId(['collections_id' => $id, 'totalparts' => 2]);
+        $binaryId = DB::table('binaries')->insertGetId(['collections_id' => $id, 'totalparts' => 1]);
         DB::table('parts')->insert([
             'binaries_id' => $binaryId, 'partnumber' => 1, 'size' => 100,
             'number' => $binaryId, 'messageid' => '<'.$binaryId.'@example.test>',
@@ -420,12 +563,12 @@ class CbpReleaseEligibilityTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function header(int $number, int $part, string $subject = 'Unknown.Count.Release'): array
+    private function header(int $number, int $part, string $subject = 'Unknown.Count.Release', int $total = 2): array
     {
         return [
             'Number' => $number, 'From' => 'poster@example.test', 'Date' => now()->timestamp,
             'Message-ID' => '<'.$number.'@example.test>', 'Bytes' => 100, 'Xref' => '',
-            'matches' => [$subject.' ('.$part.'/2)', $subject, $part, 2],
+            'matches' => [$subject.' ('.$part.'/'.$total.')', $subject, $part, $total],
         ];
     }
 

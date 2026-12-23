@@ -276,6 +276,7 @@ class BinariesStorageInternalsTest extends TestCase
                 'non-ASCII message ID' => [1, "<invalid\u{00E9}@example>"],
                 'oversize message ID' => [1, str_repeat('x', 256)],
                 'zero part number' => [0, '<valid@example>'],
+                'part beyond declared total' => [3, '<valid@example>'],
             ] as $name => [$partNumber, $messageId]) {
                 yield $name.' tracking='.(int) $repairTracking => [$repairTracking, $partNumber, $messageId];
             }

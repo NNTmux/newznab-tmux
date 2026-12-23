@@ -11,6 +11,7 @@ use App\Models\Release;
 use App\Models\ReleaseNzbCreationFailure;
 use App\Models\UsenetGroup;
 use App\Services\Binaries\BinariesConfig;
+use App\Services\Binaries\CollectionCompletion;
 use App\Services\Binaries\Obfuscated\ObfuscatedUploadAssembler;
 use App\Services\Binaries\Obfuscated\ObfuscatedUploadConfig;
 use App\Services\Categorization\CategorizationService;
@@ -385,8 +386,8 @@ final class ReleaseProcessingService
     }
 
     /**
-     * Merge per-article-obfuscated uploads before the stale path would promote and delete
-     * their one-part collections. A failure is logged and never stops release processing.
+     * Assemble obfuscated uploads before individual articles are checked for coverage.
+     * A failure is logged and never stops release processing.
      */
     private function assembleObfuscatedUploads(?int $groupId): void
     {
@@ -439,8 +440,14 @@ final class ReleaseProcessingService
             $lastId = (int) end($ids);
             // Re-checks the status: a collection another worker moved on between
             // the SELECT and this UPDATE must not be pulled back to Sized.
+            // Only infer a missing counter once coverage passes. Held collections
+            // can still gain whole files as more headers arrive.
             $updated += DB::update(
-                'UPDATE collections SET filecheck = ? WHERE id IN ('.RawSql::placeholders(\count($ids)).') AND filecheck = ?',
+                'UPDATE collections SET filecheck = ?,
+                    totalfiles = CASE WHEN totalfiles = 0
+                        THEN (SELECT COUNT(*) FROM binaries WHERE collections_id = collections.id)
+                        ELSE totalfiles END
+                 WHERE id IN ('.RawSql::placeholders(\count($ids)).') AND filecheck = ?',
                 [CollectionFileCheckStatus::Sized->value, ...$ids, $complete]
             );
         } while (\count($ids) === $batchSize);
@@ -456,14 +463,8 @@ final class ReleaseProcessingService
      */
     private function reconcileIncompleteCollections(?int $groupId): void
     {
-        $statuses = [
-            CollectionFileCheckStatus::Default->value,
-            CollectionFileCheckStatus::CompleteCollection->value,
-            CollectionFileCheckStatus::CompleteParts->value,
-            CollectionFileCheckStatus::TempComplete->value,
-            CollectionFileCheckStatus::ZeroPart->value,
-            CollectionFileCheckStatus::LegacyIncomplete->value,
-        ];
+        $staleStatuses = CollectionFileCheckStatus::staleReconcilableValues();
+        $statuses = [...$staleStatuses, CollectionFileCheckStatus::CompleteParts->value];
 
         // Two passes instead of one OR: each is index-friendly, and every row
         // is reconciled on its own, so the split does not change the result.
@@ -477,7 +478,6 @@ final class ReleaseProcessingService
         );
 
         $cutoff = now()->subHours($this->settings->collectionDelayTime);
-        $staleStatuses = array_values(array_diff($statuses, [CollectionFileCheckStatus::CompleteParts->value]));
         // Cap the keyset at the newest stale id. Without it the last page scans
         // every young collection to the end of the table. Both lookups range
         // over collections_dateadded_idx, so they cost one pass over the stale
@@ -547,7 +547,9 @@ final class ReleaseProcessingService
                  LEFT JOIN (
                     SELECT p.binaries_id, COUNT(*) currentparts, COALESCE(SUM(p.size), 0) partsize
                     FROM parts p INNER JOIN binaries selected ON selected.id = p.binaries_id
-                    WHERE selected.collections_id IN ({$idPlaceholders}) GROUP BY p.binaries_id
+                    WHERE selected.collections_id IN ({$idPlaceholders})
+                      AND p.partnumber BETWEEN 1 AND selected.totalparts
+                    GROUP BY p.binaries_id
                  ) p ON p.binaries_id = b.id
                  SET b.currentparts = COALESCE(p.currentparts, 0),
                      b.partsize = COALESCE(p.partsize, 0),
@@ -568,21 +570,16 @@ final class ReleaseProcessingService
                     FROM binaries b WHERE b.collections_id IN ({$idPlaceholders}) GROUP BY b.collections_id
                  ) a ON a.collections_id = c.id
                  SET c.filesize = COALESCE(a.filesize, 0),
-                     c.totalfiles = CASE
-                        WHEN COALESCE(c.dateadded, c.added) < ?
-                         AND c.filecheck IN ({$staleStatuses}){$holdNzbSplit}
-                        THEN COALESCE(a.currentfiles, 0) ELSE c.totalfiles END,
                      c.filecheck = CASE
                         WHEN c.totalfiles > 0
                          AND COALESCE(a.currentfiles, 0) IN (c.totalfiles, c.totalfiles + 1)
-                         AND COALESCE(a.completefiles, 0) >= c.totalfiles THEN ?
+                         AND a.completefiles = a.currentfiles THEN ?
                         WHEN COALESCE(c.dateadded, c.added) < ?
                          AND c.filecheck IN ({$staleStatuses}){$holdNzbSplit} THEN ?
                         ELSE c.filecheck END
                  WHERE c.id IN ({$idPlaceholders}) AND c.filecheck IN ({$statusPlaceholders})",
                 [
                     ...$collectionIds,
-                    now()->subHours($this->settings->collectionDelayTime),
                     CollectionFileCheckStatus::CompleteParts->value,
                     now()->subHours($this->settings->collectionDelayTime),
                     CollectionFileCheckStatus::CompleteParts->value,
@@ -590,13 +587,13 @@ final class ReleaseProcessingService
                     ...$statuses,
                 ]
             );
+            CollectionCompletion::holdIncomplete($collectionIds, CollectionFileCheckStatus::CompleteParts, $this->settings->completion);
         }, self::MAX_RETRIES);
     }
 
     /**
-     * NZBSPLIT sets carry no PAR2, so a missing volume makes the download unusable. Their declared
-     * `[n/m]` file count is kept instead of being lowered to the files seen after the delay; a set
-     * that never completes is removed by the stuck-collection cleanup at the collection timeout.
+     * NZBSPLIT sets carry no PAR2. Strict mode requires every segment, even
+     * when the configured threshold permits ordinary releases with gaps.
      */
     private function holdsNzbSplitCollection(string $subject, int $totalFiles): bool
     {
@@ -627,7 +624,9 @@ final class ReleaseProcessingService
                 $binaryIds = DB::table('binaries')->where('collections_id', $collectionId)->pluck('id')->all();
                 foreach ($binaryIds as $binaryId) {
                     $aggregate = DB::selectOne(
-                        'SELECT COUNT(*) currentparts, COALESCE(SUM(size), 0) partsize FROM parts WHERE binaries_id = ?',
+                        'SELECT COUNT(*) currentparts, COALESCE(SUM(p.size), 0) partsize
+                         FROM parts p JOIN binaries b ON b.id = p.binaries_id
+                         WHERE p.binaries_id = ? AND p.partnumber BETWEEN 1 AND b.totalparts',
                         [$binaryId]
                     );
                     DB::update(
@@ -652,18 +651,18 @@ final class ReleaseProcessingService
                     && strtotime((string) $createdAt) < now()->subHours($this->settings->collectionDelayTime)->timestamp
                     && \in_array((int) $collection->filecheck, CollectionFileCheckStatus::staleReconcilableValues(), true)
                     && ! $this->holdsNzbSplitCollection((string) ($collection->subject ?? ''), (int) $collection->totalfiles);
-                $totalFiles = $stale ? (int) $aggregate->currentfiles : (int) $collection->totalfiles;
+                $totalFiles = (int) $collection->totalfiles;
                 $ready = $totalFiles > 0
                     && \in_array((int) $aggregate->currentfiles, [$totalFiles, $totalFiles + 1], true)
-                    && (int) $aggregate->completefiles >= $totalFiles;
+                    && (int) $aggregate->completefiles === (int) $aggregate->currentfiles;
                 DB::table('collections')->where('id', $collectionId)->update([
                     'filesize' => (int) $aggregate->filesize,
-                    'totalfiles' => $totalFiles,
                     'filecheck' => $ready || $stale
                         ? CollectionFileCheckStatus::CompleteParts->value
                         : (int) $collection->filecheck,
                 ]);
             }
+            CollectionCompletion::holdIncomplete($collectionIds, CollectionFileCheckStatus::CompleteParts, $this->settings->completion);
         }, self::MAX_RETRIES);
     }
 

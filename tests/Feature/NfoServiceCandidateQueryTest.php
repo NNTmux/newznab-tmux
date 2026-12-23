@@ -37,10 +37,30 @@ final class NfoServiceCandidateQueryTest extends TestCase
             name VARCHAR(255) NOT NULL DEFAULT "",
             groups_id INTEGER NOT NULL DEFAULT 1,
             size INTEGER NOT NULL DEFAULT 104857600,
+            completion REAL NOT NULL DEFAULT 0,
             postdate DATETIME NULL,
             nzbstatus INTEGER NOT NULL DEFAULT 1,
             nfostatus INTEGER NOT NULL DEFAULT -1
         )');
+    }
+
+    #[Test]
+    public function nzb_scans_only_fill_unknown_completion(): void
+    {
+        DB::table('releases')->insert([
+            ['id' => 1, 'completion' => 97.5],
+            ['id' => 2, 'completion' => 0],
+        ]);
+        $service = $this->getMockBuilder(NzbContentsService::class)->onlyMethods(['loadNzb'])->getMock();
+        $service->method('loadNzb')->willReturn(new \SimpleXMLElement(
+            '<nzb><file subject="Example.rar yEnc (1/1)"><segments><segment number="1">part@example.test</segment></segments></file></nzb>'
+        ));
+
+        $service->parseNzb('first', 1, 1);
+        $service->parseNzb('second', 2, 1);
+
+        $this->assertDatabaseHas('releases', ['id' => 1, 'completion' => 97.5]);
+        $this->assertDatabaseHas('releases', ['id' => 2, 'completion' => 100]);
     }
 
     #[Test]
