@@ -25,38 +25,43 @@ final class ApiV2Presenter
     /**
      * @param  iterable<int, Release|\stdClass>  $rows
      * @param  array<string, mixed>  $usage
-     * @param  array{next_cursor: string|null, has_more: bool}|null  $pagination
+     * @param  array<string,mixed>  $pagination
      */
-    public function search(iterable $rows, User $user, array $usage, ?array $pagination = null): JsonResponse
+    public function search(iterable $rows, User $user, array $usage, array $pagination, string $include = ''): JsonResponse
     {
         $rows = is_array($rows) ? $rows : iterator_to_array($rows, false);
+        $metadata = new ReleaseMetadata($rows, $include);
+        $base = url('/');
         $results = [];
         $detailsUrl = $rows === [] ? '' : url('/details').'/';
         $downloadUrl = $rows === [] ? '' : url('/getnzb');
         foreach ($rows as $row) {
-            $results[] = ReleaseData::toArrayFromRelease($row, $user, $detailsUrl, $downloadUrl);
+            $results[] = ReleaseData::toArrayFromRelease($row, $user, $detailsUrl, $downloadUrl) + $metadata->fields($row, $base);
         }
 
         $payload = array_merge(
-            ['Total' => (int) ($rows[0]->_totalrows ?? 0)],
+            ['Total' => $pagination['total']],
             $usage,
             ['results' => $results],
         );
-        if ($pagination !== null) {
-            $payload['pagination'] = $pagination;
+        $payload['pagination'] = $pagination;
+        foreach (['requests' => 'api', 'downloads' => 'grab'] as $key => $prefix) {
+            $used = (int) $usage[$prefix.'Current'];
+            $limit = (int) $usage[$prefix.'Max'];
+            $payload['usage'][$key] = ['used' => $used, 'limit' => $limit, 'remaining' => max(0, $limit - $used)];
         }
 
         return $this->json($payload);
     }
 
-    public function details(Release|\stdClass $release, User $user): JsonResponse
+    public function details(Release|\stdClass $release, User $user, string $include = ''): JsonResponse
     {
         return $this->json(DetailsData::toArrayFromRelease(
             $release,
             $user,
             url('/details').'/',
             url('/getnzb')
-        ));
+        ) + (new ReleaseMetadata([$release], $include))->fields($release, url('/')));
     }
 
     /** @return array<string, mixed> */

@@ -298,7 +298,7 @@ class ApiPerformanceHelpersTest extends TestCase
 
         $this->assertInstanceOf(\stdClass::class, $row);
         $this->assertSame('TV > SD', $row->category_name);
-        $this->assertObjectNotHasProperty('group_name', $row);
+        $this->assertObjectHasProperty('group_name', $row);
         $this->assertObjectNotHasProperty('haspreview', $row);
         $this->assertObjectNotHasProperty('nfostatus', $row);
     }
@@ -422,6 +422,7 @@ class ApiPerformanceHelpersTest extends TestCase
             $table->unsignedInteger('tv_episodes_id')->default(0);
             $table->integer('haspreview')->default(0);
             $table->integer('nfostatus')->default(0);
+            $table->integer('anidbid')->default(0);
             $table->unsignedInteger('movieinfo_id')->default(0);
             $table->unsignedInteger('musicinfo_id')->default(0);
             $table->unsignedInteger('consoleinfo_id')->default(0);

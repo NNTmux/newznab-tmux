@@ -2,25 +2,13 @@
 
 Code-first reference for the JSON API under `/api/v2`.
 
-Primary sources:
-
-- `routes/api.php`
-- `app/Http/Controllers/Api/ApiV2Controller.php`
-- `app/Transformers/ApiTransformer.php`
-- `app/Transformers/DetailsTransformer.php`
-- `app/Transformers/CategoryTransformer.php`
-
-## Base URL
-
-```text
-https://<host>/api/v2
-```
+See the [API v2 developer guide](api-v2/README.md) for the Newznab migration map, implementation changes, C# client, OpenAPI schema and Postman collection.
 
 ## Authentication and Rate Limits
 
 - `GET /capabilities` is public.
-- All other v2 routes require `api_token`.
-- Route-level middleware uses token-aware throttling (`apiRateLimit`) and accepts `api_token` or the legacy `apikey` alias when that middleware is reused.
+- Other endpoints accept Bearer authentication or the existing `api_token` parameter. Conflicting credentials return HTTP 400.
+- Track the short-term throttle with `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
 - `POST /nzbadd` is intentionally exempt from route-level rate limiting and API request quotas, and uploads are not recorded as API usage. Authentication and posting privileges still apply.
 - Daily quota: each role allows `apirequests` requests in a rolling 24 hours. Every authenticated request to a quota-counted endpoint (all except `capabilities` and `nzbadd`) is checked and recorded in one atomic step, so a user at exactly the limit is rejected and parallel requests cannot share the last slot. A request counts once it passes authentication, even if its parameters are then rejected.
 - `/getnzb` also enforces the role's `downloadrequests` allowance; a user who has used it gets `429 Download limit reached`.
@@ -28,7 +16,10 @@ https://<host>/api/v2
 
 ```json
 {
-  "error": "Missing parameter (api_token)"
+  "error": "Missing parameter (api_token)",
+  "status": 400,
+  "code": "missing_parameter",
+  "retryable": false
 }
 ```
 
@@ -46,60 +37,100 @@ Common auth/rate-limit statuses:
 
 | Parameter | Type | Default | Notes |
 |---|---|---:|---|
-| `api_token` | string | - | Required except `capabilities`. |
-| `id` | string | `""` | Search text/fallback identifier on search endpoints. |
+| `api_token` | string | - | Alternative to a Bearer header. |
+| `query` or `id` | string | omitted | Search text. Conflicting aliases return 400. |
 | `limit` | int | `250` | Rows per page. Values above `500` are capped at `500`; `0`, negative or non-integer values return JSON `400`. The server's actual default and cap are reported in `/capabilities` `limits` (`API_DEFAULT_LIMIT` / `API_MAX_LIMIT`). |
 | `offset` | int | `0` | Zero-based pagination offset. Negative or non-integer values return JSON `400`. |
 | `cat` | csv string | `-1` | Category filter; `TV_WEBDL` auto-add can apply when `TV_HD` is requested. |
 | `group` | string | `-1` | Usenet group filter (where supported). |
+| `minage` | int | `0` | Minimum posting age in days. |
 | `maxage` | int | `-1` | Max post age in days. Invalid values return JSON `400`. |
 | `minsize` | int | `0` | Min release size in bytes. |
+| `maxsize` | int | `0` | Maximum release size in bytes. |
+| `cursor` | string | omitted | Empty for first cursor page. |
+| `include` | csv string | omitted | Any of `media`, `artwork`, `availability`. Also accepted on details. |
 | `sort` | string | `posted_desc` | `cat|name|size|files|stats|posted` + `_asc|_desc`. |
 
 Only `cat` accepts a list (`cat[]=2000&cat[]=5030`). Any other parameter sent as
 an array (for example `id[]=ubuntu`) returns JSON `400` (`Parameter id has an
 unsupported type`) before the request is counted.
 
-`maxsize` and `genre` are not supported and are not advertised in
-`capabilities`.
+Zero disables each size or age bound. Sizes are inclusive 64-bit byte counts. Ages use the Usenet post date and whole days of 86,400 seconds, with a maximum input of 100,000 days. The legacy value `maxage=-1` also disables that bound. Reversed active ranges return 400. Filtering precedes counting and paging. Discover effective limits on this site through `/capabilities`.
 
 Text search with `sort=name_asc|name_desc` orders by name across the 2,000 most
 recent matches (after all filters); `Total` is capped at that number, so paging
 never goes past what the ordering covers.
 
-Sorting examples:
+## Search and browse
 
-- `/api/v2/search?api_token=<token>&id=ubuntu&sort=posted_desc`
-- `/api/v2/search?api_token=<token>&id=ubuntu&sort=name_asc`
-- `/api/v2/tv?api_token=<token>&id=last+week+tonight&season=2025&ep=11/10&sort=posted_desc`
-- `/api/v2/movies?api_token=<token>&imdbid=tt0816692&sort=size_desc`
+All six search paths accept GET or QUERY. Omit selectors to browse recent releases on all except anime. Explicit category filters override browse defaults.
 
-JSON sorting response snippet (`sort=size_desc`):
+| Path | Additional selectors | Default browse category |
+|---|---|---|
+| `/search` | `group` | All allowed |
+| `/tv` | `vid` (local), `tvdbid`, `tvmazeid`, `rid` (TVRage), `traktid`, `tmdbid`, `imdbid`, `season`, `episode` or `ep`, `airdate` | 5000 |
+| `/movies` | `imdbid`, `tmdbid`, `traktid`, `year` | 2000 |
+| `/audio` | `group`, `artist`, `album`, `year` | 3000 |
+| `/books` | `group`, `author`, `title` | 7000 |
+| `/anime` | `anidbid`, `anilistid` | Requires an ID or text |
 
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json
+External IDs take precedence over text. A missing match yields an empty page. IMDb accepts digits with or without `tt`. For TV, supply a title or show ID with episode filters. Season 0 selects specials. Season-only show lookups include linked packs named with a season token such as `S02` or `Season.2`. Send `airdate=YYYY-MM-DD` separately from season and episode, or use the legacy `season=YYYY&ep=MM/DD`. Years on movies and audio have four digits. Structured music and book filters narrow linked metadata, with up to 2,000 matching metadata IDs considered. Releases without linked metadata may require a generic title search.
+
+## Reading pages and releases
+
+The existing `Total`, `results`, flat quota fields and original release fields retain their types. The following excerpt shows the extra page fields.
+
+```json
 {
-  "Total": 2,
-  "apiCurrent": 0,
-  "apiMax": 100,
-  "grabCurrent": 0,
-  "grabMax": 100,
-  "apiOldestTime": "",
-  "grabOldestTime": "",
-  "results": [
-    { "title": "Ubuntu ISO x64", "size": 734003200 },
-    { "title": "Ubuntu ISO x86", "size": 367001600 }
-  ]
+  "pagination": {
+    "total": 85, "offset": 0, "limit": 50, "returned": 50,
+    "has_more": true, "next_offset": 50, "next_cursor": null
+  },
+  "usage": {
+    "requests": {"used": 10, "limit": 1000, "remaining": 990},
+    "downloads": {"used": 2, "limit": 100, "remaining": 98}
+  }
 }
 ```
 
-Releases are ordered largest-to-smallest because `sort=size_desc`.
+Follow `next_offset` for offset paging. For cursor paging start with `cursor=`, URL-encode each opaque `next_cursor` and keep every filter, include and page size unchanged. Stop at null. A nonzero offset with a cursor returns 400. Restart on `invalid_cursor` and skip previously seen GUIDs. For periodic sync start a new newest-first search each run and overlap pages to tolerate inserts.
 
-> The legacy `Results` (capital R) Fractal field has been replaced by the
-> lower-case `results` field. Search responses retain pagination and quota
-> metadata in the top-level JSON object. Movie/TV-only fields (`tvdbid`,
-> `imdbid`, `season`, …) are omitted when they do not apply to a release.
+Use a single release model for `results[]` and `GET /details?id=GUID`.
+
+| Field | Meaning |
+|---|---|
+| `guid`, `title`, `group`, `media_type` | Stable release key, display title, nullable Usenet group and media classification |
+| `published_at`, `indexed_at` | UTC ISO 8601 posting and indexing times, nullable |
+| `size_bytes` | Nullable 64-bit integer |
+| `categories` | Numeric `id`, `parent_id` with nullable `name`, `parent_name` |
+| `identifiers` | Applicable provider IDs. IMDb uses a tt-prefixed string, others are integers. Unknown values can be null. |
+| `tv` | Nullable season, episode, episode_title and airdate for TV and anime |
+| `links` | Token-free `details`, `download` and `web` URLs. Legacy `url` on results and `link` on details still contain a token. |
+| `include=media` | Applicable `movie`, `music`, `book` or `anime` object with nullable metadata |
+| `include=availability,artwork` | Nullable boolean `availability.nfo`, `preview` and `password`, plus nullable `artwork.cover` |
+
+```bash
+curl -fsS -H "Authorization: Bearer $NNTMUX_TOKEN" "$NNTMUX_URL/api/v2/search?limit=50&cursor="
+curl -fsS -H "Authorization: Bearer $NNTMUX_TOKEN" "$NNTMUX_URL/api/v2/details?id=$GUID"
+curl -fsS -H "Authorization: Bearer $NNTMUX_TOKEN" "$NNTMUX_URL/api/v2/getnzb?id=$GUID" -o release.nzb
+```
+
+Check for `application/x-nzb` on a successful grab. A grab consumes quota. Redact the token-bearing `X-DNZB-Failure` response header. Avoid blindly replaying downloads or uploads.
+
+## Errors
+
+Use HTTP status and `code` for control flow. Keep `error` for display. Validation can include `parameter`. Retry temporary failures only with bounded backoff. Respect `Retry-After` and `retry_after` (seconds) when available. A rolling quota may require waiting hours.
+
+| HTTP | Codes |
+|---|---|
+| 400 | `missing_parameter`, `invalid_parameter`, `invalid_cursor` |
+| 401 / 403 | `invalid_credentials`, `account_disabled`, `insufficient_privileges` |
+| 404 / 409 | `release_not_found`, `nzb_not_found`, `duplicate_nzb` |
+| 413 / 415 | `request_too_large`, `unsupported_media_type` |
+| 429 | `rate_limit_exceeded`, `request_limit_reached`, `download_limit_reached`, `concurrent_requests` |
+| 503 | `search_unavailable` |
+
+Other JSON failures can return `request_failed`. Proxies can return non-JSON errors.
 
 ## HTTP QUERY Method (RFC 10008)
 
@@ -161,10 +192,6 @@ combined, after normalization), not to the HTTP method. A cursor obtained with `
 can therefore continue with `QUERY` when the filters are the same. A cursor used with
 different filters, a different sort or on another endpoint returns `400`.
 
-> Rollout note: cursors issued before this change was deployed are rejected once
-> (`400`, "Search cursor does not match this query or index generation."). Clients
-> restart from the first page.
-
 ### Web-server body limit (operators)
 
 Laravel decodes the JSON body before any middleware runs, so the app limit is a
@@ -210,110 +237,7 @@ Test with a production-equivalent proxy setup first:
   `Content-Length` to nginx; otherwise drop the `411` rule.
 - Run these checks on the nginx/Apache versions actually deployed.
 
-## Endpoints
-
-## 1) Capabilities
-
-- `GET /capabilities`
-- Auth: none
-
-Returns:
-
-- `server`
-- `limits` (`max` and `default` rows per page)
-- `searching`
-- `registration`
-- `categories`
-- `groups`
-- `genres`
-
-## 2) Search
-
-- `GET /search` (also `QUERY`)
-- Auth: required
-
-Behavior:
-
-- If `id` is present: text search.
-- If `id` is omitted: browse mode.
-- Includes API usage counters in the response body (`apiCurrent`, `apiMax`, `grabCurrent`, `grabMax`, `apiOldestTime`, `grabOldestTime`; see [Search Envelope](#search-envelope-search-tv-movies-audio-books-anime)). `apiCurrent` includes the current request.
-
-## 3) TV Search
-
-- `GET /tv` (also `QUERY`)
-- Auth: required
-
-Identifiers:
-
-- `vid`, `tvdbid`, `traktid`, `rid`, `tvmazeid`, `imdbid`, `tmdbid`
-
-Optional filters:
-
-- `season`, `ep`, `cat`, `maxage`, `minsize`, `sort`, `offset`, `limit`
-
-Daily parsing:
-
-- `season=YYYY` and `ep=MM/DD` infers an airdate query.
-
-## 4) Movie Search
-
-- `GET /movies` (also `QUERY`)
-- Auth: required
-
-Identifiers:
-
-- `imdbid`, `tmdbid`, `traktid`
-
-Optional filters:
-
-- `id`, `cat`, `maxage`, `minsize`, `sort`, `offset`, `limit`
-
-## 5) Audio Search
-
-- `GET /audio` (also `QUERY`)
-- Auth: required
-
-Required:
-
-- `id` (query string)
-
-## 6) Book Search
-
-- `GET /books` (also `QUERY`)
-- Auth: required
-
-Required:
-
-- `id` (query string)
-
-## 7) Anime Search
-
-- `GET /anime` (also `QUERY`)
-- Auth: required
-
-Selectors:
-
-- `id` and/or `anidbid` and/or `anilistid`
-
-Optional filters:
-
-- `cat`, `maxage`, `minsize`, `sort`, `offset`, `limit`
-
-## 8) Get NZB
-
-- `GET /getnzb`
-- Auth: required
-- Requires `id` (GUID; a trailing `.nzb` is accepted). Optional `del=1` removes the release from the user's cart.
-- A valid GUID streams the NZB directly (`200`, `Content-Type: application/x-nzb`) and records one grab.
-- Errors are JSON: unknown GUID or missing NZB file `404`, download allowance used up `429 Download limit reached`.
-
-## 9) Details
-
-- `GET /details` (also `QUERY`)
-- Auth: required
-- Requires `id` (GUID)
-
-## 10) Add NZB
+## Add NZB
 
 - `POST /nzbadd`
 - Auth: required; the user must have posting privileges (`can_post`)
@@ -323,7 +247,7 @@ Fields:
 
 | Field | Required | Notes |
 |---|---|---|
-| `api_token` | yes | API token for a verified, enabled user. |
+| `api_token` | conditional | Required without a Bearer header. |
 | `nzb` | yes | Valid `.nzb` file staged for deferred import. |
 | `nfo` | no | `.nfo` file with any safe basename, maximum 65,535 bytes. |
 | `cat` | no | Echoed as response metadata; it does not affect import categorization. |
@@ -372,62 +296,3 @@ The NFO importer replaces an existing NFO for the resolved release. Add
 `--delete` to remove successfully imported NFO payloads or `--delete-failed`
 to remove payloads that cannot be linked. NZB-only responses set `files.nfo`
 to `null`.
-
-## Response Models
-
-### Search Envelope (`/search`, `/tv`, `/movies`, `/audio`, `/books`, `/anime`)
-
-```json
-{
-  "Total": 123,
-  "apiCurrent": 2,
-  "apiMax": 1000,
-  "grabCurrent": 1,
-  "grabMax": 100,
-  "apiOldestTime": "Wed, 20 Nov 2024 12:00:00 +0000",
-  "grabOldestTime": "",
-  "results": [
-    {
-      "title": "Linux.ISO.Collection.2024-11",
-      "guid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "details": "https://example.com/details/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "url": "https://example.com/getnzb?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nzb&r=<api_token>"
-    }
-  ]
-}
-```
-
-Each result carries the release `guid`, so clients do not need to parse it out
-of `details` or `url`. Use it as `id` for `/details` and `/getnzb`.
-
-### Details Object (`/details`)
-
-Returns a single release object (not envelope). Download field name is `link` (not `url`).
-
-## Error Response Conventions
-
-- `QUERY` body contract violations: JSON `400`, `413` or `415` (see [HTTP QUERY Method](#http-query-method-rfc-10008))
-- Missing token: JSON `400`
-- Invalid token: JSON `401`
-- Disabled account: JSON `403`
-- Invalid `maxage`: JSON `400`
-- Invalid `sort`, `limit` or `offset`, or a scalar parameter sent as an array: JSON `400`
-- Missing required endpoint parameter (`id`, etc.): JSON `400`
-- Unknown GUID or missing NZB file in `/getnzb`: JSON `404`
-- Daily request quota or download allowance used up: JSON `429`
-- Search engine query failed and no recent result is available: JSON `503` with `Retry-After: 30`. Failed searches are never cached as empty results; if the same search succeeded recently, its last known rows are returned instead.
-
-## Unsupported in v2
-
-The following are intentionally not part of v2 JSON API:
-
-- `register`
-- `user`
-- `comments`
-- `commentadd`
-- `cartadd`
-- `cartdel`
-
-## Postman Collection
-
-- `docs/postman/nntmux_api_v2.postman_collection.json`

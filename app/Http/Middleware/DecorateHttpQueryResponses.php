@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Services\Api\V2\ApiV2Errors;
 use Closure;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Symfony\Component\HttpFoundation\Response;
@@ -27,6 +29,15 @@ final class DecorateHttpQueryResponses
     public function handle(Request $request, Closure $next): Response
     {
         $response = $next($request);
+
+        if ($request->is('api/v2/*') && ! $request->is('api/v2/capabilities')) {
+            if ($response->isSuccessful() || $request->bearerToken() !== null) {
+                $response->headers->set('Cache-Control', 'private, no-store');
+            }
+            if ($response instanceof JsonResponse && $response->getStatusCode() >= 400) {
+                ApiV2Errors::decorate($response);
+            }
+        }
 
         if ($request->isMethod('QUERY') && $request->is('api/*')) {
             $response->headers->set('Cache-Control', 'private, no-store');

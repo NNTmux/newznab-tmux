@@ -14,6 +14,7 @@
 use App\Http\Controllers\Api\ApiController;
 use App\Http\Controllers\Api\ApiQueryOptionsController;
 use App\Http\Controllers\Api\ApiV2Controller;
+use App\Http\Middleware\NormalizeApiV2Input;
 
 // HTTP QUERY (RFC 10008) is accepted on read-only search endpoints only; see ValidateHttpQueryInput.
 Route::prefix('v1')->group(function () {
@@ -23,11 +24,11 @@ Route::prefix('v1')->group(function () {
 
 Route::prefix('v2')->group(function () {
     Route::get('capabilities', [ApiV2Controller::class, 'capabilities']);
-    Route::post('nzbadd', [ApiV2Controller::class, 'nzbAdd']);
+    Route::post('nzbadd', [ApiV2Controller::class, 'nzbAdd'])->middleware(NormalizeApiV2Input::class);
 });
 
 // acceptQuery runs before apiRateLimit so malformed QUERY bodies never consume quota.
-Route::prefix('v2')->middleware(['acceptQuery:v2', 'apiRateLimit'])->group(function () {
+Route::prefix('v2')->middleware(['acceptQuery:v2', NormalizeApiV2Input::class, 'apiRateLimit'])->group(function () {
     Route::match(['get', 'query'], 'movies', [ApiV2Controller::class, 'movie']);
     Route::match(['get', 'query'], 'audio', [ApiV2Controller::class, 'audio']);
     Route::match(['get', 'query'], 'books', [ApiV2Controller::class, 'books']);

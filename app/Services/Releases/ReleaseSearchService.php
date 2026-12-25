@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Services\Releases;
 
 use App\Enums\SecondarySearchIndex;
+use App\Enums\TvLookupStatus;
 use App\Facades\Search;
 use App\Models\AnidbInfo;
 use App\Models\Category;
 use App\Models\Release;
 use App\Models\UsenetGroup;
+use App\Services\Api\V2\ApiReleaseFilters;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\Search\DTO\ReleaseSearchQuery;
 use App\Services\Search\DTO\SearchCursor;
@@ -221,7 +223,7 @@ class ReleaseSearchService
      * @param  array<int, int>  $excludedCats
      * @return Collection|mixed
      */
-    public function apiSearch(mixed $searchName, mixed $groupName, int $offset = 0, int $limit = 1000, int $maxAge = -1, array $excludedCats = [], array $cat = [-1], int $minSize = 0, string $orderBy = 'posted_desc', ?SearchCursor $cursor = null): mixed
+    public function apiSearch(mixed $searchName, mixed $groupName, int $offset = 0, int $limit = 1000, int $maxAge = -1, array $excludedCats = [], array $cat = [-1], int $minSize = 0, string $orderBy = 'posted_desc', ?SearchCursor $cursor = null, ?ApiReleaseFilters $filters = null): mixed
     {
         if (config('app.debug')) {
             Log::debug('ReleaseSearchService::apiSearch called', [
@@ -253,6 +255,7 @@ class ReleaseSearchService
             }
 
             $criteria = [
+                ...($filters?->indexCriteria() ?? []),
                 'phrases' => $hasText ? $searchName : null,
                 'category_ids' => $categoryIds,
                 'excluded_category_ids' => $excludedCats,
@@ -277,6 +280,9 @@ class ReleaseSearchService
             $searchPage = Search::searchReleasePage(ReleaseSearchQuery::fromCriteria($criteria, $limit, $offset, $cursor));
             $filtered = $searchPage->legacy();
 
+            if ($cursor !== null && $filtered['total'] === 0) {
+                $filtered['total'] = $cursor->total;
+            }
             if ($searchPage->documents !== []) {
                 $releases = collect(array_map(ReleaseSearchIndexDocument::toApiRow(...), $searchPage->documents));
                 if ($releases->isNotEmpty()) {
@@ -287,12 +293,8 @@ class ReleaseSearchService
 
                 return $releases;
             }
-            if ($cursor !== null && $filtered['total'] === 0) {
-                $filtered['total'] = $cursor->total;
-            }
-
-            if ($filtered['ids'] === [] && $hasText && config('nntmux.mysql_search_fallback', false) === true) {
-                return $this->apiSearchLegacyMysql($searchName, $groupName, $offset, $limit, $maxAge, $excludedCats, $cat, $minSize, $orderBy);
+            if ($filtered['ids'] === [] && $hasText && ($filters === null || ($cursor === null && $filtered['total'] === 0)) && config('nntmux.mysql_search_fallback', false) === true) {
+                return $this->apiSearchLegacyMysql($searchName, $groupName, $offset, $limit, $maxAge, $excludedCats, $cat, $minSize, $orderBy, $filters);
             }
 
             if ($filtered['ids'] === []) {
@@ -319,10 +321,10 @@ class ReleaseSearchService
             LEFT JOIN tv_episodes tve ON r.tv_episodes_id = tve.id AND r.tv_episodes_id > 0
             LEFT JOIN movieinfo m ON m.id = r.movieinfo_id AND r.movieinfo_id > 0
             %s
-            ORDER BY r.%s %s",
+            ORDER BY r.%s %s%s",
                 $whereSql,
                 $orderField,
-                $orderDir
+                $orderDir, $filters === null ? '' : ', r.id DESC'
             );
 
             $releases = collect(DB::select($sql));
@@ -336,7 +338,7 @@ class ReleaseSearchService
             return $releases;
         }
 
-        return $this->apiSearchLegacyMysql($searchName, $groupName, $offset, $limit, $maxAge, $excludedCats, $cat, $minSize, $orderBy);
+        return $this->apiSearchLegacyMysql($searchName, $groupName, $offset, $limit, $maxAge, $excludedCats, $cat, $minSize, $orderBy, $filters);
     }
 
     /**
@@ -401,7 +403,7 @@ class ReleaseSearchService
      *
      * @param  array<int|string, mixed>  $cat
      */
-    private function apiSearchLegacyMysql(mixed $searchName, mixed $groupName, int $offset, int $limit, int $maxAge, array $excludedCats, array $cat, int $minSize, string $orderBy = 'posted_desc'): mixed
+    private function apiSearchLegacyMysql(mixed $searchName, mixed $groupName, int $offset, int $limit, int $maxAge, array $excludedCats, array $cat, int $minSize, string $orderBy = 'posted_desc', ?ApiReleaseFilters $filters = null): mixed
     {
         [$orderField, $orderDir] = $this->getBrowseOrder($orderBy);
         $hasText = $searchName !== -1 && $searchName !== '' && $searchName !== null;
@@ -413,7 +415,7 @@ class ReleaseSearchService
             sprintf('r.passwordstatus %s', $this->showPasswords()),
         ];
 
-        if ($maxAge > 0) {
+        if ($filters === null && $maxAge > 0) {
             $conditions[] = sprintf('r.postdate > (NOW() - INTERVAL %d DAY)', $maxAge);
         }
 
@@ -442,7 +444,7 @@ class ReleaseSearchService
             $conditions[] = sprintf('r.size >= %d', $minSize);
         }
 
-        $whereSql = 'WHERE '.implode(' AND ', $conditions);
+        $whereSql = 'WHERE '.implode(' AND ', $conditions).($filters?->sql($maxAge) ?? '');
 
         $sql = sprintf(
             "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
@@ -460,11 +462,11 @@ class ReleaseSearchService
             LEFT JOIN tv_episodes tve ON r.tv_episodes_id = tve.id AND r.tv_episodes_id > 0
             LEFT JOIN movieinfo m ON m.id = r.movieinfo_id AND r.movieinfo_id > 0
             %s
-            ORDER BY r.%s %s
+            ORDER BY r.%s %s%s
             LIMIT %d OFFSET %d",
             $whereSql,
             $orderField,
-            $orderDir,
+            $orderDir, $filters === null ? '' : ', r.id DESC',
             $limit,
             $offset
         );
@@ -498,16 +500,19 @@ class ReleaseSearchService
         array $excludedCats,
         array $cat,
         int $minSize,
-        string $orderBy = 'posted_desc'
+        string $orderBy = 'posted_desc',
+        ?ApiReleaseFilters $filters = null,
     ): mixed {
         $q = trim($q);
-        if ($q === '' || ! Search::isAvailable()) {
+        if ($filters !== null && $filters->metadata !== []) {
+            $musicInfoIds = $filters->metadataIds(SecondarySearchIndex::Music, $q);
+        } elseif ($q !== '' && Search::isAvailable()) {
+            $musicInfoIds = Search::searchSecondary(SecondarySearchIndex::Music, $q, 2000)['id'];
+        } else {
             return collect();
         }
 
-        $musicInfoIds = Search::searchSecondary(SecondarySearchIndex::Music, $q, 2000)['id'];
-
-        return $this->apiSearchByMetadataForeignKey($musicInfoIds, 'musicinfo_id', $groupName, $offset, $limit, $maxAge, $excludedCats, $cat, $minSize, $orderBy);
+        return $this->apiSearchByMetadataForeignKey($musicInfoIds, 'musicinfo_id', $groupName, $offset, $limit, $maxAge, $excludedCats, $cat, $minSize, $orderBy, $filters);
     }
 
     /**
@@ -525,16 +530,19 @@ class ReleaseSearchService
         array $excludedCats,
         array $cat,
         int $minSize,
-        string $orderBy = 'posted_desc'
+        string $orderBy = 'posted_desc',
+        ?ApiReleaseFilters $filters = null,
     ): mixed {
         $q = trim($q);
-        if ($q === '' || ! Search::isAvailable()) {
+        if ($filters !== null && $filters->metadata !== []) {
+            $bookIds = $filters->metadataIds(SecondarySearchIndex::Books, $q);
+        } elseif ($q !== '' && Search::isAvailable()) {
+            $bookIds = Search::searchSecondary(SecondarySearchIndex::Books, $q, 2000)['id'];
+        } else {
             return collect();
         }
 
-        $bookIds = Search::searchSecondary(SecondarySearchIndex::Books, $q, 2000)['id'];
-
-        return $this->apiSearchByMetadataForeignKey($bookIds, 'bookinfo_id', $groupName, $offset, $limit, $maxAge, $excludedCats, $cat, $minSize, $orderBy);
+        return $this->apiSearchByMetadataForeignKey($bookIds, 'bookinfo_id', $groupName, $offset, $limit, $maxAge, $excludedCats, $cat, $minSize, $orderBy, $filters);
     }
 
     /**
@@ -552,7 +560,8 @@ class ReleaseSearchService
         array $excludedCats,
         array $cat,
         int $minSize,
-        string $orderBy = 'posted_desc'
+        string $orderBy = 'posted_desc',
+        ?ApiReleaseFilters $filters = null,
     ): mixed {
         [$orderField, $orderDir] = $this->getBrowseOrder($orderBy);
         if ($metadataIds === []) {
@@ -568,7 +577,7 @@ class ReleaseSearchService
             sprintf('r.%s IN (%s)', $column, implode(',', array_map(static fn (int $id): int => $id, $metadataIds))),
         ];
 
-        if ($maxAge > 0) {
+        if ($filters === null && $maxAge > 0) {
             $conditions[] = sprintf('r.postdate > (NOW() - INTERVAL %d DAY)', $maxAge);
         }
 
@@ -593,7 +602,7 @@ class ReleaseSearchService
             $conditions[] = sprintf('r.size >= %d', $minSize);
         }
 
-        $whereSql = 'WHERE '.implode(' AND ', $conditions);
+        $whereSql = 'WHERE '.implode(' AND ', $conditions).($filters?->sql($maxAge) ?? '');
 
         $sql = sprintf(
             "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
@@ -611,11 +620,11 @@ class ReleaseSearchService
             LEFT JOIN tv_episodes tve ON r.tv_episodes_id = tve.id AND r.tv_episodes_id > 0
             LEFT JOIN movieinfo m ON m.id = r.movieinfo_id AND r.movieinfo_id > 0
             %s
-            ORDER BY r.%s %s
+            ORDER BY r.%s %s%s
             LIMIT %d OFFSET %d",
             $whereSql,
             $orderField,
-            $orderDir,
+            $orderDir, $filters === null ? '' : ', r.id DESC',
             $limit,
             $offset
         );
@@ -988,7 +997,7 @@ class ReleaseSearchService
      * @param  array<string, mixed>  $siteIdArr
      * @return Collection|mixed
      */
-    public function apiTvSearch(array $siteIdArr = [], string $series = '', string $episode = '', string $airDate = '', int $offset = 0, int $limit = 100, string $name = '', array $cat = [-1], int $maxAge = -1, int $minSize = 0, array $excludedCategories = [], string $orderBy = 'posted_desc'): mixed
+    public function apiTvSearch(array $siteIdArr = [], string $series = '', string $episode = '', string $airDate = '', int $offset = 0, int $limit = 100, string $name = '', array $cat = [-1], int $maxAge = -1, int $minSize = 0, array $excludedCategories = [], string $orderBy = 'posted_desc', ?ApiReleaseFilters $filters = null): mixed
     {
         [$orderField, $orderDir] = $this->getBrowseOrder($orderBy);
         $searchLimit = $this->determineSearchCandidateLimit($offset, $limit);
@@ -1034,7 +1043,30 @@ class ReleaseSearchService
         // when the index hit but the client narrowed by season/episode/airdate (index has no S/E).
         $siteSQL = $this->buildApiTvSiteSqlArray($siteIdArr);
         $showSql = '';
-        if (\count($siteSQL) > 0) {
+        if ($filters !== null && $siteSQL !== []) {
+            // V2 combines identifiers and narrows against the linked episode, including S00.
+            $showSql = ' AND '.implode(' AND ', $siteSQL);
+            if ($airDate !== '') {
+                $showSql .= ' AND DATE(tve.firstaired) = '.escapeString($airDate);
+            } else {
+                if ($series !== '') {
+                    $seasonNumber = (int) ltrim($series, 'Ss');
+                    $seasonSql = 'tve.series = '.$seasonNumber;
+                    if ($episode === '') {
+                        // Season packs have a show link but no episode row. Match a complete season token.
+                        $pack = TvLookupStatus::SeasonPack->value;
+                        $normalized = "CONCAT('.', REPLACE(REPLACE(REPLACE(UPPER(r.searchname), ' ', '.'), '_', '.'), '-', '.'), '.')";
+                        $tokens = array_unique([sprintf('S%02d', $seasonNumber), 'S'.$seasonNumber, 'SEASON.'.$seasonNumber, sprintf('SEASON.%02d', $seasonNumber)]);
+                        $patterns = array_map(static fn (string $token): string => "$normalized LIKE '%.$token.%'", $tokens);
+                        $seasonSql .= " OR (r.tv_episodes_id = $pack AND (".implode(' OR ', $patterns).'))';
+                    }
+                    $showSql .= ' AND ('.$seasonSql.')';
+                }
+                if ($episode !== '') {
+                    $showSql .= ' AND tve.episode = '.(int) ltrim($episode, 'Ee');
+                }
+            }
+        } elseif (\count($siteSQL) > 0) {
             $shouldLookupShow = empty($indexSearchResult)
                 || $this->tvApiRequestTargetsEpisode($series, $episode, $airDate);
             if ($shouldLookupShow) {
@@ -1060,7 +1092,10 @@ class ReleaseSearchService
             }
         }
         if (! $hasStrictTvSelector && ! empty($name) && $showSql === '' && empty($indexSearchResult)) {
-            if (! empty($series) && (int) $series < 1900) {
+            if ($filters !== null && $series === '' && $episode !== '') {
+                $showSql = ' AND tve.episode = '.(int) $episode;
+            }
+            if (($filters !== null ? $series !== '' : ! empty($series)) && (int) $series < 1900) {
                 $name .= sprintf(' S%s', str_pad($series, 2, '0', STR_PAD_LEFT));
                 if (! empty($episode) && ! str_contains($episode, '/')) {
                     $name .= sprintf('E%s', str_pad($episode, 2, '0', STR_PAD_LEFT));
@@ -1074,11 +1109,11 @@ class ReleaseSearchService
         }
         $searchResult = $indexSearchResult; // Use index search result if we have it
         if (! $hasStrictTvSelector && empty($searchResult) && ! empty($name)) {
-            $searchResult = $this->searchReleaseNameIds(['searchname' => $name], $this->prefilterCandidateLimit());
+            $searchResult = $this->searchReleaseNameIds(['searchname' => $name], $this->prefilterCandidateLimit(), $filters);
 
             // Fall back to MySQL if search engine failed (only if enabled)
             if (empty($searchResult) && config('nntmux.mysql_search_fallback', false) === true) {
-                $searchResult = $this->performMySQLSearch(['searchname' => $name], $searchLimit);
+                $searchResult = $this->performMySQLSearch(['searchname' => $name], $searchLimit, $filters);
             }
 
             if (count($searchResult) === 0) {
@@ -1094,7 +1129,7 @@ class ReleaseSearchService
                 'tv',
                 $maxAge,
                 $minSize,
-                $excludedCategories
+                $excludedCategories, $filters
             );
             $skipSqlReleaseFilters = true;
             if ($searchResult === []) {
@@ -1109,13 +1144,14 @@ class ReleaseSearchService
             $showSql,
             (! empty($searchResult) ? 'AND r.id IN ('.implode(',', array_map('intval', $searchResult)).')' : ''),
             $catSearchSql,
-            ($skipSqlReleaseFilters || $maxAge <= 0 ? '' : sprintf('AND r.postdate > NOW() - INTERVAL %d DAY', $maxAge)),
+            ($filters !== null || $skipSqlReleaseFilters || $maxAge <= 0 ? '' : sprintf('AND r.postdate > NOW() - INTERVAL %d DAY', $maxAge)),
             ($skipSqlReleaseFilters || $minSize <= 0 ? '' : sprintf('AND r.size >= %d', $minSize)),
             ($skipSqlReleaseFilters || empty($excludedCategories) ? '' : sprintf('AND r.categories_id NOT IN(%s)', implode(',', array_map('intval', $excludedCategories))))
         );
+        $whereSql .= $filters?->sql($maxAge) ?? '';
         $baseSql = sprintf(
             "SELECT r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
-                r.tv_episodes_id, v.title, v.tvdb, v.trakt, v.imdb, v.tmdb, v.tvmaze, v.tvrage,
+                r.tv_episodes_id, v.title, %s v.tvdb, v.trakt, v.imdb, v.tmdb, v.tvmaze, v.tvrage,
                 tve.series, tve.episode, tve.firstaired, cp.title AS parent_category, c.title AS sub_category,
                 CONCAT(cp.title, ' > ', c.title) AS category_name, g.name AS group_name
             FROM releases r
@@ -1125,9 +1161,10 @@ class ReleaseSearchService
             LEFT JOIN root_categories cp ON cp.id = c.root_categories_id
             LEFT JOIN usenet_groups g ON g.id = r.groups_id
             %s",
+            $filters === null ? '' : 'tve.title AS episode_name,',
             $whereSql
         );
-        $sql = sprintf('%s ORDER BY r.%s %s LIMIT %d OFFSET %d', $baseSql, $orderField, $orderDir, $limit, $offset);
+        $sql = sprintf('%s ORDER BY r.%s %s%s LIMIT %d OFFSET %d', $baseSql, $orderField, $orderDir, $filters === null ? '' : ', r.id DESC', $limit, $offset);
         $releases = collect(DB::select($sql));
         if ($hasStrictTvSelector && $releases->isEmpty()) {
             $this->logStrictExternalLookupMiss('apiTvSearch release lookup', $siteIdArr, [
@@ -1138,7 +1175,7 @@ class ReleaseSearchService
         }
         if ($releases->isNotEmpty()) {
             $releases[0]->_totalrows = $this->totalFromShortPage($releases->count(), $offset, $limit)
-                ?? $this->getPagerCount(
+                ?? $this->getPagerCount($filters !== null ? $baseSql :
                     preg_replace('#LEFT(\s+OUTER)?\s+JOIN\s+(?!tv_episodes)\s+.*ON.*=.*\n#i', ' ', $baseSql)
                 );
         }
@@ -1154,11 +1191,14 @@ class ReleaseSearchService
      * @param  int  $minSize  Minimum release size in bytes; 0 disables the filter
      * @return Collection|mixed
      */
-    public function animeSearch(mixed $aniDbID, int $offset = 0, int $limit = 100, string $name = '', array $cat = [-1], int $maxAge = -1, array $excludedCategories = [], int $anilistId = -1, string $orderBy = 'posted_desc', int $minSize = 0): mixed
+    public function animeSearch(mixed $aniDbID, int $offset = 0, int $limit = 100, string $name = '', array $cat = [-1], int $maxAge = -1, array $excludedCategories = [], int $anilistId = -1, string $orderBy = 'posted_desc', int $minSize = 0, ?ApiReleaseFilters $filters = null): mixed
     {
         [$orderField, $orderDir] = $this->getBrowseOrder($orderBy);
         if ($anilistId > 0) {
             $resolved = AnidbInfo::query()->where('anilist_id', $anilistId)->value('anidbid');
+            if ($filters !== null && ($resolved === null || ($aniDbID > 0 && (int) $resolved !== $aniDbID))) {
+                return collect();
+            }
             if ($resolved !== null) {
                 $aniDbID = (int) $resolved;
             } elseif ($name === '' && (int) $aniDbID <= -1) {
@@ -1170,7 +1210,7 @@ class ReleaseSearchService
         $searchLimit = $this->determineSearchCandidateLimit($offset, $limit);
         $searchResult = [];
         $anidbIdFilter = '';
-        if ($name !== '') {
+        if ($name !== '' && ($filters === null || $aniDbID <= 0)) {
             if (Search::isAvailable()) {
                 $anidbIds = Search::searchAnimeTitle($name, $searchLimit);
                 if ($anidbIds === []) {
@@ -1178,10 +1218,10 @@ class ReleaseSearchService
                 }
                 $anidbIdFilter = 'AND r.anidbid IN ('.implode(',', array_map('intval', $anidbIds)).')';
             } else {
-                $searchResult = $this->searchReleaseNameIds(['searchname' => $name], $searchLimit);
+                $searchResult = $this->searchReleaseNameIds(['searchname' => $name], $searchLimit, $filters);
 
                 if (empty($searchResult) && config('nntmux.mysql_search_fallback', false) === true) {
-                    $searchResult = $this->performMySQLSearch(['searchname' => $name], $searchLimit);
+                    $searchResult = $this->performMySQLSearch(['searchname' => $name], $searchLimit, $filters);
                 }
 
                 if (count($searchResult) === 0) {
@@ -1199,11 +1239,12 @@ class ReleaseSearchService
             (! empty($searchResult) ? 'AND r.id IN ('.implode(',', array_map('intval', $searchResult)).')' : ''),
             ! empty($excludedCategories) ? 'AND r.categories_id NOT IN('.implode(',', array_map('intval', $excludedCategories)).')' : '',
             Category::getCategorySearch($cat, 'anime'),
-            ($maxAge > 0 ? sprintf(' AND r.postdate > NOW() - INTERVAL %d DAY ', $maxAge) : ''),
+            ($filters === null && $maxAge > 0 ? sprintf(' AND r.postdate > NOW() - INTERVAL %d DAY ', $maxAge) : ''),
             ($minSize > 0 ? sprintf(' AND r.size >= %d ', $minSize) : '')
         );
+        $whereSql .= $filters?->sql($maxAge) ?? '';
         $baseSql = sprintf(
-            "SELECT r.id, r.searchname, r.guid, r.postdate, r.groups_id, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.haspreview, r.jpgstatus,  cp.title AS parent_category, c.title AS sub_category,
+            "SELECT r.id, r.searchname, r.guid, r.postdate, %s r.groups_id, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.haspreview, r.jpgstatus,  cp.title AS parent_category, c.title AS sub_category,
 				CONCAT(cp.title, ' > ', c.title) AS category_name,
 				g.name AS group_name,
 				rn.releases_id AS nfoid
@@ -1213,15 +1254,16 @@ class ReleaseSearchService
 			LEFT JOIN usenet_groups g ON g.id = r.groups_id
 			LEFT OUTER JOIN release_nfos rn ON rn.releases_id = r.id
 			%s",
+            $filters === null ? '' : 'r.anidbid,',
             $whereSql
         );
         $sql = sprintf(
             '%s
-			ORDER BY r.%s %s
+			ORDER BY r.%s %s%s
 			LIMIT %d OFFSET %d',
             $baseSql,
             $orderField,
-            $orderDir,
+            $orderDir, $filters === null ? '' : ', r.id DESC',
             $limit,
             $offset
         );
@@ -1241,7 +1283,7 @@ class ReleaseSearchService
      * @param  array<int, int>  $excludedCategories
      * @return Collection|mixed
      */
-    public function moviesSearch(string $imDbId = '', int $tmDbId = -1, int $traktId = -1, int $offset = 0, int $limit = 100, string $name = '', array $cat = [-1], int $maxAge = -1, int $minSize = 0, array $excludedCategories = [], string $orderBy = 'posted_desc'): mixed
+    public function moviesSearch(string $imDbId = '', int $tmDbId = -1, int $traktId = -1, int $offset = 0, int $limit = 100, string $name = '', array $cat = [-1], int $maxAge = -1, int $minSize = 0, array $excludedCategories = [], string $orderBy = 'posted_desc', ?ApiReleaseFilters $filters = null): mixed
     {
         [$orderField, $orderDir] = $this->getBrowseOrder($orderBy);
         $searchLimit = $this->determineSearchCandidateLimit($offset, $limit);
@@ -1275,11 +1317,11 @@ class ReleaseSearchService
 
         // Only perform name searches when the request does not already target a specific external ID.
         if (! $hasExternalIds && ! empty($name)) {
-            $searchResult = $this->searchReleaseNameIds(['searchname' => $name], $this->prefilterCandidateLimit());
+            $searchResult = $this->searchReleaseNameIds(['searchname' => $name], $this->prefilterCandidateLimit(), $filters);
 
             // Fall back to MySQL if search engine returned no results (only if enabled)
             if (empty($searchResult) && config('nntmux.mysql_search_fallback', false) === true) {
-                $searchResult = $this->performMySQLSearch(['searchname' => $name], $searchLimit);
+                $searchResult = $this->performMySQLSearch(['searchname' => $name], $searchLimit, $filters);
             }
 
             // Only return empty if we were specifically searching by name but found nothing
@@ -1296,7 +1338,7 @@ class ReleaseSearchService
                 'movies',
                 $maxAge,
                 $minSize,
-                $excludedCategories
+                $excludedCategories, $filters
             );
             if ($searchResult === []) {
                 return collect();
@@ -1340,7 +1382,7 @@ class ReleaseSearchService
             if (! empty($catQuery) && $catQuery !== '1=1') {
                 $conditions[] = $catQuery;
             }
-            if ($maxAge > 0) {
+            if ($filters === null && $maxAge > 0) {
                 $conditions[] = sprintf('r.postdate > (NOW() - INTERVAL %d DAY)', $maxAge);
             }
             if ($minSize > 0) {
@@ -1348,6 +1390,14 @@ class ReleaseSearchService
             }
         }
 
+        if (isset($filters->metadata['year'])) {
+            $conditions[] = 'm.year = '.(int) $filters->metadata['year'];
+        }
+        if ($filters !== null && ! $needsMovieJoin && count($externalIds) > 1) {
+            foreach ($externalIds as $column => $value) {
+                $conditions[] = 'm.'.$column.' = '.(int) $value;
+            }
+        }
         $whereSql = 'WHERE '.implode(' AND ', $conditions);
 
         // Only join movieinfo if we need to filter by tmdbid/traktid (database fallback)
@@ -1355,6 +1405,7 @@ class ReleaseSearchService
         $joinSql = $needsMovieJoin ? 'INNER JOIN movieinfo m ON m.imdbid = r.imdbid' : 'LEFT JOIN movieinfo m ON m.id = r.movieinfo_id';
 
         // Select only fields required by XML/API transformers
+        $whereSql .= $filters?->sql($maxAge) ?? '';
         $baseSql = sprintf(
             "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id,
                     r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments,
@@ -1374,7 +1425,7 @@ class ReleaseSearchService
             $whereSql
         );
 
-        $sql = sprintf('%s ORDER BY r.%s %s LIMIT %d OFFSET %d', $baseSql, $orderField, $orderDir, $limit, $offset);
+        $sql = sprintf('%s ORDER BY r.%s %s%s LIMIT %d OFFSET %d', $baseSql, $orderField, $orderDir, $filters === null ? '' : ', r.id DESC', $limit, $offset);
         $releases = collect(DB::select($sql));
 
         if ($hasExternalIds && $releases->isEmpty()) {
@@ -1389,7 +1440,7 @@ class ReleaseSearchService
                 // Optimize: Execute count query using same WHERE clause
                 $countSql = sprintf(
                     'SELECT COUNT(*) as count FROM releases r %s %s',
-                    $needsMovieJoin ? $joinSql : '',
+                    ($needsMovieJoin || isset($filters->metadata['year']) || ($filters !== null && count($externalIds) > 1)) ? $joinSql : '',
                     $whereSql
                 );
                 $total = (int) DB::scalar($countSql);
@@ -1437,9 +1488,10 @@ class ReleaseSearchService
      * @param  array<string, mixed>  $searchFields
      * @return list<int>
      */
-    private function searchReleaseNameIds(array $searchFields, int $limit): array
+    private function searchReleaseNameIds(array $searchFields, int $limit, ?ApiReleaseFilters $filters = null): array
     {
         $result = Search::searchReleasesFiltered([
+            ...($filters?->indexCriteria() ?? []),
             'phrases' => $searchFields,
             'try_fuzzy' => false,
             'partial_release_name' => true,
@@ -1592,7 +1644,8 @@ class ReleaseSearchService
         ?string $categorySearchType,
         int $maxAge,
         int $minSize,
-        array $excludedCategories
+        array $excludedCategories,
+        ?ApiReleaseFilters $filters = null,
     ): array {
         $unique = array_values(array_unique(array_filter(
             array_map(static fn ($id): int => (int) $id, $releaseIds),
@@ -1620,6 +1673,7 @@ class ReleaseSearchService
         $intersectLimit = min(max(count($unique), 1), max(1000, $maxMatches));
 
         $filtered = Search::searchReleasesFiltered([
+            ...($filters?->indexCriteria() ?? []),
             'phrases' => null,
             'release_ids' => $unique,
             'category_ids' => $categoryIds,
@@ -1641,10 +1695,13 @@ class ReleaseSearchService
      * @param  array<string, mixed>  $searchFields
      * @return array<string, mixed>
      */
-    private function performMySQLSearch(array $searchFields, int $limit): array
+    private function performMySQLSearch(array $searchFields, int $limit, ?ApiReleaseFilters $filters = null): array
     {
         try {
             $query = $this->mysqlSearchQuery($searchFields);
+            if ($filters !== null) {
+                $query->from('releases as r')->whereRaw('1=1'.$filters->sql(-1));
+            }
 
             $results = $query->limit($limit)->pluck('id')->toArray();
 

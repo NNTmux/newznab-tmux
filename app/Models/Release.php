@@ -618,6 +618,9 @@ class Release extends Model
             'releases.id',
             'releases.searchname',
             'releases.guid',
+            ...($includeV1CompatibilityFields ? [] : ['releases.anidbid']),
+            'g.name as group_name',
+            'releases.tv_episodes_id',
             'releases.postdate',
             'releases.categories_id',
             'releases.size',
@@ -646,7 +649,6 @@ class Release extends Model
         if ($includeV1CompatibilityFields) {
             array_push($columns,
                 'releases.videos_id',
-                'releases.tv_episodes_id',
                 'releases.haspreview',
                 'releases.nfostatus',
                 'releases.movieinfo_id',
@@ -655,7 +657,6 @@ class Release extends Model
                 'c.root_categories_id as parentid',
                 'cp.title as parent_category',
                 'c.title as sub_category',
-                'g.name as group_name',
             );
         }
 
@@ -676,9 +677,7 @@ class Release extends Model
                     ->where('releases.movieinfo_id', '>', 0);
             });
 
-        if ($includeV1CompatibilityFields) {
-            $query->leftJoin('usenet_groups as g', 'g.id', '=', 'releases.groups_id');
-        }
+        $query->leftJoin('usenet_groups as g', 'g.id', '=', 'releases.groups_id');
 
         if (is_array($guid)) {
             $query->whereIn('releases.guid', $guid);

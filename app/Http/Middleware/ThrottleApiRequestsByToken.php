@@ -59,13 +59,14 @@ class ThrottleApiRequestsByToken
 
     private function resolveUser(Request $request): ?User
     {
-        $apiToken = $request->input('api_token') ?? $request->input('apikey');
+        $bearer = $request->is('api/v2/*') ? $request->bearerToken() : null;
+        $apiToken = $bearer ?? $request->input('api_token') ?? $request->input('apikey');
 
         if (! is_string($apiToken) || $apiToken === '') {
             return null;
         }
 
-        $user = $request->filled('api_token')
+        $user = $bearer !== null || $request->filled('api_token')
             ? $this->userResolver->v2($apiToken)
             : $this->userResolver->v1($apiToken);
 

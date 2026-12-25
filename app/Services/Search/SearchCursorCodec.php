@@ -22,6 +22,7 @@ final readonly class SearchCursorCodec
             'driver' => $cursor->driver,
             'generation' => $cursor->indexGeneration,
             'expires' => $cursor->expiresAt,
+            'offset' => $cursor->offset,
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -44,6 +45,7 @@ final readonly class SearchCursorCodec
             driver: (string) ($payload['driver'] ?? ''),
             indexGeneration: (string) ($payload['generation'] ?? ''),
             expiresAt: (int) $payload['expires'],
+            offset: isset($payload['offset']) ? (int) $payload['offset'] : null,
         );
     }
 }

@@ -1,0 +1,472 @@
+{
+  "info": {
+    "_postman_id": "5f2f7e0b-66a9-4d0f-9f68-2a0e7ac5d4f2",
+    "name": "NNTmux API v2",
+    "description": "Set baseUrl to the site root and apiToken to your token. Copy a result GUID to guid before requesting details or downloading. Run uploads and downloads individually to avoid unintended staging and grabs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://example.com"
+    },
+    {
+      "key": "apiToken",
+      "value": "replace-with-user-api-token"
+    },
+    {
+      "key": "guid",
+      "value": "replace-with-release-guid"
+    },
+    {
+      "key": "cursor",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Capabilities",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/capabilities",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Prowlarr recent pages",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/search?cat=2000,5000&limit=100&offset=0&minage=1&maxage=365&minsize=0&maxsize=8589934592"
+      },
+      "response": [
+        {
+          "name": "Prowlarr recent pages · 200",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/search?cat=2000,5000&limit=100&offset=0&minage=1&maxage=365&minsize=0&maxsize=8589934592"
+          },
+          "code": 200,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"Total\": 1,\n  \"apiCurrent\": 2,\n  \"apiMax\": 1000,\n  \"grabCurrent\": 1,\n  \"grabMax\": 100,\n  \"apiOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"grabOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"results\": [\n    {\n      \"guid\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"title\": \"Example.Movie.2014.1080p\",\n      \"details\": \"https://example.com/details/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"url\": \"https://example.com/getnzb?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nzb&r=TOKEN\",\n      \"category\": 2040,\n      \"category_name\": \"Movies > HD\",\n      \"size\": 4294967296,\n      \"files\": 45,\n      \"grabs\": 3,\n      \"comments\": 1,\n      \"password\": 0,\n      \"added\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n      \"usenetdate\": \"Wed, 20 Nov 2024 10:00:00 +0000\",\n      \"media_type\": \"movie\",\n      \"group\": \"alt.binaries.example\",\n      \"size_bytes\": 4294967296,\n      \"published_at\": \"2024-11-20T10:00:00Z\",\n      \"indexed_at\": \"2024-11-20T12:00:00Z\",\n      \"categories\": {\n        \"parent_id\": 2000,\n        \"parent_name\": \"Movies\",\n        \"id\": 2040,\n        \"name\": \"HD\"\n      },\n      \"links\": {\n        \"details\": \"https://example.com/api/v2/details?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n        \"download\": \"https://example.com/api/v2/getnzb?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n        \"web\": \"https://example.com/details/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n      },\n      \"imdbid\": \"0816692\",\n      \"tmdbid\": 157336,\n      \"traktid\": null,\n      \"identifiers\": {\n        \"imdb\": \"tt0816692\",\n        \"tmdb\": 157336,\n        \"trakt\": null\n      }\n    }\n  ],\n  \"pagination\": {\n    \"total\": 1,\n    \"offset\": 0,\n    \"limit\": 100,\n    \"returned\": 1,\n    \"has_more\": false,\n    \"next_offset\": null,\n    \"next_cursor\": null\n  },\n  \"usage\": {\n    \"requests\": {\n      \"used\": 2,\n      \"limit\": 1000,\n      \"remaining\": 998\n    },\n    \"downloads\": {\n      \"used\": 1,\n      \"limit\": 100,\n      \"remaining\": 99\n    }\n  }\n}"
+        },
+        {
+          "name": "Prowlarr recent pages · 401",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/search?cat=2000,5000&limit=100&offset=0&minage=1&maxage=365&minsize=0&maxsize=8589934592"
+          },
+          "code": 401,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"error\": \"Incorrect user credentials\",\n  \"status\": 401,\n  \"code\": \"invalid_credentials\",\n  \"retryable\": false\n}"
+        },
+        {
+          "name": "Prowlarr recent pages · 429",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/search?cat=2000,5000&limit=100&offset=0&minage=1&maxage=365&minsize=0&maxsize=8589934592"
+          },
+          "code": 429,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "key": "Retry-After",
+              "value": "30"
+            }
+          ],
+          "body": "{\n  \"error\": \"Request limit reached\",\n  \"status\": 429,\n  \"code\": \"rate_limit_exceeded\",\n  \"retryable\": true,\n  \"retry_after\": 30\n}"
+        }
+      ]
+    },
+    {
+      "name": "Text search",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/search?query=ubuntu&sort=size_desc"
+      },
+      "response": []
+    },
+    {
+      "name": "Start cursor",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/search?query=ubuntu&limit=100&cursor="
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    const next = pm.response.json().pagination.next_cursor;",
+              "    pm.collectionVariables.set('cursor', next ? encodeURIComponent(next) : '');",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Continue cursor",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/search?query=ubuntu&limit=100&cursor={{cursor}}",
+        "description": "Run Start cursor first. Stop when pagination.next_cursor is null. An empty cursor starts over."
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    const next = pm.response.json().pagination.next_cursor;",
+              "    pm.collectionVariables.set('cursor', next ? encodeURIComponent(next) : '');",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Search with QUERY",
+      "request": {
+        "method": "QUERY",
+        "url": "{{baseUrl}}/api/v2/search",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"query\": \"ubuntu\",\n  \"cat\": [\n    4000,\n    5000\n  ],\n  \"limit\": 100\n}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Sonarr episode",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/tv?tvdbid=121361&season=2&episode=3&limit=100"
+      },
+      "response": [
+        {
+          "name": "Sonarr episode · 200",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/tv?tvdbid=121361&season=2&episode=3&limit=100"
+          },
+          "code": 200,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"Total\": 1,\n  \"apiCurrent\": 2,\n  \"apiMax\": 1000,\n  \"grabCurrent\": 1,\n  \"grabMax\": 100,\n  \"apiOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"grabOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"results\": [\n    {\n      \"guid\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"title\": \"Example.Show.S02E03.1080p\",\n      \"details\": \"https://example.com/details/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"url\": \"https://example.com/getnzb?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nzb&r=TOKEN\",\n      \"category\": 5040,\n      \"category_name\": \"TV > HD\",\n      \"size\": 4294967296,\n      \"files\": 45,\n      \"grabs\": 3,\n      \"comments\": 1,\n      \"password\": 0,\n      \"added\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n      \"usenetdate\": \"Wed, 20 Nov 2024 10:00:00 +0000\",\n      \"media_type\": \"tv\",\n      \"group\": \"alt.binaries.example\",\n      \"size_bytes\": 4294967296,\n      \"published_at\": \"2024-11-20T10:00:00Z\",\n      \"indexed_at\": \"2024-11-20T12:00:00Z\",\n      \"categories\": {\n        \"parent_id\": 5000,\n        \"parent_name\": \"TV\",\n        \"id\": 5040,\n        \"name\": \"HD\"\n      },\n      \"links\": {\n        \"details\": \"https://example.com/api/v2/details?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n        \"download\": \"https://example.com/api/v2/getnzb?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n        \"web\": \"https://example.com/details/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n      },\n      \"tvdbid\": 121361,\n      \"season\": \"2\",\n      \"episode\": \"3\",\n      \"tv\": {\n        \"season\": 2,\n        \"episode\": 3,\n        \"episode_title\": \"Example\",\n        \"airdate\": \"2012-04-15\"\n      },\n      \"identifiers\": {\n        \"tvdb\": 121361,\n        \"imdb\": null,\n        \"tmdb\": null,\n        \"trakt\": null,\n        \"tvmaze\": null,\n        \"tvrage\": null\n      }\n    }\n  ],\n  \"pagination\": {\n    \"total\": 1,\n    \"offset\": 0,\n    \"limit\": 100,\n    \"returned\": 1,\n    \"has_more\": false,\n    \"next_offset\": null,\n    \"next_cursor\": null\n  },\n  \"usage\": {\n    \"requests\": {\n      \"used\": 2,\n      \"limit\": 1000,\n      \"remaining\": 998\n    },\n    \"downloads\": {\n      \"used\": 1,\n      \"limit\": 100,\n      \"remaining\": 99\n    }\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Daily episode",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/tv?query=Daily%20Show&airdate=2025-11-10"
+      },
+      "response": []
+    },
+    {
+      "name": "Season packs",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/tv?tvdbid=121361&season=2"
+      },
+      "response": []
+    },
+    {
+      "name": "Radarr movie",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/movies?imdbid=tt0816692&tmdbid=157336&year=2014&include=media,artwork&limit=100"
+      },
+      "response": [
+        {
+          "name": "Radarr movie · 200",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/movies?imdbid=tt0816692&tmdbid=157336&year=2014&include=media,artwork&limit=100"
+          },
+          "code": 200,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"Total\": 1,\n  \"apiCurrent\": 2,\n  \"apiMax\": 1000,\n  \"grabCurrent\": 1,\n  \"grabMax\": 100,\n  \"apiOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"grabOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"results\": [\n    {\n      \"guid\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"title\": \"Example.Movie.2014.1080p\",\n      \"details\": \"https://example.com/details/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"url\": \"https://example.com/getnzb?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nzb&r=TOKEN\",\n      \"category\": 2040,\n      \"category_name\": \"Movies > HD\",\n      \"size\": 4294967296,\n      \"files\": 45,\n      \"grabs\": 3,\n      \"comments\": 1,\n      \"password\": 0,\n      \"added\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n      \"usenetdate\": \"Wed, 20 Nov 2024 10:00:00 +0000\",\n      \"media_type\": \"movie\",\n      \"group\": \"alt.binaries.example\",\n      \"size_bytes\": 4294967296,\n      \"published_at\": \"2024-11-20T10:00:00Z\",\n      \"indexed_at\": \"2024-11-20T12:00:00Z\",\n      \"categories\": {\n        \"parent_id\": 2000,\n        \"parent_name\": \"Movies\",\n        \"id\": 2040,\n        \"name\": \"HD\"\n      },\n      \"links\": {\n        \"details\": \"https://example.com/api/v2/details?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n        \"download\": \"https://example.com/api/v2/getnzb?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n        \"web\": \"https://example.com/details/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n      },\n      \"imdbid\": \"0816692\",\n      \"tmdbid\": 157336,\n      \"traktid\": null,\n      \"identifiers\": {\n        \"imdb\": \"tt0816692\",\n        \"tmdb\": 157336,\n        \"trakt\": null\n      },\n      \"movie\": {\n        \"title\": \"Interstellar\",\n        \"year\": 2014\n      },\n      \"artwork\": {\n        \"cover\": null\n      }\n    }\n  ],\n  \"pagination\": {\n    \"total\": 1,\n    \"offset\": 0,\n    \"limit\": 100,\n    \"returned\": 1,\n    \"has_more\": false,\n    \"next_offset\": null,\n    \"next_cursor\": null\n  },\n  \"usage\": {\n    \"requests\": {\n      \"used\": 2,\n      \"limit\": 1000,\n      \"remaining\": 998\n    },\n    \"downloads\": {\n      \"used\": 1,\n      \"limit\": 100,\n      \"remaining\": 99\n    }\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Lidarr album",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/audio?artist=Pink%20Floyd&album=The%20Wall&include=media&limit=100"
+      },
+      "response": [
+        {
+          "name": "Lidarr album · 200",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/audio?artist=Pink%20Floyd&album=The%20Wall&include=media&limit=100"
+          },
+          "code": 200,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"Total\": 1,\n  \"apiCurrent\": 2,\n  \"apiMax\": 1000,\n  \"grabCurrent\": 1,\n  \"grabMax\": 100,\n  \"apiOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"grabOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"results\": [\n    {\n      \"guid\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n      \"title\": \"Pink.Floyd.The.Wall.1979.FLAC\",\n      \"details\": \"https://example.com/details/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n      \"url\": \"https://example.com/getnzb?id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.nzb&r=TOKEN\",\n      \"category\": 3040,\n      \"category_name\": \"Audio > Lossless\",\n      \"size\": 550000000,\n      \"files\": 45,\n      \"grabs\": 3,\n      \"comments\": 1,\n      \"password\": 0,\n      \"added\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n      \"usenetdate\": \"Wed, 20 Nov 2024 10:00:00 +0000\",\n      \"media_type\": \"music\",\n      \"group\": \"alt.binaries.example\",\n      \"size_bytes\": 550000000,\n      \"published_at\": \"2024-11-20T10:00:00Z\",\n      \"indexed_at\": \"2024-11-20T12:00:00Z\",\n      \"categories\": {\n        \"parent_id\": 3000,\n        \"parent_name\": \"Audio\",\n        \"id\": 3040,\n        \"name\": \"Lossless\"\n      },\n      \"links\": {\n        \"details\": \"https://example.com/api/v2/details?id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n        \"download\": \"https://example.com/api/v2/getnzb?id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n        \"web\": \"https://example.com/details/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n      },\n      \"identifiers\": {},\n      \"music\": {\n        \"artist\": \"Pink Floyd\",\n        \"album\": \"The Wall\",\n        \"year\": 1979\n      }\n    }\n  ],\n  \"pagination\": {\n    \"total\": 1,\n    \"offset\": 0,\n    \"limit\": 100,\n    \"returned\": 1,\n    \"has_more\": false,\n    \"next_offset\": null,\n    \"next_cursor\": null\n  },\n  \"usage\": {\n    \"requests\": {\n      \"used\": 2,\n      \"limit\": 1000,\n      \"remaining\": 998\n    },\n    \"downloads\": {\n      \"used\": 1,\n      \"limit\": 100,\n      \"remaining\": 99\n    }\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Readarr book",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/books?author=Isaac%20Asimov&title=Foundation&include=media&limit=100"
+      },
+      "response": [
+        {
+          "name": "Readarr book · 200",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/books?author=Isaac%20Asimov&title=Foundation&include=media&limit=100"
+          },
+          "code": 200,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"Total\": 1,\n  \"apiCurrent\": 2,\n  \"apiMax\": 1000,\n  \"grabCurrent\": 1,\n  \"grabMax\": 100,\n  \"apiOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"grabOldestTime\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"results\": [\n    {\n      \"guid\": \"cccccccccccccccccccccccccccccccc\",\n      \"title\": \"Isaac.Asimov.Foundation.EPUB\",\n      \"details\": \"https://example.com/details/cccccccccccccccccccccccccccccccc\",\n      \"url\": \"https://example.com/getnzb?id=cccccccccccccccccccccccccccccccc.nzb&r=TOKEN\",\n      \"category\": 7020,\n      \"category_name\": \"Books > Ebook\",\n      \"size\": 1500000,\n      \"files\": 45,\n      \"grabs\": 3,\n      \"comments\": 1,\n      \"password\": 0,\n      \"added\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n      \"usenetdate\": \"Wed, 20 Nov 2024 10:00:00 +0000\",\n      \"media_type\": \"book\",\n      \"group\": \"alt.binaries.example\",\n      \"size_bytes\": 1500000,\n      \"published_at\": \"2024-11-20T10:00:00Z\",\n      \"indexed_at\": \"2024-11-20T12:00:00Z\",\n      \"categories\": {\n        \"parent_id\": 7000,\n        \"parent_name\": \"Books\",\n        \"id\": 7020,\n        \"name\": \"Ebook\"\n      },\n      \"links\": {\n        \"details\": \"https://example.com/api/v2/details?id=cccccccccccccccccccccccccccccccc\",\n        \"download\": \"https://example.com/api/v2/getnzb?id=cccccccccccccccccccccccccccccccc\",\n        \"web\": \"https://example.com/details/cccccccccccccccccccccccccccccccc\"\n      },\n      \"identifiers\": {},\n      \"book\": {\n        \"author\": \"Isaac Asimov\",\n        \"title\": \"Foundation\"\n      }\n    }\n  ],\n  \"pagination\": {\n    \"total\": 1,\n    \"offset\": 0,\n    \"limit\": 100,\n    \"returned\": 1,\n    \"has_more\": false,\n    \"next_offset\": null,\n    \"next_cursor\": null\n  },\n  \"usage\": {\n    \"requests\": {\n      \"used\": 2,\n      \"limit\": 1000,\n      \"remaining\": 998\n    },\n    \"downloads\": {\n      \"used\": 1,\n      \"limit\": 100,\n      \"remaining\": 99\n    }\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Anime",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/anime?anilistid=21&include=media"
+      },
+      "response": []
+    },
+    {
+      "name": "Details",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/details?id={{guid}}&include=media,artwork"
+      },
+      "response": [
+        {
+          "name": "Details · 200",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/details?id={{guid}}&include=media,artwork"
+          },
+          "code": 200,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"guid\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"title\": \"Example.Movie.2014.1080p\",\n  \"details\": \"https://example.com/details/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"category\": 2040,\n  \"category_name\": \"Movies > HD\",\n  \"size\": 4294967296,\n  \"files\": 45,\n  \"grabs\": 3,\n  \"comments\": 1,\n  \"password\": 0,\n  \"added\": \"Wed, 20 Nov 2024 12:00:00 +0000\",\n  \"usenetdate\": \"Wed, 20 Nov 2024 10:00:00 +0000\",\n  \"media_type\": \"movie\",\n  \"group\": \"alt.binaries.example\",\n  \"size_bytes\": 4294967296,\n  \"published_at\": \"2024-11-20T10:00:00Z\",\n  \"indexed_at\": \"2024-11-20T12:00:00Z\",\n  \"categories\": {\n    \"parent_id\": 2000,\n    \"parent_name\": \"Movies\",\n    \"id\": 2040,\n    \"name\": \"HD\"\n  },\n  \"links\": {\n    \"details\": \"https://example.com/api/v2/details?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"download\": \"https://example.com/api/v2/getnzb?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"web\": \"https://example.com/details/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n  },\n  \"imdbid\": \"0816692\",\n  \"identifiers\": {\n    \"imdb\": \"tt0816692\",\n    \"tmdb\": 157336,\n    \"trakt\": null\n  },\n  \"movie\": {\n    \"title\": \"Interstellar\",\n    \"year\": 2014\n  },\n  \"artwork\": {\n    \"cover\": null\n  },\n  \"link\": \"https://example.com/getnzb?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nzb&r=TOKEN\"\n}"
+        },
+        {
+          "name": "Details · 404",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/details?id={{guid}}&include=media,artwork"
+          },
+          "code": 404,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"error\": \"No such item\",\n  \"status\": 404,\n  \"code\": \"release_not_found\",\n  \"retryable\": false\n}"
+        }
+      ]
+    },
+    {
+      "name": "Get NZB",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v2/getnzb?id={{guid}}"
+      },
+      "response": [
+        {
+          "name": "Get NZB · 404",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/getnzb?id={{guid}}"
+          },
+          "code": 404,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"error\": \"NZB file not found!\",\n  \"status\": 404,\n  \"code\": \"nzb_not_found\",\n  \"retryable\": false\n}"
+        },
+        {
+          "name": "Get NZB · 429",
+          "originalRequest": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v2/getnzb?id={{guid}}"
+          },
+          "code": 429,
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"error\": \"Download limit reached\",\n  \"status\": 429,\n  \"code\": \"download_limit_reached\",\n  \"retryable\": true\n}"
+        }
+      ]
+    },
+    {
+      "name": "Add NZB",
+      "item": [
+        {
+          "name": "Stage NZB Only",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "nzb",
+                  "type": "file",
+                  "src": "Release.nzb"
+                }
+              ]
+            },
+            "description": "Stages one NZB for deferred import. The authenticated user must have posting privileges.",
+            "url": "{{baseUrl}}/api/v2/nzbadd"
+          },
+          "response": []
+        },
+        {
+          "name": "Stage Paired NZB and NFO",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "cat",
+                  "value": "5040",
+                  "type": "text"
+                },
+                {
+                  "key": "nzb",
+                  "type": "file",
+                  "src": "Release.nzb"
+                },
+                {
+                  "key": "nfo",
+                  "type": "file",
+                  "src": "scene-info.nfo"
+                }
+              ]
+            },
+            "description": "Atomically stages an NZB and an optional NFO with any safe basename. Run nntmux:import-nzbs before nntmux:import-nfos. Category is echoed metadata only.",
+            "url": "{{baseUrl}}/api/v2/nzbadd"
+          },
+          "response": [
+            {
+              "name": "Created",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "cat",
+                      "value": "5040",
+                      "type": "text"
+                    },
+                    {
+                      "key": "nzb",
+                      "type": "file",
+                      "src": "Release.nzb"
+                    },
+                    {
+                      "key": "nfo",
+                      "type": "file",
+                      "src": "scene-info.nfo"
+                    }
+                  ]
+                },
+                "description": "Atomically stages an NZB and an optional NFO with any safe basename. Run nntmux:import-nzbs before nntmux:import-nfos. Category is echoed metadata only.",
+                "url": "{{baseUrl}}/api/v2/nzbadd"
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"success\": true,\n  \"status\": \"staged\",\n  \"name\": \"Release\",\n  \"category\": \"5040\",\n  \"files\": {\n    \"nzb\": { \"filename\": \"Release.nzb\", \"type\": \"nzb\" },\n    \"nfo\": { \"filename\": \"scene-info.nfo\", \"type\": \"nfo\" }\n  }\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "type": "string",
+        "value": "{{apiToken}}"
+      }
+    ]
+  }
+}

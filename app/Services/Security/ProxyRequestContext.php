@@ -51,6 +51,10 @@ final readonly class ProxyRequestContext
      */
     private static function extractApiToken(Request $request): ?string
     {
+        if ($request->is('api/v2/*') && $request->bearerToken() !== null) {
+            return $request->bearerToken();
+        }
+
         foreach (['api_token', 'apikey', 'apiToken', 'r'] as $key) {
             $value = $request->input($key);
 

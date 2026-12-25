@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
-use App\Data\Api\ReleaseData;
 use App\Exceptions\NzbUploadException;
 use App\Facades\Search;
 use App\Http\Controllers\BasePageController;
@@ -18,6 +17,8 @@ use App\Services\Api\ApiQueryParameters;
 use App\Services\Api\ApiReleaseRowCache;
 use App\Services\Api\ApiUsageService;
 use App\Services\Api\ApiUserResolver;
+use App\Services\Api\V2\ApiReleaseFilters;
+use App\Services\Api\V2\ApiV2Contract;
 use App\Services\Api\V2\ApiV2Presenter;
 use App\Services\Nzb\NzbUploadStagingService;
 use App\Services\Releases\ReleaseBrowseService;
@@ -31,7 +32,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Str;
 use STS\ZipStream\Builder;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -100,11 +100,11 @@ class ApiV2Controller extends BasePageController
      */
     private function resolveUser(Request $request, bool $enforceRequestLimit = true): User|JsonResponse
     {
-        if ($request->missing('api_token') || $request->isNotFilled('api_token')) {
+        $apiToken = $request->bearerToken() ?? $request->input('api_token');
+        if (! is_string($apiToken) || trim($apiToken) === '') {
             return apiJsonError(200, 'Missing parameter (api_token)');
         }
 
-        $apiToken = $request->input('api_token');
         $resolved = $request->attributes->get('nntmux.api_user');
         $user = $resolved instanceof User ? $resolved : $this->userResolver->v2((string) $apiToken);
 
@@ -143,25 +143,16 @@ class ApiV2Controller extends BasePageController
         return $this->presenter->json($data, $status);
     }
 
-    /**
-     * Build the standard search-results JSON response.
-     *
-     * Replaces the legacy Fractal `['Results' => fractal(...)]` envelope with a
-     * lower-case `results` array of {@see ReleaseData} payloads. Pagination
-     * total and per-user API/grab quotas are kept inline alongside the array
-     * because a JSON object cannot carry both top-level metadata fields and a
-     * bare array body.
-     *
-     * @param  iterable<int, Release|\stdClass>  $rows
-     */
-    private function buildSearchResponse(iterable $rows, User $user): JsonResponse
+    /** @param list<object> $rows */
+    private function buildSearchResponse(array $rows, User $user, int $total, Request $request): JsonResponse
     {
-        $rows = is_array($rows) ? $rows : iterator_to_array($rows, false);
-        $pagination = null;
-        if ($this->paginationContext['enabled']) {
-            $total = (int) ($rows[0]->_totalrows ?? 0);
-            $nextOffset = $this->paginationContext['offset'] + count($rows);
-            $hasMore = (bool) ($rows[0]->_search_has_more ?? (count($rows) === $this->paginationContext['limit'] && $nextOffset < $total));
+        $context = $this->paginationContext;
+        $cursor = $context['cursor'];
+        $offset = $cursor->offset ?? $context['offset'];
+        $nextOffset = $offset + count($rows);
+        $hasMore = $rows !== [] && ($rows[0]->_search_has_more ?? ($nextOffset < $total && count($rows) === $context['limit']));
+        $nextCursor = null;
+        if ($context['enabled']) {
             $lastSort = $rows[0]->_search_last_sort ?? [];
             $cursorPosition = is_array($lastSort) && count($lastSort) === 2 ? array_values($lastSort) : [$nextOffset];
             $nextCursor = $hasMore ? $this->cursorCodec->encode(new SearchCursor(
@@ -170,15 +161,19 @@ class ApiV2Controller extends BasePageController
                 queryHash: $this->paginationContext['query_hash'],
                 driver: Search::getCurrentDriver(),
                 indexGeneration: (string) config('search.index_generation', '1'),
+                offset: $nextOffset,
                 expiresAt: time() + ((int) config('search.cursor_ttl_minutes', 15) * 60),
             )) : null;
-            $pagination = ['next_cursor' => $nextCursor, 'has_more' => $hasMore];
         }
+        $pagination = [
+            'total' => $total, 'offset' => $offset, 'limit' => $context['limit'], 'returned' => count($rows),
+            'has_more' => $hasMore, 'next_offset' => ! $context['enabled'] && $hasMore ? $nextOffset : null, 'next_cursor' => $nextCursor,
+        ];
 
         // Read display statistics only for responses that actually include them.
         $usage = $this->presenter->usage($user, $this->usageService->statistics($user->id), $this->reservedRequests);
 
-        return $this->presenter->search($rows, $user, $usage, $pagination);
+        return $this->presenter->search($rows, $user, $usage, $pagination, (string) $request->input('include'));
     }
 
     private function cursorCacheKey(): ?string
@@ -308,400 +303,45 @@ class ApiV2Controller extends BasePageController
         return $response;
     }
 
-    /**
-     * @throws \Throwable
-     */
     public function movie(Request $request): JsonResponse
     {
-        $user = $this->resolveUser($request);
-        if ($user instanceof JsonResponse) {
-            return $user;
-        }
-
-        // Get request parameters efficiently
-        $imdbId = (string) Str::replace('tt', '', (string) $request->input('imdbid', ''));
-        $tmdbId = (int) $request->input('tmdbid', -1);
-        $traktId = (int) $request->input('traktid', -1);
-        $minSize = $this->queryParameters->minimumSize($request);
-        $searchName = $request->input('id', '');
-        if ($searchName === '' && ! imdb_id_is_valid($imdbId) && $tmdbId <= 0 && $traktId <= 0) {
-            return $this->jsonResponse(['error' => 'Specify id (query), imdbid, tmdbid, or traktid'], 400);
-        }
-        $limit = $this->parseLimit($request);
-        if (! is_int($limit)) {
-            return $limit;
-        }
-        $offset = $this->resolvePaginationOffset($request, $limit);
-        if (! is_int($offset)) {
-            return $offset;
-        }
-        $categoryID = $this->queryParameters->categories($request);
-        $maxAge = $this->parseMaxAge($request);
-        if (! is_int($maxAge)) {
-            return $maxAge;
-        }
-        $sort = $this->parseSort($request);
-        if (! is_string($sort)) {
-            return $sort;
-        }
-        $catExclusions = User::getCachedCategoryExclusionById($user->id);
-
-        $relData = $this->releaseRowCache->remember('v2', 'movie', [
-            'imdbid' => $imdbId,
-            'tmdbid' => $tmdbId,
-            'traktid' => $traktId,
-            'offset' => $offset,
-            'cursor' => $this->cursorCacheKey(),
-            'limit' => $limit,
-            'id' => $searchName,
-            'sort' => $sort,
-            'category' => $categoryID,
-            'max_age' => $maxAge,
-            'min_size' => $minSize,
-            'excluded' => $catExclusions,
-        ], function () use (
-            $imdbId, $tmdbId, $traktId, $offset, $limit, $searchName, $sort,
-            $categoryID, $maxAge, $minSize, $catExclusions
-        ) {
-            return $this->releaseSearchService->moviesSearch(
-                $imdbId,
-                $tmdbId,
-                $traktId,
-                $offset,
-                $limit,
-                $searchName,
-                $categoryID,
-                $maxAge,
-                $minSize,
-                $catExclusions,
-                $sort
-            );
-        });
-
-        return $this->buildSearchResponse($relData, $user);
+        return $this->search($request, 'movies');
     }
 
-    public function audio(Request $request): JsonResponse|Response
+    public function audio(Request $request): JsonResponse
     {
-        $user = $this->resolveUser($request);
-        if ($user instanceof JsonResponse) {
-            return $user;
-        }
-
-        if ($request->has('id') && $request->isNotFilled('id')) {
-            return $this->jsonResponse(['error' => 'Incorrect parameter (id must not be empty)'], 400);
-        }
-
-        $limit = $this->parseLimit($request);
-        if (! is_int($limit)) {
-            return $limit;
-        }
-        $offset = $this->resolvePaginationOffset($request, $limit);
-        if (! is_int($offset)) {
-            return $offset;
-        }
-        $categoryID = $this->queryParameters->categories($request);
-        $maxAge = $this->parseMaxAge($request);
-        if (! is_int($maxAge)) {
-            return $maxAge;
-        }
-        $sort = $this->parseSort($request);
-        if (! is_string($sort)) {
-            return $sort;
-        }
-
-        $minSize = $this->queryParameters->minimumSize($request);
-        $catExclusions = User::getCachedCategoryExclusionById($user->id);
-        $groupName = $this->queryParameters->group($request);
-        $searchName = (string) $request->input('id', '');
-
-        if ($searchName === '') {
-            if ($categoryID === [-1]) {
-                $categoryID = [Category::MUSIC_ROOT];
-            }
-        }
-
-        $relData = $this->releaseRowCache->remember('v2', $searchName === '' ? 'browse' : 'audio', [
-            'id' => $searchName,
-            'group' => $groupName,
-            'offset' => $offset,
-            'cursor' => $this->cursorCacheKey(),
-            'limit' => $limit,
-            'sort' => $sort,
-            'category' => $categoryID,
-            'max_age' => $maxAge,
-            'min_size' => $minSize,
-            'excluded' => $catExclusions,
-        ], function () use ($searchName, $groupName, $offset, $limit, $sort, $maxAge, $catExclusions, $categoryID, $minSize) {
-            if ($searchName === '') {
-                return $this->releaseBrowseService->getBrowseRangeForApi(
-                    1,
-                    $categoryID,
-                    $offset,
-                    $limit,
-                    $sort,
-                    $maxAge,
-                    $catExclusions,
-                    $groupName,
-                    $minSize
-                );
-            }
-
-            return $this->releaseSearchService->apiMusicSearch(
-                $searchName,
-                $groupName,
-                $offset,
-                $limit,
-                $maxAge,
-                $catExclusions,
-                $categoryID,
-                $minSize,
-                $sort
-            );
-        });
-
-        return $this->buildSearchResponse($relData, $user);
+        return $this->search($request, 'audio');
     }
 
-    public function books(Request $request): JsonResponse|Response
+    public function books(Request $request): JsonResponse
     {
-        $user = $this->resolveUser($request);
-        if ($user instanceof JsonResponse) {
-            return $user;
-        }
-
-        if ($request->has('id') && $request->isNotFilled('id')) {
-            return $this->jsonResponse(['error' => 'Incorrect parameter (id must not be empty)'], 400);
-        }
-
-        $limit = $this->parseLimit($request);
-        if (! is_int($limit)) {
-            return $limit;
-        }
-        $offset = $this->resolvePaginationOffset($request, $limit);
-        if (! is_int($offset)) {
-            return $offset;
-        }
-        $categoryID = $this->queryParameters->categories($request);
-        $maxAge = $this->parseMaxAge($request);
-        if (! is_int($maxAge)) {
-            return $maxAge;
-        }
-        $sort = $this->parseSort($request);
-        if (! is_string($sort)) {
-            return $sort;
-        }
-
-        $minSize = $this->queryParameters->minimumSize($request);
-        $catExclusions = User::getCachedCategoryExclusionById($user->id);
-        $groupName = $this->queryParameters->group($request);
-        $searchName = (string) $request->input('id', '');
-
-        if ($searchName === '') {
-            if ($categoryID === [-1]) {
-                $categoryID = [Category::BOOKS_ROOT];
-            }
-        }
-
-        $relData = $this->releaseRowCache->remember('v2', $searchName === '' ? 'browse' : 'books', [
-            'id' => $searchName,
-            'group' => $groupName,
-            'offset' => $offset,
-            'cursor' => $this->cursorCacheKey(),
-            'limit' => $limit,
-            'sort' => $sort,
-            'category' => $categoryID,
-            'max_age' => $maxAge,
-            'min_size' => $minSize,
-            'excluded' => $catExclusions,
-        ], function () use ($searchName, $groupName, $offset, $limit, $sort, $maxAge, $catExclusions, $categoryID, $minSize) {
-            if ($searchName === '') {
-                return $this->releaseBrowseService->getBrowseRangeForApi(
-                    1,
-                    $categoryID,
-                    $offset,
-                    $limit,
-                    $sort,
-                    $maxAge,
-                    $catExclusions,
-                    $groupName,
-                    $minSize
-                );
-            }
-
-            return $this->releaseSearchService->apiBookSearch(
-                $searchName,
-                $groupName,
-                $offset,
-                $limit,
-                $maxAge,
-                $catExclusions,
-                $categoryID,
-                $minSize,
-                $sort
-            );
-        });
-
-        return $this->buildSearchResponse($relData, $user);
+        return $this->search($request, 'books');
     }
 
-    public function anime(Request $request): JsonResponse|Response
+    public function anime(Request $request): JsonResponse
     {
-        $user = $this->resolveUser($request);
-        if ($user instanceof JsonResponse) {
-            return $user;
-        }
-
-        $q = (string) $request->input('id', '');
-        $anidb = (int) $request->input('anidbid', -1);
-        $anilist = (int) $request->input('anilistid', -1);
-        if ($q === '' && $anidb <= 0 && $anilist <= 0) {
-            return $this->jsonResponse(['error' => 'Specify id (query), anidbid, or anilistid'], 400);
-        }
-
-        $limit = $this->parseLimit($request);
-        if (! is_int($limit)) {
-            return $limit;
-        }
-        $offset = $this->resolvePaginationOffset($request, $limit);
-        if (! is_int($offset)) {
-            return $offset;
-        }
-        $categoryID = $this->queryParameters->categories($request);
-        $maxAge = $this->parseMaxAge($request);
-        if (! is_int($maxAge)) {
-            return $maxAge;
-        }
-        $sort = $this->parseSort($request);
-        if (! is_string($sort)) {
-            return $sort;
-        }
-
-        $catExclusions = User::getCachedCategoryExclusionById($user->id);
-        $minSize = $this->queryParameters->minimumSize($request);
-
-        $relData = $this->releaseRowCache->remember('v2', 'anime', [
-            'id' => $q,
-            'anidbid' => $anidb,
-            'anilistid' => $anilist,
-            'offset' => $offset,
-            'cursor' => $this->cursorCacheKey(),
-            'limit' => $limit,
-            'sort' => $sort,
-            'category' => $categoryID,
-            'max_age' => $maxAge,
-            'min_size' => $minSize,
-            'excluded' => $catExclusions,
-        ], fn () => $this->releaseSearchService->animeSearch(
-            $anidb,
-            $offset,
-            $limit,
-            $q,
-            $categoryID,
-            $maxAge,
-            $catExclusions,
-            $anilist,
-            $sort,
-            $minSize
-        ));
-
-        return $this->buildSearchResponse($relData, $user);
+        return $this->search($request, 'anime');
     }
 
-    /**
-     * @throws \Exception
-     * @throws \Throwable
-     */
     public function apiSearch(Request $request): JsonResponse
     {
-        $user = $this->resolveUser($request);
-        if ($user instanceof JsonResponse) {
-            return $user;
-        }
-
-        $catExclusions = User::getCachedCategoryExclusionById($user->id);
-        $minSize = $this->queryParameters->minimumSize($request);
-        $maxAge = $this->parseMaxAge($request);
-        if (! is_int($maxAge)) {
-            return $maxAge;
-        }
-        $sort = $this->parseSort($request);
-        if (! is_string($sort)) {
-            return $sort;
-        }
-        $groupName = $this->queryParameters->group($request);
-        if (is_array($groupName)) {
-            $groupName = $groupName[0] ?? -1;
-        }
-        $categoryID = $this->queryParameters->categories($request);
-        $limit = $this->parseLimit($request);
-        if (! is_int($limit)) {
-            return $limit;
-        }
-        $offset = $this->resolvePaginationOffset($request, $limit);
-        if (! is_int($offset)) {
-            return $offset;
-        }
-
-        $searchName = $request->input('id');
-        $relData = $this->releaseRowCache->remember('v2', $request->has('id') ? 'search' : 'browse', [
-            'id' => $searchName,
-            'group' => $groupName,
-            'offset' => $offset,
-            'cursor' => $this->cursorCacheKey(),
-            'limit' => $limit,
-            'sort' => $sort,
-            'category' => $categoryID,
-            'max_age' => $maxAge,
-            'min_size' => $minSize,
-            'excluded' => $catExclusions,
-        ], function () use ($request, $searchName, $groupName, $offset, $limit, $maxAge, $catExclusions, $categoryID, $minSize, $sort) {
-            if ($request->has('id')) {
-                return $this->releaseSearchService->apiSearch(
-                    $searchName,
-                    $groupName,
-                    $offset,
-                    $limit,
-                    $maxAge,
-                    $catExclusions,
-                    $categoryID,
-                    $minSize,
-                    $sort,
-                    $this->paginationContext['cursor'],
-                );
-            }
-
-            return $this->releaseBrowseService->getBrowseRangeForApi(
-                1,
-                $categoryID,
-                $offset,
-                $limit,
-                $sort,
-                $maxAge,
-                $catExclusions,
-                $groupName,
-                $minSize
-            );
-        });
-
-        return $this->buildSearchResponse($relData, $user);
+        return $this->search($request, 'search');
     }
 
-    /**
-     * @throws \Exception
-     * @throws \Throwable
-     */
     public function tv(Request $request): JsonResponse
+    {
+        return $this->search($request, 'tv');
+    }
+
+    private function search(Request $request, string $endpoint): JsonResponse
     {
         $user = $this->resolveUser($request);
         if ($user instanceof JsonResponse) {
             return $user;
         }
-
-        $catExclusions = User::getCachedCategoryExclusionById($user->id);
-        $minSize = $this->queryParameters->minimumSize($request);
-        if (! $this->hasTvSearchParameters($request)) {
-            return $this->jsonResponse(['error' => 'Specify id (query), vid, tvdbid, traktid, rid, tvmazeid, imdbid, or tmdbid'], 400);
+        $limit = $this->parseLimit($request);
+        if (! is_int($limit)) {
+            return $limit;
         }
         $maxAge = $this->parseMaxAge($request);
         if (! is_int($maxAge)) {
@@ -711,68 +351,152 @@ class ApiV2Controller extends BasePageController
         if (! is_string($sort)) {
             return $sort;
         }
-
-        $siteIdArr = [
-            'id' => $request->input('vid') ?? null,
-            'tvdb' => $request->input('tvdbid') ?? null,
-            'trakt' => $request->input('traktid') ?? null,
-            'tvrage' => $request->input('rid') ?? null,
-            'tvmaze' => $request->input('tvmazeid') ?? null,
-            'imdb' => $request->input('imdbid') ?? null,
-            'tmdb' => $request->input('tmdbid') ?? null,
-        ];
-
-        // Process season only queries or Season and Episode/Airdate queries
-
-        $series = $request->input('season') ?? '';
-        $episode = $request->input('ep') ?? '';
-
-        if (preg_match('#^(19|20)\d{2}$#', $series, $year) && str_contains($episode, '/')) {
-            $airDate = str_replace('/', '-', $year[0].'-'.$episode);
-        }
-
-        $limit = $this->parseLimit($request);
-        if (! is_int($limit)) {
-            return $limit;
+        $filters = ApiReleaseFilters::fromRequest($request, $endpoint);
+        $error = $this->validateFilters($request, $endpoint, $filters);
+        if ($error !== null) {
+            return $error;
         }
         $offset = $this->resolvePaginationOffset($request, $limit);
         if (! is_int($offset)) {
             return $offset;
         }
-        $categoryID = $this->queryParameters->categories($request);
-        $airDate = $airDate ?? '';
-        $searchName = $request->input('id') ?? '';
+        $name = $request->input('id');
+        $category = $this->queryParameters->categories($request);
+        $group = in_array($endpoint, ['search', 'audio', 'books'], true) ? $this->queryParameters->group($request) : -1;
+        $minSize = $this->queryParameters->minimumSize($request);
+        $excluded = User::getCachedCategoryExclusionById($user->id);
+        $ids = $request->only(ApiV2Contract::SEARCHES[$endpoint][1]);
+        if (isset($ids['imdbid'])) {
+            $ids['imdbid'] = preg_replace('/^tt/i', '', $ids['imdbid']);
+        }
+        $season = ltrim((string) $request->input('season'), 'Ss');
+        $episode = ltrim((string) $request->input('ep'), 'Ee');
+        $airdate = (string) $request->input('airdate');
+        if ($endpoint === 'tv' && preg_match('/^(19|20)\d{2}$/', $season) && str_contains($episode, '/')) {
+            $airdate = $season.'-'.str_replace('/', '-', $episode);
+        }
 
-        $relData = $this->releaseRowCache->remember('v2', 'tv', [
-            'site_ids' => $siteIdArr,
-            'season' => $series,
-            'episode' => $episode,
-            'air_date' => $airDate,
-            'offset' => $offset,
-            'cursor' => $this->cursorCacheKey(),
-            'limit' => $limit,
-            'id' => $searchName,
-            'category' => $categoryID,
-            'max_age' => $maxAge,
-            'min_size' => $minSize,
-            'excluded' => $catExclusions,
-            'sort' => $sort,
-        ], fn () => $this->releaseSearchService->apiTvSearch(
-            $siteIdArr,
-            $series,
-            $episode,
-            $airDate,
-            $offset,
-            $limit,
-            $searchName,
-            $categoryID,
-            $maxAge,
-            $minSize,
-            $catExclusions,
-            $sort
-        ));
+        $browse = ! $request->filled('id') && $ids === [] && $filters->metadata === [];
+        if ($endpoint === 'search') {
+            $browse = ! $request->has('id');
+        }
+        if ($browse && $endpoint === 'anime') {
+            return apiJsonError(200, 'Specify id (query), anidbid, or anilistid');
+        }
+        if ($browse && $endpoint === 'tv' && ($season !== '' || $episode !== '' || $airdate !== '')) {
+            return apiJsonError(200, 'Specify query or a show identifier for episode filters');
+        }
+        if ($browse && $request->has('id')) {
+            return apiJsonError(201, 'Incorrect parameter (id must not be empty)');
+        }
+        if ($browse && ($category === [-1] || $category === ['-1'])) {
+            $category = match ($endpoint) {
+                'tv' => [Category::TV_ROOT], 'movies' => [Category::MOVIE_ROOT],
+                'audio' => [Category::MUSIC_ROOT], 'books' => [Category::BOOKS_ROOT], default => [-1],
+            };
+        }
 
-        return $this->buildSearchResponse($relData, $user);
+        $scope = $browse ? 'browse' : $endpoint;
+        $key = [
+            'id' => $name, 'site_ids' => $ids, 'season' => $season, 'episode' => $episode, 'air_date' => $airdate,
+            'category' => $category, 'group' => $group, 'max_age' => $maxAge, 'min_size' => $minSize,
+            'filters' => (array) $filters, 'excluded' => $excluded, 'sort' => $sort, 'limit' => $limit,
+        ];
+        $load = function (int $start, ?SearchCursor $cursor) use ($scope, $limit, $category, $sort, $maxAge, $excluded, $group, $minSize, $filters, $ids, $name, $season, $episode, $airdate) {
+            return match ($scope) {
+                'browse' => $this->releaseBrowseService->getBrowseRangeForApi(1, $category, $start, $limit, $sort, $maxAge, $excluded, $group, $minSize, null, $filters),
+                'search' => $this->releaseSearchService->apiSearch($name, $group, $start, $limit, $maxAge, $excluded, $category, $minSize, $sort, $cursor, $filters),
+                'audio' => $this->releaseSearchService->apiMusicSearch((string) $name, $group, $start, $limit, $maxAge, $excluded, $category, $minSize, $sort, $filters),
+                'books' => $this->releaseSearchService->apiBookSearch((string) $name, $group, $start, $limit, $maxAge, $excluded, $category, $minSize, $sort, $filters),
+                'anime' => $this->releaseSearchService->animeSearch((int) ($ids['anidbid'] ?? -1), $start, $limit, (string) $name, $category, $maxAge, $excluded, (int) ($ids['anilistid'] ?? -1), $sort, $minSize, $filters),
+                'movies' => $this->releaseSearchService->moviesSearch($ids['imdbid'] ?? '', (int) ($ids['tmdbid'] ?? -1), (int) ($ids['traktid'] ?? -1), $start, $limit, (string) $name, $category, $maxAge, $minSize, $excluded, $sort, $filters),
+                'tv' => $this->releaseSearchService->apiTvSearch([
+                    'id' => $ids['vid'] ?? null,
+                    'tvdb' => $ids['tvdbid'] ?? null,
+                    'trakt' => $ids['traktid'] ?? null,
+                    'tvrage' => $ids['rid'] ?? null,
+                    'tvmaze' => $ids['tvmazeid'] ?? null,
+                    'imdb' => $ids['imdbid'] ?? null,
+                    'tmdb' => $ids['tmdbid'] ?? null,
+                ], $season, $episode, $airdate, $start, $limit, (string) $name, $category, $maxAge, $minSize, $excluded, $sort, $filters),
+                default => throw new \LogicException('Unsupported search scope'),
+            };
+        };
+
+        $cursor = $this->paginationContext['cursor'];
+        $rows = $this->releaseRowCache->remember('v2', $scope, $key + ['offset' => $offset, 'cursor' => $this->cursorCacheKey()], fn () => $load($offset, $cursor));
+        $rows = is_array($rows) ? array_values($rows) : iterator_to_array($rows, false);
+        $total = (int) ($rows[0]->_totalrows ?? $cursor->total ?? count($rows));
+        // Some SQL and index paths attach totals to the first row. Recover the count
+        // from the shared first page only for an out-of-range offset.
+        if ($rows === [] && $offset > 0 && $cursor === null) {
+            $first = $this->releaseRowCache->remember('v2', $scope, $key + ['offset' => 0, 'cursor' => null], fn () => $load(0, null));
+            $total = (int) ($first[0]->_totalrows ?? count($first));
+        }
+
+        return $this->buildSearchResponse($rows, $user, $total, $request);
+    }
+
+    private function validateFilters(Request $request, string $endpoint, ApiReleaseFilters $filters): ?JsonResponse
+    {
+        foreach (['minsize', 'maxsize', 'minage', 'maxage'] as $key) {
+            if (! $request->has($key) || ($key === 'maxage' && (string) $request->input($key) === '-1')) {
+                continue;
+            }
+            $max = str_ends_with($key, 'age') ? 100000 : PHP_INT_MAX;
+            if (filter_var($request->input($key), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => $max]]) === false) {
+                return $this->invalid($key);
+            }
+        }
+        if ($filters->maxSize > 0 && $filters->maxSize < $this->queryParameters->minimumSize($request)) {
+            return $this->invalid('minsize', 'minsize cannot exceed maxsize');
+        }
+        if ((int) $request->input('maxage') > 0 && $filters->minAge > (int) $request->input('maxage')) {
+            return $this->invalid('minage', 'minage cannot exceed maxage');
+        }
+        foreach (ApiV2Contract::SEARCHES[$endpoint][1] as $key) {
+            if ($request->has($key) && ! preg_match($key === 'imdbid' ? '/^(?:tt)?0*[1-9]\d*$/iD' : '/^0*[1-9]\d*$/D', (string) $request->input($key))) {
+                return $this->invalid($key);
+            }
+        }
+        if (isset($filters->metadata['year']) && ! preg_match('/^[1-9]\d{3}$/D', $filters->metadata['year'])) {
+            return $this->invalid('year');
+        }
+        if ($endpoint === 'tv') {
+            if ($request->has('season') && ! preg_match('/^s?[0-9]{1,4}$/iD', (string) $request->input('season'))) {
+                return $this->invalid('season');
+            }
+            if ($request->has('ep') && ! preg_match('/^e?[0-9]{1,5}$/iD', (string) $request->input('ep'))) {
+                if (! preg_match('~^(\d{2})/(\d{2})$~D', (string) $request->input('ep'), $parts)
+                    || ! preg_match('/^(19|20)\d{2}$/D', (string) $request->input('season'))
+                    || ! checkdate((int) $parts[1], (int) $parts[2], (int) $request->input('season'))) {
+                    return $this->invalid('episode');
+                }
+            }
+            if ($request->has('airdate')) {
+                $date = (string) $request->input('airdate');
+                if ($request->hasAny(['season', 'ep']) || ! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts) || ! checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+                    return $this->invalid('airdate');
+                }
+            }
+        }
+
+        return $this->validateIncludes($request);
+    }
+
+    private function validateIncludes(Request $request): ?JsonResponse
+    {
+        $include = $request->filled('include') ? explode(',', (string) $request->input('include')) : [];
+        if (array_diff($include, ApiV2Contract::INCLUDES)) {
+            return $this->invalid('include');
+        }
+
+        return null;
+    }
+
+    private function invalid(string $parameter, ?string $message = null): JsonResponse
+    {
+        return $this->jsonResponse(['error' => $message ?? "Incorrect parameter ($parameter)", 'parameter' => $parameter], 400);
     }
 
     /**
@@ -845,31 +569,23 @@ class ApiV2Controller extends BasePageController
         if ($user instanceof JsonResponse) {
             return $user;
         }
-        if ($request->missing('id')) {
+        if (! $request->filled('id')) {
             return $this->jsonResponse(['error' => 'Missing parameter (guid is required for single release details)'], 400);
         }
 
+        if (($error = $this->validateIncludes($request)) !== null) {
+            return $error;
+        }
         $guid = $request->input('id');
         $relData = $this->releaseRowCache->remember('v2', 'details', [
             'guid' => $guid,
+            'projection' => 2,
         ], fn () => Release::getByGuidForApi($guid, false));
 
         if ($relData === null) {
             return $this->jsonResponse(['error' => 'No such item'], 404);
         }
 
-        return $this->presenter->details($relData, $user);
-    }
-
-    private function hasTvSearchParameters(Request $request): bool
-    {
-        return $request->filled('id')
-            || $request->filled('vid')
-            || $request->filled('tvdbid')
-            || $request->filled('traktid')
-            || $request->filled('rid')
-            || $request->filled('tvmazeid')
-            || $request->filled('imdbid')
-            || $request->filled('tmdbid');
+        return $this->presenter->details($relData, $user, (string) $request->input('include'));
     }
 }

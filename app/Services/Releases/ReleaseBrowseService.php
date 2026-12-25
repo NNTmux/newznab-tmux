@@ -8,6 +8,7 @@ use App\Facades\Search;
 use App\Models\Category;
 use App\Models\Release;
 use App\Models\UsenetGroup;
+use App\Services\Api\V2\ApiReleaseFilters;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\Search\Support\SearchFailureTracker;
 use App\Support\ReleaseSearchIndexDocument;
@@ -61,9 +62,9 @@ class ReleaseBrowseService
      * @param  array<int, int>  $excludedCats
      * @return Collection|mixed
      */
-    public function getBrowseRangeForApi(mixed $page, mixed $cat, mixed $start, mixed $num, mixed $orderBy, int $maxAge = -1, array $excludedCats = [], int|string $groupName = -1, int $minSize = 0, ?string $searchTerm = null): mixed
+    public function getBrowseRangeForApi(mixed $page, mixed $cat, mixed $start, mixed $num, mixed $orderBy, int $maxAge = -1, array $excludedCats = [], int|string $groupName = -1, int $minSize = 0, ?string $searchTerm = null, ?ApiReleaseFilters $filters = null): mixed
     {
-        return $this->executeBrowseQuery('api', $page, $cat, $start, $num, $orderBy, $maxAge, $excludedCats, $groupName, $minSize, $searchTerm);
+        return $this->executeBrowseQuery('api', $page, $cat, $start, $num, $orderBy, $maxAge, $excludedCats, $groupName, $minSize, $searchTerm, $filters);
     }
 
     /**
@@ -75,7 +76,7 @@ class ReleaseBrowseService
      * @param  array<int, int>  $excludedCats
      * @return Collection|mixed
      */
-    private function executeBrowseQuery(string $purpose, mixed $page, mixed $cat, mixed $start, mixed $num, mixed $orderBy, int $maxAge = -1, array $excludedCats = [], int|string $groupName = -1, int $minSize = 0, ?string $searchTerm = null): mixed
+    private function executeBrowseQuery(string $purpose, mixed $page, mixed $cat, mixed $start, mixed $num, mixed $orderBy, int $maxAge = -1, array $excludedCats = [], int|string $groupName = -1, int $minSize = 0, ?string $searchTerm = null, ?ApiReleaseFilters $filters = null): mixed
     {
         $page = max(1, $page);
         $start = max(0, $start);
@@ -94,7 +95,7 @@ class ReleaseBrowseService
                     $excludedCats,
                     $groupName,
                     $minSize,
-                    $indexSort
+                    $indexSort, $filters
                 );
             }
         }
@@ -196,6 +197,7 @@ class ReleaseBrowseService
             $innerSelect = 'SELECT r.id, r.searchname, r.guid, r.postdate, r.groups_id, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.jpgstatus, r.nfostatus, g.name AS group_name, r.movieinfo_id';
         }
 
+        $tieBreak = $filters !== null ? ', r.id DESC' : '';
         $qry = $outerSelect.sprintf(
             "
 			FROM
@@ -205,18 +207,18 @@ class ReleaseBrowseService
 				LEFT JOIN usenet_groups g ON g.id = r.groups_id
 				WHERE r.passwordstatus %1\$s
 				%2\$s %3\$s %4\$s %5\$s %6\$s %7\$s
-				ORDER BY %8\$s %9\$s %10\$s
+				ORDER BY %8\$s %9\$s{$tieBreak} %10\$s
 			) r
 			{$outerJoins}
 			GROUP BY r.id
-			ORDER BY %8\$s %9\$s",
+			ORDER BY %8\$s %9\$s{$tieBreak}",
             $this->showPasswords(),
             Category::getCategorySearch($cat),
-            ($maxAge > 0 ? (' AND postdate > NOW() - INTERVAL '.$maxAge.' DAY ') : ''),
+            ($filters === null && $maxAge > 0 ? (' AND postdate > NOW() - INTERVAL '.$maxAge.' DAY ') : ''),
             (\count($excludedCats) ? (' AND r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')') : ''),
             ((int) $groupName !== -1 ? sprintf(' AND g.name = %s ', escapeString($groupName)) : ''),
             ($minSize > 0 ? sprintf('AND r.size >= %d', $minSize) : ''),
-            $searchIndexFilter,
+            $searchIndexFilter.($filters?->sql($maxAge) ?? ''),
             $orderBy[0],
             $orderBy[1],
             $this->buildLimitClause($start, $num)
@@ -236,7 +238,7 @@ class ReleaseBrowseService
             if (! empty($searchIndexIds)) {
                 $sql[0]->_totalcount = $sql[0]->_totalrows = $searchIndexTotal ?? count($searchIndexIds);
             } else {
-                $possibleRows = $this->getBrowseCount($cat, $maxAge, $excludedCats, $groupName);
+                $possibleRows = $this->getBrowseCount($cat, $maxAge, $excludedCats, $groupName, $filters !== null ? $minSize : 0, $filters);
                 $sql[0]->_totalcount = $sql[0]->_totalrows = $possibleRows;
             }
         }
@@ -253,7 +255,7 @@ class ReleaseBrowseService
      * @param  array<array-key, mixed>  $cat
      * @param  array<int, int>  $excludedCats
      */
-    public function getBrowseCount(array $cat, int $maxAge = -1, array $excludedCats = [], int|string $groupName = -1): int
+    public function getBrowseCount(array $cat, int $maxAge = -1, array $excludedCats = [], int|string $groupName = -1, int $minSize = 0, ?ApiReleaseFilters $filters = null): int
     {
         $maxResults = (int) config('nntmux.max_pager_results', 500000);
         $cacheExpiry = (int) config('nntmux.cache_expiry_short', 5);
@@ -266,7 +268,7 @@ class ReleaseBrowseService
             $conditions[] = $catQuery;
         }
 
-        if ($maxAge > 0) {
+        if ($filters === null && $maxAge > 0) {
             $conditions[] = 'r.postdate > NOW() - INTERVAL '.$maxAge.' DAY';
         }
 
@@ -279,7 +281,10 @@ class ReleaseBrowseService
             $from .= ' INNER JOIN usenet_groups g ON g.id = r.groups_id';
             $conditions[] = sprintf('g.name = %s', escapeString($groupName));
         }
-        $from .= ' WHERE '.implode(' AND ', $conditions);
+        if ($minSize > 0) {
+            $conditions[] = 'r.size >= '.$minSize;
+        }
+        $from .= ' WHERE '.implode(' AND ', $conditions).($filters?->sql($maxAge) ?? '');
         $query = $maxResults > 0
             ? "SELECT COUNT(*) AS count FROM (SELECT 1 {$from} LIMIT {$maxResults}) AS matches"
             : "SELECT COUNT(*) AS count {$from}";
@@ -326,7 +331,8 @@ class ReleaseBrowseService
         array $excludedCats,
         int|string $groupName,
         int $minSize,
-        string $indexSortField
+        string $indexSortField,
+        ?ApiReleaseFilters $filters = null,
     ): mixed {
         $cacheVersion = $this->getCacheVersion();
 
@@ -347,6 +353,7 @@ class ReleaseBrowseService
         }
 
         $criteria = [
+            ...($filters?->indexCriteria() ?? []),
             'phrases' => null,
             'category_ids' => $categoryIds,
             'excluded_category_ids' => $excludedCats,
@@ -378,6 +385,11 @@ class ReleaseBrowseService
         $searchLimit = $useBlockCache ? self::API_BROWSE_SEARCH_BLOCK_SIZE : $requestedLimit;
 
         $cacheCriteria = $criteria;
+        if ($filters !== null) {
+            // Cache by the requested age, not a different absolute cutoff every second.
+            unset($cacheCriteria['max_date']);
+            $cacheCriteria['min_age_days'] = $filters->minAge;
+        }
         if (is_array($cacheCriteria['category_ids'])) {
             sort($cacheCriteria['category_ids']);
         }

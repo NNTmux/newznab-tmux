@@ -14,5 +14,6 @@ final readonly class SearchCursor
         public string $driver,
         public string $indexGeneration,
         public int $expiresAt,
+        public ?int $offset = null,
     ) {}
 }

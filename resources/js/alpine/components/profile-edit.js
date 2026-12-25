@@ -35,10 +35,7 @@ Alpine.data('copyToClipboard', () => ({
     copy(targetId) {
         const input = document.getElementById(targetId);
         if (!input) return;
-        input.select();
-        input.setSelectionRange(0, 99999);
-
-        const text = input.value;
+        const text = input.value ?? input.textContent;
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(() => this._showFeedback()).catch(() => this._fallbackCopy(text));
         } else {

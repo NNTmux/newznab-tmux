@@ -23,6 +23,7 @@ final class ApiUsageService
     private const AUDITED_PARAMETERS = [
         't', 'q', 'id', 'cat', 'imdbid', 'tmdbid', 'traktid', 'vid', 'tvdbid', 'rid', 'tvmazeid',
         'anidbid', 'anilistid', 'season', 'ep', 'group', 'limit', 'offset', 'maxage', 'minsize',
+        'minage', 'maxsize', 'airdate', 'artist', 'album', 'author', 'title', 'year', 'include',
         'sort', 'o', 'extended', 'num', 'dl', 'del',
     ];
 

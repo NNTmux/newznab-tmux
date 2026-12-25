@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Enums\SecondarySearchIndex;
+use App\Enums\TvLookupStatus;
 use App\Facades\Search;
 use App\Http\Controllers\Api\ApiController;
 use App\Http\Controllers\Api\ApiV2Controller;
 use App\Models\Category;
+use App\Models\User;
 use App\Services\Api\ApiUsageService;
+use App\Services\Api\V2\ApiReleaseFilters;
+use App\Services\Api\V2\ApiV2Contract;
+use App\Services\Api\V2\ApiV2Schema;
 use App\Services\Nzb\NzbImportService;
 use App\Services\Nzb\NzbService;
 use App\Services\Nzb\NzbUploadManifestService;
@@ -20,6 +26,7 @@ use App\Services\Search\DTO\SearchPage;
 use App\Services\Search\SearchCursorCodec;
 use App\Services\Search\SearchService;
 use App\Services\Search\Support\SearchFailureTracker;
+use App\View\Composers\GlobalDataComposer;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Filesystem\Filesystem;
@@ -38,10 +45,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 use Tests\Fixtures\NzbUpload;
 use Tests\Support\ConfigurationTestBuilder;
+use Tests\Support\CreatesContentTable;
 use Tests\TestCase;
 
 class ApiRequestMatrixTest extends TestCase
 {
+    use CreatesContentTable;
+
     private string $nzbUploadFolder;
 
     private string $databasePath;
@@ -200,7 +210,7 @@ class ApiRequestMatrixTest extends TestCase
         $releaseSearchService = Mockery::mock(ReleaseSearchService::class);
         $releaseSearchService->shouldReceive('apiSearch')
             ->once()
-            ->with('ubuntu', -1, 0, 250, -1, [5030], [-1], 0, 'posted_desc', null)
+            ->with('ubuntu', -1, 0, 250, -1, [5030], [-1], 0, 'posted_desc', null, Mockery::type(ApiReleaseFilters::class))
             ->andReturn(collect());
 
         $releaseBrowseService = Mockery::mock(ReleaseBrowseService::class);
@@ -228,7 +238,7 @@ class ApiRequestMatrixTest extends TestCase
         $releaseSearchService = Mockery::mock(ReleaseSearchService::class);
         $releaseSearchService->shouldReceive('apiSearch')
             ->once()
-            ->with('ubuntu', -1, 0, 250, -1, [5030], [-1], 0, 'posted_desc', null)
+            ->with('ubuntu', -1, 0, 250, -1, [5030], [-1], 0, 'posted_desc', null, Mockery::type(ApiReleaseFilters::class))
             ->andReturn(collect([
                 (object) [
                     '_totalrows' => 1,
@@ -605,7 +615,7 @@ class ApiRequestMatrixTest extends TestCase
                 -1,
                 [5030],
                 -1,
-                0
+                0, null, Mockery::type(ApiReleaseFilters::class)
             )
             ->andReturn(collect());
 
@@ -639,7 +649,7 @@ class ApiRequestMatrixTest extends TestCase
                 -1,
                 [5030],
                 -1,
-                0
+                0, null, Mockery::type(ApiReleaseFilters::class)
             )
             ->andReturn(collect());
 
@@ -676,7 +686,7 @@ class ApiRequestMatrixTest extends TestCase
                     -1,
                     [5030],
                     -1,
-                    0
+                    0, null, Mockery::type(ApiReleaseFilters::class)
                 )
                 ->andReturn(collect());
 
@@ -688,22 +698,14 @@ class ApiRequestMatrixTest extends TestCase
         }
     }
 
-    public function test_v2_movie_requires_query_or_external_id(): void
+    public function test_v2_movies_and_tv_browse_their_own_categories(): void
     {
-        $token = (string) DB::table('users')->value('api_token');
-
-        $this->getJson('/api/v2/movies?api_token='.$token)
-            ->assertStatus(400)
-            ->assertJsonPath('error', 'Specify id (query), imdbid, tmdbid, or traktid');
-    }
-
-    public function test_v2_tv_requires_query_or_external_id(): void
-    {
-        $token = (string) DB::table('users')->value('api_token');
-
-        $this->getJson('/api/v2/tv?api_token='.$token)
-            ->assertStatus(400)
-            ->assertJsonPath('error', 'Specify id (query), vid, tvdbid, traktid, rid, tvmazeid, imdbid, or tmdbid');
+        $browse = Mockery::mock(ReleaseBrowseService::class);
+        $this->app->instance(ReleaseBrowseService::class, $browse);
+        foreach (['movies' => 2000, 'tv' => 5000] as $path => $root) {
+            $browse->shouldReceive('getBrowseRangeForApi')->once()->with(1, [$root], 0, 250, 'posted_desc', -1, [5030], -1, 0, null, Mockery::type(ApiReleaseFilters::class))->andReturn([]);
+            $this->withToken($this->apiToken())->getJson('/api/v2/'.$path)->assertOk()->assertJsonPath('pagination.total', 0);
+        }
     }
 
     public function test_v1_caps_menu_data_includes_groups_and_genres(): void
@@ -1007,7 +1009,7 @@ class ApiRequestMatrixTest extends TestCase
         $search = $this->bindSearchMocks();
         $search->shouldReceive('apiSearch')
             ->once()
-            ->with('ubuntu', -1, 0, 250, -1, [5030], ['2000', '5030'], 0, 'posted_desc', null)
+            ->with('ubuntu', -1, 0, 250, -1, [5030], ['2000', '5030'], 0, 'posted_desc', null, Mockery::type(ApiReleaseFilters::class))
             ->andReturn(collect([$this->releaseRow(1)]));
 
         $query = $this->queryJson('/api/v2/search', ['api_token' => $token, 'id' => 'ubuntu', 'cat' => [2000, 5030]]);
@@ -1175,7 +1177,7 @@ class ApiRequestMatrixTest extends TestCase
         $token = $this->apiToken();
         $this->bindSearchMocks()->shouldReceive('apiSearch')
             ->once()
-            ->with(null, -1, 0, 250, -1, [5030], [-1], 0, 'posted_desc', null)
+            ->with(null, -1, 0, 250, -1, [5030], [-1], 0, 'posted_desc', null, Mockery::type(ApiReleaseFilters::class))
             ->andReturn(collect());
 
         $this->getJson('/api/v2/search?api_token='.$token.'&id=')->assertOk();
@@ -1471,7 +1473,8 @@ class ApiRequestMatrixTest extends TestCase
         $nzbFolder = $this->writeReleaseNzb();
 
         try {
-            $response = $this->get('/api/v2/getnzb?api_token='.$this->apiToken().'&id=release-guid');
+            $response = $this->withToken($this->apiToken())->get('/api/v2/getnzb?id=release-guid');
+            $this->assertNotCacheable($response);
             $response->assertOk()->assertHeader('Content-Type', 'application/x-nzb');
             $this->assertStringContainsString('<nzb', $response->streamedContent());
         } finally {
@@ -1580,7 +1583,7 @@ class ApiRequestMatrixTest extends TestCase
     {
         $this->bindSearchMocks()->shouldReceive('apiSearch')
             ->once()
-            ->with('ubuntu', -1, 0, 500, -1, [5030], [-1], 0, 'posted_desc', null)
+            ->with('ubuntu', -1, 0, 500, -1, [5030], [-1], 0, 'posted_desc', null, Mockery::type(ApiReleaseFilters::class))
             ->andReturn(collect());
 
         $this->getJson('/api/v2/search?api_token='.$this->apiToken().'&id=ubuntu&limit=5000')->assertOk();
@@ -1601,7 +1604,7 @@ class ApiRequestMatrixTest extends TestCase
     {
         $this->bindSearchMocks()->shouldReceive('animeSearch')
             ->once()
-            ->with(-1, 0, 250, 'naruto', [-1], -1, [5030], -1, 'posted_desc', 1024)
+            ->with(-1, 0, 250, 'naruto', [-1], -1, [5030], -1, 'posted_desc', 1024, Mockery::type(ApiReleaseFilters::class))
             ->andReturn(collect());
 
         $this->getJson('/api/v2/anime?api_token='.$this->apiToken().'&id=naruto&minsize=1024')->assertOk();
@@ -1661,7 +1664,8 @@ class ApiRequestMatrixTest extends TestCase
 
         foreach ($searching as $function => $capability) {
             $parameters = explode(',', $capability['supportedParams']);
-            $this->assertNotContains('maxsize', $parameters, $function);
+            $this->assertContains('minage', $parameters, $function);
+            $this->assertContains('maxsize', $parameters, $function);
             $this->assertNotContains('genre', $parameters, $function);
         }
         $this->assertContains('minsize', explode(',', $searching['anime-search']['supportedParams']));
@@ -1719,6 +1723,225 @@ class ApiRequestMatrixTest extends TestCase
         $releases = app(ReleaseSearchService::class)->moviesSearch(name: 'ubuntu');
 
         $this->assertCount(0, $releases);
+    }
+
+    public function test_v2_bearer_and_query_aliases_share_rows_and_keep_tokens_out_of_new_links_and_audits(): void
+    {
+        $row = $this->releaseRow(2);
+        $row->size = '4294967296';
+        $row->imdbid = '0816692';
+        $this->bindSearchMocks()->shouldReceive('apiSearch')->once()->andReturn(collect([$row]));
+        $this->withToken($this->apiToken())->getJson('/api/v2/search?query=ubuntu&limit=1')
+            ->assertOk()->assertJsonPath('results.0.size', '4294967296')
+            ->assertJsonPath('results.0.size_bytes', 4294967296)
+            ->assertJsonPath('results.0.identifiers.imdb', 'tt0816692')
+            ->assertJsonPath('results.0.links.download', url('/api/v2/getnzb?id=movie-release-guid'))
+            ->assertJsonPath('pagination.next_offset', 1)->assertJsonPath('usage.requests.remaining', 999);
+        $this->queryJson('/api/v2/search', ['api_token' => $this->apiToken(), 'id' => 'ubuntu', 'limit' => 1])
+            ->assertOk()->assertJsonPath('apiCurrent', 2);
+        $this->assertSame(['/api/v2/search?id=ubuntu&limit=1'], DB::table('user_requests')->distinct()->pluck('request')->all());
+        $this->getJson('/api/v2/details?api_token=other&id=release-guid')->assertBadRequest()->assertJsonPath('code', 'invalid_parameter');
+        $this->getJson('/api/v2/search?query=example&id=different')->assertBadRequest();
+        $this->assertDatabaseCount('user_requests', 2);
+    }
+
+    public function test_v2_bearer_and_legacy_tokens_share_the_throttle(): void
+    {
+        DB::table('users')->update(['rate_limit' => 1]);
+        $this->bindSearchMocks()->shouldReceive('apiSearch')->once()->andReturn(collect());
+        $this->getJson('/api/v2/search?query=ubuntu', ['Authorization' => 'Bearer '.$this->apiToken()])
+            ->assertOk()->assertHeader('X-RateLimit-Remaining', '0');
+        $response = $this->getJson('/api/v2/search?id=ubuntu&api_token='.$this->apiToken())
+            ->assertTooManyRequests()->assertJsonPath('code', 'rate_limit_exceeded')->assertJsonPath('retryable', true);
+        $this->assertSame((int) $response->headers->get('Retry-After'), $response->json('retry_after'));
+        $this->assertDatabaseCount('user_requests', 1);
+    }
+
+    public function test_v2_cursor_preserves_filter_bounds_and_advances_offset_across_methods(): void
+    {
+        $this->bindSearchMocks()->shouldReceive('apiSearch')->twice()->andReturn(collect([$this->releaseRow(2)]), collect([$this->releaseRow(2)]));
+        $this->withToken($this->apiToken());
+        $cursor = $this->getJson('/api/v2/search?query=ubuntu&limit=1&minage=2&maxsize=4096&cursor=')
+            ->assertOk()->assertJsonPath('pagination.offset', 0)->assertJsonPath('pagination.has_more', true)->json('pagination.next_cursor');
+        $body = ['id' => 'ubuntu', 'limit' => 1, 'minage' => 2, 'maxsize' => 4096, 'cursor' => $cursor, 'api_token' => $this->apiToken()];
+        $this->queryJson('/api/v2/search', $body)->assertOk()->assertJsonPath('pagination.offset', 1)
+            ->assertJsonPath('pagination.has_more', false)->assertJsonPath('pagination.next_cursor', null);
+        $body['maxsize'] = 4097;
+        $this->queryJson('/api/v2/search', $body)->assertBadRequest()->assertJsonPath('code', 'invalid_cursor');
+    }
+
+    public function test_v2_rejects_malformed_filters_and_returns_typed_errors(): void
+    {
+        $this->withToken($this->apiToken());
+        foreach (['search?minage=2&maxage=1', 'search?minsize=7&maxsize=5', 'search?maxsize=-1', 'search?minage=1.1', 'movies?tmdbid=oops', 'movies?year=202', 'tv?tvdbid=1&airdate=2025-02-29', 'details?id=release-guid&include=invalid'] as $path) {
+            $this->getJson('/api/v2/'.$path)->assertBadRequest()->assertJsonPath('code', 'invalid_parameter')->assertJsonPath('retryable', false);
+        }
+        $this->getJson('/api/v2/details?id=unknown')->assertNotFound()->assertJsonPath('code', 'release_not_found');
+        $this->withToken('bad')->getJson('/api/v2/search')->assertUnauthorized()->assertJsonPath('code', 'invalid_credentials');
+    }
+
+    public function test_v2_capabilities_match_schema_and_public_download_contract(): void
+    {
+        $caps = $this->getJson('/api/v2/capabilities')->assertOk()->assertJsonPath('api.authentication.0', 'bearer')->json();
+        $schema = app(ApiV2Schema::class)->document();
+        foreach ($caps['endpoints'] as $endpoint) {
+            foreach ($endpoint['methods'] as $method) {
+                $this->assertArrayHasKey(strtolower($method), $schema['paths'][$endpoint['path']]);
+            }
+        }
+        $this->assertDatabaseCount('user_requests', 0);
+    }
+
+    public function test_v2_index_and_browse_receive_age_and_size_bounds_before_paging(): void
+    {
+        $this->freezeTime();
+        $cutoff = now()->subSeconds(172800)->timestamp;
+        Search::shouldReceive('getCurrentDriver')->andReturn('manticore');
+        Search::shouldReceive('isAvailable')->andReturnTrue();
+        Search::shouldReceive('searchReleasePage')->once()->withArgs(static fn (ReleaseSearchQuery $query): bool => $query->maxSize === 4294967296 && $query->maxDate === $cutoff && $query->minSize === 12 && $query->limit === 5
+        )->andReturn(new SearchPage([], 0, false, 'manticore'));
+        Search::shouldReceive('searchReleasesFiltered')->once()->withArgs(static fn (array $criteria, int $limit, int $offset): bool => $criteria['max_date'] === $cutoff && $criteria['max_size'] === 4294967296 && $limit === 5 && $offset === 0
+        )->andReturn(['ids' => [], 'total' => 0, 'fuzzy' => false]);
+        $this->withToken($this->apiToken());
+        $url = '/api/v2/search?minage=2&minsize=12&maxsize=4294967296&limit=5';
+        $this->getJson($url.'&query=release')->assertOk()->assertJsonPath('pagination.has_more', false);
+        $this->getJson($url)->assertOk()->assertJsonPath('pagination.total', 0);
+    }
+
+    public function test_v2_music_verifies_index_candidates_against_the_requested_fields(): void
+    {
+        $this->prepareMedia(true);
+        Search::shouldReceive('searchSecondary')->once()->with(SecondarySearchIndex::Music, 'Artist Album', 2000)->andReturn(['id' => [1, 2]]);
+        DB::table('musicinfo')->insert([
+            ['id' => 1, 'artist' => 'Artist', 'title' => 'Album'],
+            ['id' => 2, 'artist' => 'Album', 'title' => 'Artist'],
+        ]);
+        DB::table('releases')->update(['musicinfo_id' => 2, 'categories_id' => 3010]);
+        $this->getJson('/api/v2/audio?artist=Artist&album=Album')->assertOk()->assertJsonCount(0, 'results');
+    }
+
+    public function test_v2_structured_metadata_filters_and_shared_details(): void
+    {
+        $this->prepareMedia();
+        DB::table('musicinfo')->insert(['id' => 1, 'artist' => 'Pink Floyd', 'title' => 'The Wall', 'year' => '1979']);
+        DB::table('bookinfo')->insert(['id' => 1, 'author' => 'Isaac Asimov', 'title' => 'Foundation']);
+        DB::table('releases')->update(['musicinfo_id' => 1, 'categories_id' => 3010, 'nfostatus' => 1, 'haspreview' => -1, 'postdate' => now()->subDays(2)]);
+        $url = '/api/v2/audio?artist=Pink&album=Wall&year=1979&include=media,availability&minage=2&maxage=2&maxsize=123456';
+        $this->getJson($url)->assertOk()->assertJsonPath('results.0.music.album', 'The Wall')->assertJsonPath('results.0.availability.nfo', true)
+            ->assertJsonPath('results.0.availability.preview', null)->assertJsonPath('results.0.group', 'alt.binaries.test');
+        $this->getJson($url.'&offset=10')->assertOk()->assertJsonPath('pagination.total', 1)->assertJsonCount(0, 'results');
+        foreach (['1979' => '1980', '123456' => '123455', 'minage=2&maxage=2' => 'minage=3&maxage=4', 'minage=2&maxage=2&' => 'minage=0&maxage=1&'] as $key => $replacement) {
+            $this->getJson(str_replace((string) $key, $replacement, $url))->assertOk()->assertJsonCount(0, 'results');
+        }
+        DB::table('releases')->update(['bookinfo_id' => 1, 'categories_id' => 7020]);
+        $this->getJson('/api/v2/books?title=Foundation&author=Asimov&include=media')->assertOk()->assertJsonPath('results.0.book.author', 'Isaac Asimov');
+        $this->getJson('/api/v2/details?id=release-guid&include=media')->assertOk()->assertJsonPath('guid', 'release-guid')
+            ->assertJsonPath('book.title', 'Foundation')->assertJsonPath('media_type', 'book')->assertJsonPath('group', 'alt.binaries.test');
+    }
+
+    public function test_v2_external_identifiers_year_specials_and_daily_episodes(): void
+    {
+        $this->prepareMedia();
+        Search::shouldReceive('searchReleasesByExternalId')->andReturn([]);
+        DB::table('movieinfo')->insert(['id' => 1, 'imdbid' => '0816692', 'tmdbid' => 157336, 'title' => 'Interstellar', 'year' => '2014']);
+        DB::table('releases')->update(['categories_id' => 2040, 'movieinfo_id' => 1, 'imdbid' => '0816692']);
+        $movie = '/api/v2/movies?imdbid=tt0816692&tmdbid=157336&cat=2040&include=media&year=';
+        $this->getJson($movie.'2014')->assertOk()->assertJsonPath('results.0.movie.year', 2014);
+        $this->getJson($movie.'2015')->assertOk()->assertJsonCount(0, 'results');
+        DB::table('videos')->insert(['id' => 1, 'tvdb' => 123, 'type' => 0]);
+        DB::table('tv_episodes')->insert(['id' => 1, 'series' => 0, 'episode' => 3, 'title' => 'Special', 'firstaired' => '2025-11-10']);
+        DB::table('releases')->update(['videos_id' => 1, 'tv_episodes_id' => 1, 'categories_id' => 5030]);
+        $tv = '/api/v2/tv?tvdbid=123&cat=5030&';
+        foreach (['season=0&episode=3', 'season=2025&ep=11/10', 'airdate=2025-11-10'] as $query) {
+            $this->getJson($tv.$query)->assertOk()->assertJsonPath('results.0.tv.season', 0)->assertJsonPath('results.0.tv.episode_title', 'Special');
+        }
+        $this->getJson($tv.'season=1&episode=3')->assertOk()->assertJsonCount(0, 'results');
+        $this->getJson($tv.'tmdbid=999&query=Ubuntu')->assertOk()->assertJsonCount(0, 'results');
+
+        DB::table('releases')->update(['tv_episodes_id' => TvLookupStatus::SeasonPack->value, 'searchname' => 'Ubuntu.S02.1080p']);
+        $this->getJson($tv.'season=2')->assertOk()->assertJsonPath('results.0.tv.season', 2)->assertJsonPath('results.0.tv.episode', null);
+        $this->getJson($tv.'season=20')->assertOk()->assertJsonCount(0, 'results');
+        $this->getJson($tv.'season=2&episode=3')->assertOk()->assertJsonCount(0, 'results');
+    }
+
+    public function test_v2_help_shows_the_token_and_links_directly_to_authenticated_examples(): void
+    {
+        $this->withoutVite();
+        $this->createContentTable();
+        Schema::create('users_releases', fn (Blueprint $table) => $table->integer('users_id'));
+        $user = User::query()->firstOrFail();
+        $user->lastlogin = now();
+        $this->actingAs($user);
+        $state = (new ReflectionClass(GlobalDataComposer::class))->getProperty('resolvedData');
+        $state->setValue(null, null);
+        try {
+            $this->withoutMiddleware();
+            $page = $this->get('/apiv2help')->assertOk()
+                ->assertSeeText('Your API Credentials')->assertSeeText('Available Functions')
+                ->assertSee(url('/api/v2'))->assertSee(route('apihelp'))
+                ->assertSee('type="text" id="apikeyInput" value="api_token='.e($user->api_token).'" readonly', false)
+                ->assertSee('Copy API token parameter')->assertSee('Copy token only')
+                ->assertDontSee('Reveal')->assertDontSee('apiV2Example')
+                ->assertSee('minage=1&maxage=30')->assertSee('sort=size_desc')
+                ->assertDontSee('NNTMUX_TOKEN')->assertDontSee('C#')->assertDontSee('Postman')
+                ->assertDontSee('OpenAPI')->assertDontSee('Migrating a Newznab integration');
+            $page->assertSee('href="'.url('/api/v2/capabilities').'"', false)
+                ->assertDontSee('href="'.url('/api/v2/nzbadd'), false);
+            $token = rawurlencode($user->api_token);
+            foreach (ApiV2Contract::endpoints() as $endpoint) {
+                if ($endpoint['authentication_required'] && in_array('GET', $endpoint['methods'], true)) {
+                    $page->assertSee('href="'.url($endpoint['path']).'?', false);
+                }
+            }
+            foreach (['search?query=ubuntu', 'tv?tvdbid=121361&season=2&episode=3', 'search?query=ubuntu&sort=size_desc'] as $example) {
+                $page->assertSee('href="'.e(url('/api/v2/'.$example).'&api_token='.$token).'"', false);
+            }
+            $this->assertDatabaseCount('user_requests', 0);
+            $this->assertDatabaseCount('user_downloads', 0);
+        } finally {
+            $state->setValue(null, null);
+        }
+    }
+
+    public function test_v2_developer_downloads_remain_available_separately(): void
+    {
+        $this->withoutMiddleware();
+        $this->get('/apiv2help/openapi')->assertOk()->assertJsonPath('openapi', '3.2.0')
+            ->assertJsonPath('paths./api/v2/tv.query.operationId', 'queryTv')
+            ->assertJsonPath('components.securitySchemes.bearer.scheme', 'bearer');
+        $this->get('/apiv2help/postman')->assertDownload('nntmux_api_v2.postman_collection.json');
+        $this->get('/apiv2help/sample')->assertDownload('NNTmuxClient.cs');
+    }
+
+    private function prepareMedia(bool $indexed = false): void
+    {
+        $this->freezeTime();
+        $this->withToken($this->apiToken());
+        Cache::put('user_category_exclusions_1', [], 300);
+        Search::shouldReceive('getCurrentDriver')->andReturn('manticore');
+        Search::shouldReceive('isAvailable')->andReturn($indexed);
+        $pdo = DB::connection()->getPdo();
+        if ($pdo instanceof Sqlite) {
+            $pdo->createFunction('CONCAT', static fn (...$parts): string => implode('', $parts));
+        }
+        foreach ([2000 => 2040, 3000 => 3010, 7000 => 7020] as $root => $category) {
+            DB::table('root_categories')->insert(['id' => $root, 'title' => 'Root']);
+            DB::table('categories')->insert(['id' => $category, 'root_categories_id' => $root, 'title' => 'Sub']);
+        }
+        Schema::table('videos', fn (Blueprint $table) => $table->string('title')->nullable());
+        Schema::table('videos', fn (Blueprint $table) => $table->integer('type')->default(0));
+        Schema::table('movieinfo', function (Blueprint $table): void {
+            $table->string('year');
+            $table->string('title');
+        });
+        foreach (['musicinfo', 'bookinfo', 'anidb_info'] as $name) {
+            Schema::create($name, function (Blueprint $table): void {
+                $table->integer('id');
+                foreach (['artist', 'author', 'title', 'year', 'anilist_id', 'anidbid'] as $column) {
+                    $table->string($column)->nullable();
+                }
+            });
+        }
     }
 
     private function writeReleaseNzb(): string
@@ -1920,6 +2143,8 @@ class ApiRequestMatrixTest extends TestCase
             $table->unsignedInteger('tv_episodes_id')->default(0);
             $table->integer('haspreview')->default(0);
             $table->integer('nfostatus')->default(0);
+            $table->integer('anidbid')->default(0);
+            $table->integer('bookinfo_id')->default(0);
             $table->string('imdbid')->nullable();
             $table->unsignedInteger('movieinfo_id')->default(0);
             $table->unsignedInteger('musicinfo_id')->default(0);

@@ -176,6 +176,9 @@ Route::middleware(['auth', 'isVerified'])->group(function () {
     Route::match(['GET', 'POST'], 'rsshelp', [RssController::class, 'showRssDesc'])->name('rsshelp');
     Route::match(['GET', 'POST'], 'profile', [ProfileController::class, 'show'])->name('profile');
     Route::match(['GET', 'POST'], 'apihelp', [ApiHelpController::class, 'index'])->name('apihelp');
+    Route::get('apiv2help/openapi', [ApiHelpController::class, 'schema'])->name('apiv2help.schema');
+    Route::get('apiv2help/postman', [ApiHelpController::class, 'postman'])->name('apiv2help.postman');
+    Route::get('apiv2help/sample', [ApiHelpController::class, 'sample'])->name('apiv2help.sample');
     Route::match(['GET', 'POST'], 'apiv2help', [ApiHelpController::class, 'apiv2'])->name('apiv2help');
     Route::match(['GET', 'POST'], 'browsegroup', [BrowseGroupController::class, 'show'])->name('browsegroup');
     Route::match(['GET', 'POST'], 'content', [ContentController::class, 'show'])->name('content');

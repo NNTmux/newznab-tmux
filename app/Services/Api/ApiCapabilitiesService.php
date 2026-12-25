@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Models\Genre;
 use App\Models\RootCategory;
 use App\Models\UsenetGroup;
+use App\Services\Api\V2\ApiV2Contract;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\RegistrationStatusService;
 use Illuminate\Support\Carbon;
@@ -72,21 +73,13 @@ final readonly class ApiCapabilitiesService
     /** @return array<string, mixed> */
     public function v2(): array
     {
-        $data = Cache::remember('api_v2_capabilities_cursor_v2', 600, function (): array {
+        $data = Cache::remember('api_v2_capabilities_json_v3', 600, function (): array {
             return [
                 'server' => [
                     'title' => config('app.name'),
                     'strapline' => app(ConfigurationProvider::class)->site()->strapline,
                     'email' => config('mail.from.address'),
                     'url' => url('/'),
-                ],
-                'searching' => [
-                    'search' => ['available' => 'yes', 'supportedParams' => 'id,group,minsize,maxage,cat,limit,offset,cursor,sort'],
-                    'tv-search' => ['available' => 'yes', 'supportedParams' => 'id,vid,tvdbid,traktid,rid,tvmazeid,imdbid,tmdbid,season,ep,cat,minsize,maxage,limit,offset,cursor,sort'],
-                    'movie-search' => ['available' => 'yes', 'supportedParams' => 'id,imdbid,tmdbid,traktid,cat,minsize,maxage,limit,offset,cursor,sort'],
-                    'audio-search' => ['available' => 'yes', 'supportedParams' => 'id,cat,minsize,maxage,group,limit,offset,cursor,sort'],
-                    'book-search' => ['available' => 'yes', 'supportedParams' => 'id,cat,minsize,maxage,group,limit,offset,cursor,sort'],
-                    'anime-search' => ['available' => 'yes', 'supportedParams' => 'id,anidbid,anilistid,cat,minsize,maxage,limit,offset,cursor,sort'],
                 ],
                 'categories' => Category::getForApi()
                     ->map(static fn (RootCategory $category): array => CategoryData::fromCategory($category)->toArray())
@@ -95,6 +88,16 @@ final readonly class ApiCapabilitiesService
                 'genres' => $this->genres(),
             ];
         });
+
+        $data['api'] = [
+            'name' => 'NNTmux', 'version' => '2', 'format' => 'json',
+            'authentication' => ['bearer', 'api_token'], 'pagination' => ['offset', 'cursor'],
+            'features' => ['http_query' => true, 'structured_metadata' => true, 'extended_metadata' => true, 'usage_information' => true],
+        ];
+        $data['endpoints'] = ApiV2Contract::endpoints();
+        foreach (ApiV2Contract::SEARCHES as $name => [$key, $ids]) {
+            $data['searching'][$key] = ['available' => 'yes', 'supportedParams' => implode(',', [...$ids, ...$data['endpoints'][$name]['filters']])];
+        }
 
         $data = ['server' => $data['server'], 'limits' => $this->limits()] + $data;
         $status = $this->registrationStatus();
