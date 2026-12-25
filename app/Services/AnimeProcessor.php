@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Exceptions\TvProviderException;
 use App\Models\AnidbInfo;
 use App\Models\AnidbTitle;
 use App\Models\Category;
@@ -25,8 +26,7 @@ class AnimeProcessor
     /** @var int number of AniDB releases to process */
     private int $aniqty;
 
-    /** @var int|null The status of the release being processed */
-    private ?int $status;
+    private ?int $status = null;
 
     /**
      * Simple cache of looked up titles -> anidbid to reduce repeat queries within one run.
@@ -34,15 +34,6 @@ class AnimeProcessor
      * @var array<string,int>
      */
     private array $titleCache = [];
-
-    /**
-     * Simple cache of looked up titles -> anilist_id to reduce repeat queries within one run.
-     *
-     * @var array<string,int>
-     *
-     * @phpstan-ignore property.onlyWritten
-     */
-    private array $anilistIdCache = [];
 
     /**
      * @throws \Exception
@@ -54,7 +45,6 @@ class AnimeProcessor
 
         $quantity = (int) app(ConfigurationProvider::class)->metadata()->maxAnimeProcessed;
         $this->aniqty = $quantity > 0 ? $quantity : 100;
-        $this->status = null;
     }
 
     /**
@@ -85,6 +75,7 @@ class AnimeProcessor
     public function processAnimeReleases(string $groupID = '', string $guidChar = ''): void
     {
         $query = Release::query()
+            ->select(['id', 'searchname'])
             ->whereNull('anidbid')
             ->where('categories_id', Category::TV_ANIME);
 
@@ -100,18 +91,22 @@ class AnimeProcessor
             ->limit($this->aniqty)
             ->get();
 
-        if ($results->count() > 0) {
-            // AniList rate limiting is handled internally in PopulateAniList
-
-            foreach ($results as $release) {
-                $matched = $this->matchAnimeRelease($release);
-                if ($matched === false) {
-                    // Persist status so we do not keep retrying hopeless releases immediately.
-                    Release::query()->where('id', $release->id)->update(['anidbid' => $this->status]);
-                }
-            }
-        } else {
+        if ($results->isEmpty()) {
             cli()->info('No anidb releases to process.');
+        }
+
+        $allowRemote = true;
+        foreach ($results as $release) {
+            try {
+                $this->matchAnimeRelease($release, $allowRemote);
+            } catch (TvProviderException $e) {
+                // Leave unresolved titles pending for the next run, without failing the TV pane.
+                if ($this->echooutput) {
+                    cli()->warning($e->getMessage());
+                }
+
+                $allowRemote = false;
+            }
         }
     }
 
@@ -124,6 +119,8 @@ class AnimeProcessor
      */
     private function extractTitleEpisode(string $cleanName = ''): array
     {
+        $this->status = null;
+
         // Fix UTF-8 encoding issues (double-encoding, corrupted sequences)
         $s = $this->fixEncoding($cleanName);
 
@@ -282,171 +279,82 @@ class AnimeProcessor
         return trim((string) $title);
     }
 
-    /**
-     * Retrieve AniList anime by searching for title.
-     * First checks local database, then searches AniList API if not found.
-     */
-    private function getAnidbByName(string $searchName = ''): ?AnidbTitle
+    private function matchAnimeRelease(Release $release, bool $allowRemote): void
     {
-        if ($searchName === '') {
-            return null;
+        $parsed = $this->extractTitleEpisode((string) $release->searchname);
+        if ($this->status !== null) {
+            $this->updateRelease($this->status, $release->id);
+
+            return;
         }
 
-        $key = strtolower($searchName);
-
-        // Check cache first
+        $title = $parsed['title'];
+        $key = strtolower($title);
         if (isset($this->titleCache[$key])) {
-            return AnidbTitle::query()->select(['anidbid', 'title'])->where('anidbid', $this->titleCache[$key])->first();
+            $this->updateRelease($this->titleCache[$key], $release->id);
+
+            return;
         }
 
-        // Try exact match in local database first
-        $exact = AnidbTitle::query()->whereRaw('LOWER(title) = ?', [$key])->select(['anidbid', 'title'])->first();
-        if ($exact) {
-            $this->titleCache[$key] = (int) $exact->anidbid;
+        $anidbid = AnidbTitle::query()->whereRaw('LOWER(title) = ?', [$key])->value('anidbid')
+            ?? AnidbTitle::query()->where('title', 'like', '%'.$title.'%')->value('anidbid');
 
-            return $exact;
-        }
-
-        // Try partial match in local database
-        $partial = AnidbTitle::query()->where('title', 'like', '%'.$searchName.'%')->select(['anidbid', 'title'])->first();
-        if ($partial) {
-            $this->titleCache[$key] = (int) $partial->anidbid;
-
-            return $partial;
-        }
-
-        // Not found locally, search AniList API
-        try {
-            $searchResults = $this->palist->searchAnime($searchName, 1);
-            if ($searchResults) {
-                $anilistData = $searchResults[0]; // @phpstan-ignore offsetAccess.notFound
-                $anilistId = $anilistData['id'] ?? null;
-
-                if ($anilistId) {
-                    // Use anilist_id as anidbid for new entries
-                    $anidbid = AnidbInfo::query()->where('anilist_id', $anilistId)->value('anidbid');
-
-                    if (! $anidbid) {
-                        // Create new entry using anilist_id as anidbid
-                        $anidbid = (int) $anilistId;
-                        $this->palist->populateTable('info', $anilistId);
-                    }
-
-                    // Get the title from database after insertion
-                    $title = AnidbTitle::query()
-                        ->where('anidbid', $anidbid)
-                        ->where('lang', 'en')
-                        ->value('title');
-
-                    if ($title) {
-                        $this->titleCache[$key] = $anidbid;
-
-                        return AnidbTitle::query()
-                            ->where('anidbid', $anidbid)
-                            ->where('title', $title)
-                            ->first();
-                    }
-                }
+        $refreshLocalInfo = $allowRemote && $anidbid;
+        if (! $anidbid) {
+            if (! $allowRemote) {
+                return;
             }
-        } catch (\Exception $e) {
-            if ($this->echooutput) {
-                cli()->error('AniList search failed: '.$e->getMessage());
+
+            $results = $this->palist->searchAnime($title, 1);
+            if ($results !== []) {
+                $anidbid = $this->palist->storeSearchResult($results[0]);
+            } elseif (str_contains($title, ' ')) {
+                // Wildcards are for the local SQL fallback only.
+                $anidbid = AnidbTitle::query()->where('title', 'like', '%'.str_replace(' ', '%', $title).'%')->value('anidbid');
             }
         }
 
-        return null;
+        if ((int) $anidbid <= 0) {
+            $this->updateRelease(self::PROC_NOMATCH, $release->id);
+
+            return;
+        }
+
+        // A stale metadata refresh is optional once we have a usable local link.
+        $anidbid = (int) $anidbid;
+        $this->titleCache[$key] = $anidbid;
+        $this->updateRelease($anidbid, $release->id);
+        if ($this->echooutput) {
+            cli()->info("Matched {$title} to AniDB ID {$anidbid}.");
+        }
+
+        if ($refreshLocalInfo) {
+            $this->refreshLocalInfo($anidbid, $title);
+        }
     }
 
-    /**
-     * Matches the anime release to AniList Info; fetches remotely if needed.
-     * Note: AniList doesn't support episode lookups, so we only match by title.
-     *
-     * @throws \Exception
-     */
-    private function matchAnimeRelease(mixed $release): bool
+    private function refreshLocalInfo(int $anidbid, string $title): void
     {
-        $matched = false;
-        $type = 'Local';
-
-        $cleanArr = $this->extractTitleEpisode((string) $release->searchname);
-        if (empty($cleanArr)) {
-            return false;
+        $info = AnidbInfo::query()->where('anidbid', $anidbid)->first();
+        if ($info && $info->updated >= now()->subWeek()->toDateTimeString()) {
+            return;
         }
 
-        $title = $cleanArr['title'];
-
-        if ($this->echooutput) {
-            cli()->info('Looking Up: Title: '.$title);
-        }
-
-        $anidbTitle = $this->getAnidbByName($title);
-        if (! $anidbTitle) {
-            // Try with spaces replaced by % for broader matching
-            $tmpName = preg_replace('/\s+/', '%', $title);
-            $anidbTitle = $this->getAnidbByName($tmpName);
-        }
-
-        if ($anidbTitle && is_numeric($anidbTitle->anidbid) && (int) $anidbTitle->anidbid > 0) {
-            $anidbId = (int) $anidbTitle->anidbid;
-
-            // Check if we need to update info from AniList
-            $info = AnidbInfo::query()->where('anidbid', $anidbId)->first();
-            if (! $info || $this->shouldUpdateInfo($anidbId)) {
-                // Try to get anilist_id if we have it
-                $anilistId = $info->anilist_id ?? null;
-
-                if (! $anilistId) {
-                    // Search AniList for this title
-                    try {
-                        $searchResults = $this->palist->searchAnime($title, 1);
-                        if ($searchResults) {
-                            $anilistId = $searchResults[0]['id'] ?? null;
-                        }
-                    } catch (\Exception $e) {
-                        if ($this->echooutput) {
-                            cli()->warning('AniList search failed: '.$e->getMessage());
-                        }
-                    }
-                }
-
-                if ($anilistId) {
-                    // Fetch remote info from AniList
-                    $this->palist->populateTable('info', $anilistId);
-                    $type = 'Remote';
-                }
-            }
-
-            $this->updateRelease($anidbId, (int) $release->id);
-
-            if ($this->echooutput) {
-                cli()->headerOver('Matched '.$type.' AniList ID: ');
-                cli()->primary((string) $anidbId);
-                cli()->alternateOver('   Title: ');
-                cli()->primary($anidbTitle->title);
-            }
-            $matched = true;
+        if ($info?->anilist_id) {
+            $this->palist->populateTable('info', $info->anilist_id);
         } else {
-            $this->status = self::PROC_NOMATCH;
+            $results = $this->palist->searchAnime($title, 1);
+            if ($results !== []) {
+                $this->palist->storeSearchResult($results[0], $anidbid);
+            }
         }
-
-        return $matched;
     }
 
     private function updateRelease(int $anidbId, int $relId): void
     {
-        Release::query()->where('id', $relId)->update(['anidbid' => $anidbId]);
-    }
-
-    /**
-     * Determine if we should attempt a remote AniDB info fetch (missing or stale > 1 week).
-     */
-    private function shouldUpdateInfo(int $anidbId): bool
-    {
-        $info = AnidbInfo::query()->where('anidbid', $anidbId)->first(['updated']);
-        if ($info === null) {
-            return true; // no info yet
-        }
-
-        return $info->updated < now()->subWeek();
+        Release::query()->whereKey($relId)
+            ->where('categories_id', Category::TV_ANIME)
+            ->whereNull('anidbid')
+            ->update(['anidbid' => $anidbId]);
     }
 }

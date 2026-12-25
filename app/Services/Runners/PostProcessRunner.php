@@ -7,6 +7,7 @@ namespace App\Services\Runners;
 use App\Models\Category;
 use App\Services\AdditionalProcessing\AdditionalCandidateQuery;
 use App\Services\AdditionalProcessing\AdditionalProcessingOrchestrator;
+use App\Services\AniListRateLimiter;
 use App\Services\BookProcessingCandidateQuery;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\NfoService;
@@ -551,6 +552,15 @@ class PostProcessRunner extends BaseRunner
     {
         if ((int) app(ConfigurationProvider::class)->metadata()->animeLookup->value <= 0) {
             $this->headerNone();
+
+            return;
+        }
+
+        $wait = AniListRateLimiter::remainingSeconds();
+        if ($wait > 0) {
+            if (config('nntmux.echocli')) {
+                cli()->info("AniList paused for {$wait}s. Anime releases remain queued.");
+            }
 
             return;
         }

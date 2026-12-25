@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Enums\ImageAssetProfile;
+use App\Exceptions\TvProviderException;
 use App\Models\AnidbInfo;
 use App\Models\AnidbTitle;
 use GuzzleHttp\Client;
-use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\GuzzleException;
 
 class PopulateAniListService
@@ -17,11 +17,6 @@ class PopulateAniListService
      * AniList GraphQL API endpoint
      */
     private const API_URL = 'https://graphql.anilist.co';
-
-    /**
-     * Rate limit: 20 requests per minute (conservative limit to avoid hitting AniList's 90/min limit)
-     */
-    private const RATE_LIMIT_PER_MINUTE = 20;
 
     /**
      * Whether to echo message output.
@@ -41,24 +36,9 @@ class PopulateAniListService
     private ReleaseImageService $imageService;
 
     /**
-     * Rate limiting: track requests and timestamps
-     *
-     * @var array<string, mixed>
-     */
-    private array $rateLimitQueue = [];
-
-    /**
-     * Track when we received a 429 error and need to pause.
-     * Format: ['timestamp' => int, 'paused_until' => int]
-     *
-     * @var array<string, mixed>
-     */
-    private static ?array $rateLimitPause = null;
-
-    /**
      * @throws \Exception
      */
-    public function __construct(?ReleaseImageService $imageService = null)
+    public function __construct(?ReleaseImageService $imageService = null, private readonly bool $waitForQuota = false)
     {
         $this->echooutput = config('nntmux.echocli');
 
@@ -92,11 +72,11 @@ class PopulateAniListService
     /**
      * Search for anime by title using AniList GraphQL API.
      *
-     * @return array<string, mixed>|false
+     * @return list<array<string, mixed>>
      *
      * @throws \Exception
      */
-    public function searchAnime(string $title, int $limit = 10)
+    public function searchAnime(string $title, int $limit = 10): array
     {
         $query = '
             query ($search: String, $perPage: Int) {
@@ -171,11 +151,30 @@ class PopulateAniListService
 
         $response = $this->makeGraphQLRequest($query, $variables);
 
-        if ($response === false || ! isset($response['data']['Page']['media'])) {
-            return false;
+        if (! is_array($response['data']['Page']['media'] ?? null) || ! array_is_list($response['data']['Page']['media'])) {
+            throw new TvProviderException('anilist', 'AniList returned an invalid search response.');
         }
 
-        return $response['data']['Page']['media'];
+        $media = $response['data']['Page']['media'];
+        if ($media !== [] && (int) ($media[0]['id'] ?? 0) <= 0) {
+            throw new TvProviderException('anilist', 'AniList returned a result without an ID.');
+        }
+
+        return $media;
+    }
+
+    /**
+     * Search and ID lookups request the same fields. Reuse the payload and any existing AniDB mapping.
+     *
+     * @param  array<string, mixed>  $media
+     */
+    public function storeSearchResult(array $media, ?int $localId = null): int
+    {
+        $anilistId = (int) $media['id'];
+        $anidbid = (int) (AnidbInfo::query()->where('anilist_id', $anilistId)->value('anidbid') ?? $localId ?? $anilistId);
+        $this->insertAniListInfo($anidbid, $media);
+
+        return $anidbid;
     }
 
     /**
@@ -303,143 +302,44 @@ class PopulateAniListService
      */
     private function makeGraphQLRequest(string $query, array $variables = [])
     {
-        // Check if we're paused due to 429 error
-        if (self::$rateLimitPause !== null) {
-            $now = time();
-            $pausedUntil = self::$rateLimitPause['paused_until'];
-
-            if ($now < $pausedUntil) {
-                $remainingSeconds = $pausedUntil - $now;
-                if ($this->echooutput) {
-                    cli()->warning("API calls paused due to 429 error. Resuming in {$remainingSeconds} seconds...");
-                }
-
-                // Throw exception to stop processing
-                throw new \Exception('AniList API rate limit exceeded (429). Paused until '.date('Y-m-d H:i:s', $pausedUntil));
-            } else {
-                // Pause period expired, clear it
-                self::$rateLimitPause = null;
-            }
-        }
-
-        // Enforce rate limiting
-        $this->enforceRateLimit();
+        AniListRateLimiter::reserve($this->waitForQuota);
 
         try {
             $response = $this->client->post('', [
-                'json' => [
-                    'query' => $query,
-                    'variables' => $variables,
-                ],
+                'http_errors' => false,
+                'json' => ['query' => $query, 'variables' => $variables],
             ]);
-
-            $statusCode = $response->getStatusCode();
-            $body = json_decode($response->getBody()->getContents(), true);
-
-            // Handle 429 Too Many Requests - pause for 15 minutes
-            if ($statusCode === 429) {
-                $pauseUntil = time() + (15 * 60); // 15 minutes from now
-                self::$rateLimitPause = [
-                    'timestamp' => time(),
-                    'paused_until' => $pauseUntil,
-                ];
-
-                if ($this->echooutput) {
-                    cli()->error('AniList API returned 429 (Too Many Requests). Pausing all API calls for 15 minutes.');
-                }
-
-                return false;
-            }
-
-            // Track rate limit from headers
-            $remaining = (int) ($response->getHeader('X-RateLimit-Remaining')[0] ?? self::RATE_LIMIT_PER_MINUTE);
-            $resetAt = (int) ($response->getHeader('X-RateLimit-Reset')[0] ?? time() + 60);
-
-            // Record this request
-            $this->rateLimitQueue[] = [
-                'timestamp' => time(),
-                'remaining' => $remaining,
-                'resetAt' => $resetAt,
-            ];
-
-            // Clean old entries (older than 1 minute)
-            $this->rateLimitQueue = array_filter($this->rateLimitQueue, function ($entry) {
-                return $entry['timestamp'] > (time() - 60);
-            });
-
-            if ($statusCode === 200 && isset($body['data'])) {
-                return $body;
-            }
-
-            if (isset($body['errors'])) {
-                if ($this->echooutput) {
-                    cli()->error('AniList API Error: '.json_encode($body['errors']));
-                }
-
-                return false;
-            }
-
-            return false;
-        } catch (ClientException $e) {
-            // Check if this is a 429 error from Guzzle
-            $statusCode = $e->getResponse()->getStatusCode();
-            if ($statusCode === 429) {
-                $pauseUntil = time() + (15 * 60); // 15 minutes from now
-                self::$rateLimitPause = [
-                    'timestamp' => time(),
-                    'paused_until' => $pauseUntil,
-                ];
-
-                if ($this->echooutput) {
-                    cli()->error('AniList API returned 429 (Too Many Requests). Pausing all API calls for 15 minutes.');
-                }
-
-                throw new \Exception('AniList API rate limit exceeded (429). Paused until '.date('Y-m-d H:i:s', $pauseUntil));
-            }
-
-            if ($this->echooutput) {
-                cli()->error('AniList API Request Failed: '.$e->getMessage());
-            }
-
-            return false;
         } catch (GuzzleException $e) {
-            if ($this->echooutput) {
-                cli()->error('AniList API Request Failed: '.$e->getMessage());
-            }
+            AniListRateLimiter::pause(60);
+            throw new TvProviderException('anilist', 'AniList connection failed.', retryAfterSeconds: 60, previous: $e);
+        }
 
+        $status = $response->getStatusCode();
+        $body = json_decode((string) $response->getBody(), true);
+        $errorStatus = (int) ($body['errors'][0]['status'] ?? 0);
+        if ($status === 200 && TvProviderException::isTransientStatus($errorStatus)) {
+            $status = $errorStatus;
+        }
+
+        if (TvProviderException::isTransientStatus($status) || $response->getHeaderLine('X-RateLimit-Remaining') === '0') {
+            $retryAfter = TvProviderException::parseRetryAfter($response->getHeaderLine('Retry-After'));
+            $reset = (int) $response->getHeaderLine('X-RateLimit-Reset') - now()->timestamp;
+            $delay = max($retryAfter ?? 0, $reset);
+            if ($delay <= 0) {
+                $delay = $status === 429 ? 900 : 60;
+            }
+            AniListRateLimiter::pause($delay);
+
+            if ($status !== 200) {
+                throw new TvProviderException('anilist', "AniList returned {$status}. Paused for {$delay}s.", $status, $delay);
+            }
+        }
+
+        if ($status !== 200 || ! empty($body['errors']) || ! is_array($body['data'] ?? null)) {
             return false;
         }
-    }
 
-    /**
-     * Enforce rate limiting: 90 requests per minute.
-     *
-     * @throws \Exception
-     */
-    private function enforceRateLimit(): void
-    {
-        // Count requests in the last minute
-        $recentRequests = array_filter($this->rateLimitQueue, function ($entry) {
-            return $entry['timestamp'] > (time() - 60);
-        });
-
-        $requestCount = count($recentRequests);
-
-        // If we're approaching the limit, wait
-        if ($requestCount >= (self::RATE_LIMIT_PER_MINUTE - 5)) {
-            // Wait until the oldest request is more than 1 minute old
-            if (! empty($this->rateLimitQueue)) {
-                $oldestRequest = min(array_column($this->rateLimitQueue, 'timestamp'));
-                $waitTime = 60 - (time() - $oldestRequest) + 1;
-
-                if ($waitTime > 0 && $waitTime <= 60) {
-                    if ($this->echooutput) {
-                        cli()->warning("Rate limit approaching. Waiting {$waitTime} seconds...");
-                    }
-                    sleep($waitTime);
-                }
-            }
-        }
+        return $body;
     }
 
     /**
@@ -555,8 +455,6 @@ class PopulateAniListService
         $source = $anilistData['source'] ?? null;
         $hashtag = $anilistData['hashtag'] ?? null;
 
-        // Use updateOrInsert to handle race conditions atomically
-        // This prevents duplicate key errors when multiple processes try to insert the same record
         $check = AnidbInfo::query()->where('anidbid', $anidbid)->first();
 
         $data = [
@@ -608,11 +506,8 @@ class PopulateAniListService
             $data['similar'] = $similar ?: $check->similar;
         }
 
-        // Use updateOrInsert to atomically handle insert/update (prevents race conditions)
-        AnidbInfo::query()->updateOrInsert(
-            ['anidbid' => $anidbid],
-            $data
-        );
+        // Multiple GUID buckets can discover episodes of the same series concurrently.
+        AnidbInfo::query()->upsert([$data], ['anidbid']);
 
         // Insert titles
         if (isset($anilistData['title']['romaji']) && ! empty($anilistData['title']['romaji'])) {
@@ -696,7 +591,7 @@ class PopulateAniListService
                 if ($title) {
                     $searchResults = $this->searchAnime($title, 1);
                     if ($searchResults) {
-                        $anilistData = $searchResults[0]; // @phpstan-ignore offsetAccess.notFound
+                        $anilistData = $searchResults[0];
                         $this->insertAniListInfo($anidb->anidbid, $anilistData);
                         // Rate limiting is handled in makeGraphQLRequest
                     }

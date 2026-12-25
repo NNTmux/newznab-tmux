@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Services;
 
+use App\Exceptions\TvProviderException;
+use App\Services\AniListRateLimiter;
 use App\Services\PopulateAniListService;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
@@ -22,7 +24,7 @@ class AniListServiceTest extends TestCase
             'nntmux.echocli' => false,
         ]);
 
-        $this->resetRateLimitPause();
+        $this->freezeSecond();
     }
 
     public function test_search_anime_returns_media_results(): void
@@ -116,6 +118,74 @@ class AniListServiceTest extends TestCase
         $this->assertFalse($result);
     }
 
+    public function test_rate_limit_is_shared_by_fresh_clients_and_expires_without_an_http_retry(): void
+    {
+        $service = $this->makeServiceWithResponses(new Response(429, ['Retry-After' => '45']));
+        try {
+            $service->searchAnime('First');
+            $this->fail('Expected a rate limit.');
+        } catch (TvProviderException $e) {
+            $this->assertSame(429, $e->statusCode);
+            $this->assertSame(45, $e->retryAfterSeconds);
+        }
+
+        $other = $this->makeServiceWithResponses($this->graphqlResponse(['data' => ['Media' => ['id' => 1]]]));
+        $this->travel(44)->seconds();
+        try {
+            $other->getAnimeById(1);
+            $this->fail('A second client should respect the cooldown.');
+        } catch (TvProviderException $e) {
+            $this->assertSame(1, $e->retryAfterSeconds);
+        }
+
+        $this->travel(1)->second();
+        $this->assertSame(['id' => 1], $other->getAnimeById(1));
+    }
+
+    public function test_last_allowed_response_is_used_and_reset_time_blocks_new_calls(): void
+    {
+        $service = $this->makeServiceWithResponses(new Response(200, [
+            'X-RateLimit-Remaining' => '0',
+            'X-RateLimit-Reset' => (string) (now()->timestamp + 24),
+        ], '{"data":{"Page":{"media":[]}}}'));
+
+        $this->assertSame([], $service->searchAnime('Missing'));
+        $this->assertSame(24, AniListRateLimiter::remainingSeconds());
+        AniListRateLimiter::pause(10);
+        $this->assertSame(24, AniListRateLimiter::remainingSeconds());
+    }
+
+    public function test_request_budget_is_a_rolling_minute_across_clients(): void
+    {
+        $response = $this->graphqlResponse(['data' => ['Page' => ['media' => []]]]);
+        $this->makeServiceWithResponses($response)->searchAnime('First');
+        $this->travel(10)->seconds();
+        for ($i = 1; $i < 20; $i++) {
+            $this->makeServiceWithResponses(clone $response)->searchAnime("Title {$i}");
+        }
+
+        $this->assertSame(50, AniListRateLimiter::remainingSeconds());
+        $next = $this->makeServiceWithResponses(clone $response);
+        try {
+            $next->searchAnime('Next');
+            $this->fail('Exceeded the shared request budget.');
+        } catch (TvProviderException $e) {
+            $this->assertSame(50, $e->retryAfterSeconds);
+        }
+
+        $this->travel(50)->seconds();
+        $this->assertSame([], $next->searchAnime('Next'));
+        $this->assertSame(10, AniListRateLimiter::remainingSeconds());
+    }
+
+    public function test_graphql_overload_is_not_an_empty_search(): void
+    {
+        $service = $this->makeServiceWithResponses(new Response(200, [], '{"errors":[{"status":529}],"data":{"Page":{"media":[]}}}'));
+        $this->expectException(TvProviderException::class);
+        $this->expectExceptionCode(529);
+        $service->searchAnime('Title');
+    }
+
     private function makeServiceWithResponses(Response ...$responses): PopulateAniListService
     {
         $service = new PopulateAniListService;
@@ -148,11 +218,5 @@ class AniListServiceTest extends TestCase
             ],
             json_encode($body) ?: '{}'
         );
-    }
-
-    private function resetRateLimitPause(): void
-    {
-        $property = new ReflectionProperty(PopulateAniListService::class, 'rateLimitPause');
-        $property->setValue(null, null);
     }
 }

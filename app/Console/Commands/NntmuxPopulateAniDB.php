@@ -30,7 +30,7 @@ class NntmuxPopulateAniDB extends Command
      */
     public function handle(): void
     {
-        $palist = new PopulateAniListService;
+        $palist = new PopulateAniListService(waitForQuota: true);
 
         if ($this->option('info') && is_numeric($this->option('anilistid'))) {
             $palist->populateTable('info', $this->option('anilistid'));
