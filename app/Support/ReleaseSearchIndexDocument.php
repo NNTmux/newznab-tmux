@@ -12,7 +12,7 @@ final class ReleaseSearchIndexDocument
     private const API_TEXT = ['guid', 'searchname', 'category_name', 'group_name', 'imdbid', 'imdb', 'episode_title'];
 
     private const API_NUMBERS = [
-        'categories_id', 'size', 'totalpart', 'grabs', 'comments', 'passwordstatus', 'nfostatus',
+        'categories_id', 'parentid', 'size', 'totalpart', 'grabs', 'comments', 'passwordstatus', 'nfostatus',
         'videos_id', 'tv_episodes_id', 'anidbid', 'tmdbid', 'traktid', 'tvdb', 'tvmaze',
         'tvrage', 'trakt', 'tmdb', 'series', 'episode',
     ];

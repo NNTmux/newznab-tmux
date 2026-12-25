@@ -83,6 +83,7 @@ final class PartialReleaseSearchTest extends TestCase
         ]);
         $rows = (new ReleaseSearchService)->apiSearch('The.Legend.of.Hanuman.S07', -1, 1, 2, excludedCats: [5040], cat: [5000], minSize: 2500);
         self::assertSame([8, 7], $rows->pluck('id')->all());
+        self::assertSame([5000, 5000], $rows->pluck('parentid')->all());
         self::assertSame(4, (int) $rows[0]->_totalrows);
     }
 

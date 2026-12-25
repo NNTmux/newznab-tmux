@@ -44,6 +44,35 @@ final class XMLResponseTest extends TestCase
         self::assertStringContainsString('Single Release', $xml);
     }
 
+    public function test_newznab_xml_lists_parent_before_subcategory_for_each_item(): void
+    {
+        $rows = [
+            $this->release(['categories_id' => Category::MOVIE_SD]),
+            (array) $this->release(['categories_id' => '100123', 'parentid' => '5000']),
+            $this->release(['categories_id' => Category::TV_ROOT, 'parentid' => Category::TV_ROOT]),
+            $this->release(['categories_id' => Category::OTHER_MISC, 'parentid' => 0]),
+            $this->release(['categories_id' => 100124]),
+        ];
+
+        foreach (['0', '1'] as $extended) {
+            $response = $this->response($rows, ['extended' => $extended]);
+            $xml = $response->returnXML();
+            self::assertIsString($xml);
+            $feed = simplexml_load_string($xml);
+            self::assertNotFalse($feed);
+
+            $categories = [];
+            foreach ($feed->channel->item as $item) {
+                $values = $item->xpath('newznab:attr[@name="category"]/@value');
+                self::assertIsArray($values);
+                $categories[] = array_map('strval', $values);
+            }
+
+            self::assertSame([['2000', '2030'], ['5000', '100123'], ['5000'], ['1', '10'], ['100124']], $categories);
+            self::assertSame(Category::MOVIE_SD, $response->returnArray()['item'][0]['attr']['category']);
+        }
+    }
+
     public function test_api_array_handles_single_stdclass_release_payload(): void
     {
         $array = $this->response($this->release([
@@ -232,6 +261,7 @@ final class XMLResponseTest extends TestCase
         self::assertIsString($xml);
         self::assertStringNotContainsString("\x1f", $xml);
         self::assertStringContainsString('RSSRelease', $xml);
+        self::assertSame(1, substr_count($xml, '<nntmux:attr name="category"'));
 
         $previous = libxml_use_internal_errors(true);
         $parsed = simplexml_load_string($xml);

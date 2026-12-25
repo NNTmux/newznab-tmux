@@ -594,8 +594,31 @@ class XML_Response
             $payload = $this->releasePayload($this->release);
             $this->xml->startElement('item');
             $this->includeReleaseMain($payload);
+            if ($this->namespace === 'newznab') {
+                $this->writeParentCategory((int) $payload['attr']['category']);
+            }
             $this->setZedAttributes($payload['attr']);
             $this->xml->endElement();
+        }
+    }
+
+    private function writeParentCategory(int $categoryId): void
+    {
+        $parentId = (int) (is_array($this->release)
+            ? ($this->release['parentid'] ?? 0)
+            : ($this->release->parentid ?? 0));
+
+        // Older cached rows lack parentid. Only infer parents for built-in ranges.
+        if ($parentId <= 0) {
+            $parentId = match (true) {
+                $categoryId === Category::OTHER_MISC, $categoryId === Category::OTHER_HASHED => Category::OTHER_ROOT,
+                $categoryId >= Category::GAME_ROOT && $categoryId < 8000 => intdiv($categoryId, 1000) * 1000,
+                default => 0,
+            };
+        }
+
+        if ($parentId > 0 && $categoryId > 0 && $parentId !== $categoryId) {
+            $this->writeZedAttr('category', $parentId);
         }
     }
 

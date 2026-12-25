@@ -246,8 +246,9 @@ class ApiPerformanceHelpersTest extends TestCase
         $user = new User;
         $user->api_token = 'example';
         $builder = new ReleaseItemPayloadBuilder(['extended' => 1, 'token' => 'example'], ['server' => ['url' => 'https://example.test']]);
-        foreach ([5030, 2040] as $category) {
+        foreach ([5030 => 5000, 2040 => 2000] as $category => $parentId) {
             $doc = ReleaseSearchIndexDocument::normalize([
+                'parentid' => $parentId,
                 'id' => 123, 'guid' => 'my-guid', 'categories_id' => $category, 'category_name' => 'TV > SD',
                 'searchname' => 'Release', 'size' => 4200000000, 'postdate' => '2026-01-01 00:00:00',
                 'adddate' => '2026-01-02 00:00:00', 'firstaired' => '2025-10-01 00:00:00',
@@ -261,6 +262,7 @@ class ApiPerformanceHelpersTest extends TestCase
             $full->title = $full->episode_title;
             $full->firstaired = date('Y-m-d H:i:s', $full->firstaired_ts);
             $compact = ReleaseSearchIndexDocument::toApiRow(array_intersect_key($doc, array_flip(ReleaseSearchIndexDocument::API_FIELDS)) + ['id' => 123]);
+            $this->assertSame($parentId, $compact->parentid);
             $this->assertSame($builder->build($full), $builder->build($compact));
             $this->assertSame(ReleaseData::toArrayFromRelease($full, $user), ReleaseData::toArrayFromRelease($compact, $user));
             $this->assertLessThan(strlen(serialize($full)), strlen(serialize($compact)));

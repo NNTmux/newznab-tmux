@@ -159,7 +159,7 @@ class ReleaseBrowseService
         if ($purpose === 'api') {
             // API needs category-specific fields for ApiTransformer
             $outerSelect = "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.nfostatus, r.group_name,
-				CONCAT(cp.title, ' > ', c.title) AS category_name,
+				c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
 				rn.releases_id AS nfoid,
 				v.tvdb, v.trakt, v.tvrage, v.tvmaze, v.imdb, v.tmdb,
 				m.imdbid, m.tmdbid, m.traktid,
@@ -427,7 +427,7 @@ class ReleaseBrowseService
 
         $sql = sprintf(
             "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.nfostatus, r.group_name,
-				CONCAT(cp.title, ' > ', c.title) AS category_name,
+				c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
 				rn.releases_id AS nfoid,
 				v.tvdb, v.trakt, v.tvrage, v.tvmaze, v.imdb, v.tmdb,
 				m.imdbid, m.tmdbid, m.traktid,

@@ -296,7 +296,7 @@ class ReleaseSearchService
             $sql = sprintf(
                 "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
                     cp.title AS parent_category, c.title AS sub_category,
-                    CONCAT(cp.title, ' > ', c.title) AS category_name,
+                    c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
                     g.name AS group_name,
                     m.imdbid, m.tmdbid, m.traktid,
                     v.tvdb, v.trakt, v.tvrage, v.tvmaze, v.imdb, v.tmdb,
@@ -354,7 +354,7 @@ class ReleaseSearchService
         $sql = sprintf(
             "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
                 cp.title AS parent_category, c.title AS sub_category,
-                CONCAT(cp.title, ' > ', c.title) AS category_name,
+                c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
                 g.name AS group_name,
                 m.imdbid, m.tmdbid, m.traktid,
                 v.tvdb, v.trakt, v.tvrage, v.tvmaze, v.imdb, v.tmdb,
@@ -429,7 +429,7 @@ class ReleaseSearchService
         $sql = sprintf(
             "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
                     cp.title AS parent_category, c.title AS sub_category,
-                    CONCAT(cp.title, ' > ', c.title) AS category_name,
+                    c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
                     g.name AS group_name,
                     m.imdbid, m.tmdbid, m.traktid,
                     v.tvdb, v.trakt, v.tvrage, v.tvmaze, v.imdb, v.tmdb,
@@ -843,7 +843,7 @@ class ReleaseSearchService
                     v.title, v.tvdb, v.trakt, v.imdb, v.tmdb, v.tvmaze, v.tvrage,
                     tve.series, tve.episode, tve.firstaired,
                     cp.title AS parent_category, c.title AS sub_category,
-                    CONCAT(cp.title, ' > ', c.title) AS category_name,
+                    c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
                     g.name AS group_name
             FROM releases r
             INNER JOIN categories c ON c.id = r.categories_id
@@ -1122,7 +1122,7 @@ class ReleaseSearchService
         $whereSql = $conditions->where();
         $baseSql = sprintf(
             "SELECT r.id, r.searchname, r.guid, r.postdate, %s r.groups_id, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.haspreview, r.jpgstatus,  cp.title AS parent_category, c.title AS sub_category,
-				CONCAT(cp.title, ' > ', c.title) AS category_name,
+				c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
 				g.name AS group_name,
 				rn.releases_id AS nfoid
 			FROM releases r
@@ -1261,7 +1261,7 @@ class ReleaseSearchService
                     r.adddate,
                     %s
                     cp.title AS parent_category, c.title AS sub_category,
-                    CONCAT(cp.title, ' > ', c.title) AS category_name,
+                    c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
                     g.name AS group_name
              FROM releases r
              INNER JOIN categories c ON c.id = r.categories_id
