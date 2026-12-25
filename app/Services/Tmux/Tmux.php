@@ -271,16 +271,20 @@ class Tmux
     }
 
     /**
+     * @param  list<int>  $bindings  NFO parameters for the process counts query.
+     *
      * @throws \Exception
      */
-    public function proc_query(mixed $qry, string $db_name, ?string $ppmax = '', ?string $ppmin = ''): bool|string
+    public function proc_query(mixed $qry, string $db_name, ?string $ppmax = '', ?string $ppmin = '', array &$bindings = []): bool|string
     {
         // Convert null to empty string for backward compatibility
         $ppmax = $ppmax ?? '';
         $ppmin = $ppmin ?? '';
+        $bindings = [];
 
         switch ((int) $qry) {
             case 1:
+                [$nfoQuery, $bindings] = NfoService::processingPredicate();
                 $movieLookupSql = imdb_id_needs_lookup_sql('imdbid');
                 $lookupMovies = (int) app(ConfigurationProvider::class)->metadata()->movieLookup->value;
                 $bookWorkSql = BookProcessingCandidateQuery::workCondition(
@@ -306,7 +310,7 @@ class Tmux
 					SUM(IF(categories_id BETWEEN %d AND %d AND consoleinfo_id IS NULL,1,0)) AS processconsole,
 					SUM(IF(%s,1,0)) AS processbooks,
 					SUM(IF(categories_id = %d AND gamesinfo_id = 0,1,0)) AS processgames,
-					SUM(IF(1=1 %s,1,0)) AS processnfo,
+					SUM(IF(%s,1,0)) AS processnfo,
 					SUM(IF(isrenamed = %d AND predb_id = 0 AND passwordstatus >= 0 AND nfostatus > %d
 						AND ((nfostatus = %d AND proc_nfo = %d) OR proc_files = %d OR proc_par2 = %d) AND categories_id IN (%s),1,0)) AS processrenames,
 					SUM(IF(isrenamed = %d,1,0)) AS renamed,
@@ -325,7 +329,7 @@ class Tmux
                     Category::GAME_OTHER,
                     $bookWorkSql,
                     Category::PC_GAMES,
-                    NfoService::NfoQueryString(),
+                    $nfoQuery,
                     NameFixingService::IS_RENAMED_NONE,
                     NfoService::NFO_UNPROC,
                     NfoService::NFO_FOUND,

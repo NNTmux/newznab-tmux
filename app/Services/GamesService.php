@@ -13,6 +13,7 @@ use App\Models\Genre;
 use App\Models\Release;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\IGDB\Exceptions\IgdbHttpException;
+use App\Services\Releases\ReleaseQueryConditions;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -280,21 +281,21 @@ class GamesService
     /**
      * Get browse by SQL clause.
      */
-    public function getBrowseBy(): string
+    public function getBrowseBy(): ReleaseQueryConditions
     {
-        $browseBy = ' ';
+        $filters = new ReleaseQueryConditions;
         foreach ($this->getBrowseByOptions() as $bbk => $bbv) {
-            if (! empty($_REQUEST[$bbk])) {
-                $bbs = stripslashes($_REQUEST[$bbk]);
+            if (! empty($_REQUEST[$bbk]) && is_scalar($_REQUEST[$bbk])) {
+                $bbs = stripslashes((string) $_REQUEST[$bbk]);
                 if ($bbk === 'year') {
-                    $browseBy .= ' AND YEAR (gi.releasedate) '.'LIKE '.escapeString('%'.$bbs.'%');
+                    $filters->add('YEAR(gi.releasedate) LIKE ?', '%'.$bbs.'%');
                 } else {
-                    $browseBy .= ' AND gi.'.$bbv.' '.'LIKE '.escapeString('%'.$bbs.'%');
+                    $filters->add("gi.$bbv LIKE ?", '%'.$bbs.'%');
                 }
             }
         }
 
-        return $browseBy;
+        return $filters;
     }
 
     // ========================================

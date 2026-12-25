@@ -43,7 +43,8 @@ final class SqlInjectionHardeningTest extends TestCase
 
         $clause = $this->musicService()->getBrowseBy();
 
-        $this->assertSame('  AND m.genres_id = 1', $clause);
+        $this->assertSame('m.genres_id = ?', $clause->predicate());
+        $this->assertSame([1], $clause->bindings);
     }
 
     #[Test]
@@ -53,7 +54,8 @@ final class SqlInjectionHardeningTest extends TestCase
 
         $clause = $this->musicService()->getBrowseBy();
 
-        $this->assertSame(' ', $clause);
+        $this->assertSame('', $clause->predicate());
+        $this->assertSame([], $clause->bindings);
     }
 
     #[Test]

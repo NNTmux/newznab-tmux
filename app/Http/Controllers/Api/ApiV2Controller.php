@@ -400,7 +400,7 @@ class ApiV2Controller extends BasePageController
         $key = [
             'id' => $name, 'site_ids' => $ids, 'season' => $season, 'episode' => $episode, 'air_date' => $airdate,
             'category' => $category, 'group' => $group, 'max_age' => $maxAge, 'min_size' => $minSize,
-            'filters' => (array) $filters, 'excluded' => $excluded, 'sort' => $sort, 'limit' => $limit,
+            'filters' => $filters->cacheKey(), 'excluded' => $excluded, 'sort' => $sort, 'limit' => $limit,
         ];
         $load = function (int $start, ?SearchCursor $cursor) use ($scope, $limit, $category, $sort, $maxAge, $excluded, $group, $minSize, $filters, $ids, $name, $season, $episode, $airdate) {
             return match ($scope) {

@@ -716,30 +716,6 @@ parameters:
 			path: app/Services/Releases/ReleaseSearchService.php
 
 		-
-			message: '#^Method App\\Services\\Releases\\ReleaseSearchService\:\:apiSearchLegacyMysql\(\) has parameter \$excludedCats with no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: app/Services/Releases/ReleaseSearchService.php
-
-		-
-			message: '#^Method App\\Services\\Releases\\ReleaseSearchService\:\:intersectReleaseIdsWithSearchFilters\(\) has parameter \$releaseIds with no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: app/Services/Releases/ReleaseSearchService.php
-
-		-
-			message: '#^Offset 0 does not exist on array\<string, mixed\>\.$#'
-			identifier: offsetAccess.notFound
-			count: 8
-			path: app/Services/Releases/ReleaseSearchService.php
-
-		-
-			message: '#^Offset 1 does not exist on array\<string, mixed\>\.$#'
-			identifier: offsetAccess.notFound
-			count: 7
-			path: app/Services/Releases/ReleaseSearchService.php
-
-		-
 			message: '#^Constant App\\Services\\Search\\Drivers\\ElasticSearchDriver\:\:DEFAULT_CONNECT_TIMEOUT is unused\.$#'
 			identifier: classConstant.unused
 			count: 1

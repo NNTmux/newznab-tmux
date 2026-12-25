@@ -1808,6 +1808,33 @@ class ApiRequestMatrixTest extends TestCase
         $this->getJson($url)->assertOk()->assertJsonPath('pagination.total', 0);
     }
 
+    public function test_sql_browse_and_anime_counts_are_scoped_to_bindings_and_release_version(): void
+    {
+        $this->prepareMedia();
+        DB::statement('CREATE TABLE release_nfos (releases_id INTEGER PRIMARY KEY)');
+        Schema::table('releases', fn (Blueprint $table) => $table->integer('jpgstatus')->default(0));
+        DB::table('releases')->update(['postdate' => now()->subSeconds(86400), 'size' => 100, 'anidbid' => 17]);
+        $release = (array) DB::table('releases')->first();
+        DB::table('releases')->insert(array_replace($release, ['id' => 2, 'guid' => 'other-release', 'size' => 200]));
+        $browse = new ReleaseBrowseService;
+        $search = new ReleaseSearchService;
+        foreach ([[200, 2], [100, 1], [200, 2], [200, 1]] as $index => [$maxSize, $expected]) {
+            if ($index === 3) {
+                DB::table('releases')->where('id', 2)->update(['size' => 201]);
+                ReleaseBrowseService::bumpCacheVersion();
+            }
+            $filters = new ApiReleaseFilters(1, $maxSize, []);
+            $page = $browse->getBrowseRangeForApi(1, [5030], 0, 1, 'posted_desc', maxAge: 1, minSize: 100, filters: $filters);
+            $anime = $search->animeSearch(17, limit: 1, cat: [5030], maxAge: 1, minSize: 100, filters: $filters);
+
+            foreach ([$page, $anime] as $rows) {
+                $this->assertCount(1, $rows);
+                $this->assertSame($expected, (int) $rows[0]->_totalrows);
+                $this->assertSame($expected === 2 ? 200 : 100, (int) $rows[0]->size);
+            }
+        }
+    }
+
     public function test_v2_music_verifies_index_candidates_against_the_requested_fields(): void
     {
         $this->prepareMedia(true);

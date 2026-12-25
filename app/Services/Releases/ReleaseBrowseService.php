@@ -197,48 +197,38 @@ class ReleaseBrowseService
             $innerSelect = 'SELECT r.id, r.searchname, r.guid, r.postdate, r.groups_id, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.jpgstatus, r.nfostatus, g.name AS group_name, r.movieinfo_id';
         }
 
+        $conditions = $this->browseConditions($cat, $maxAge, $excludedCats, $groupName, $minSize, $filters);
+        $where = $conditions->where().$searchIndexFilter;
         $tieBreak = $filters !== null ? ', r.id DESC' : '';
-        $qry = $outerSelect.sprintf(
-            "
-			FROM
-			(
-				{$innerSelect}
-				FROM releases r
-				LEFT JOIN usenet_groups g ON g.id = r.groups_id
-				WHERE r.passwordstatus %1\$s
-				%2\$s %3\$s %4\$s %5\$s %6\$s %7\$s
-				ORDER BY %8\$s %9\$s{$tieBreak} %10\$s
-			) r
-			{$outerJoins}
-			GROUP BY r.id
-			ORDER BY %8\$s %9\$s{$tieBreak}",
-            $this->showPasswords(),
-            Category::getCategorySearch($cat),
-            ($filters === null && $maxAge > 0 ? (' AND postdate > NOW() - INTERVAL '.$maxAge.' DAY ') : ''),
-            (\count($excludedCats) ? (' AND r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')') : ''),
-            ((int) $groupName !== -1 ? sprintf(' AND g.name = %s ', escapeString($groupName)) : ''),
-            ($minSize > 0 ? sprintf('AND r.size >= %d', $minSize) : ''),
-            $searchIndexFilter.($filters?->sql($maxAge) ?? ''),
-            $orderBy[0],
-            $orderBy[1],
-            $this->buildLimitClause($start, $num)
-        );
+        $sort = $orderBy[0].' '.$orderBy[1].$tieBreak;
+        $limit = $this->buildLimitClause($start, $num);
+        $qry = $outerSelect."
+            FROM (
+                {$innerSelect}
+                FROM releases r
+                LEFT JOIN usenet_groups g ON g.id = r.groups_id
+                {$where}
+                ORDER BY {$sort} {$limit}
+            ) r
+            {$outerJoins}
+            GROUP BY r.id
+            ORDER BY {$sort}";
 
         // API callers already cache the completed page in ApiReleaseRowCache.
         if ($purpose === 'browse') {
-            $cacheKey = md5(serialize([$this->getCacheVersion(), $qry, $page, (int) config('nntmux.max_pager_results', 500000)]));
+            $cacheKey = md5(serialize([self::getCacheVersion(), $qry, $conditions->bindings, $page, (int) config('nntmux.max_pager_results', 500000)]));
             $releases = Cache::get($cacheKey);
             if ($releases !== null) {
                 return $releases;
             }
         }
-        $sql = DB::select($qry);
+        $sql = DB::select($qry, $conditions->bindings);
         if (\count($sql) > 0) {
             // When using search index, use the ID count for total rows
             if (! empty($searchIndexIds)) {
                 $sql[0]->_totalcount = $sql[0]->_totalrows = $searchIndexTotal ?? count($searchIndexIds);
             } else {
-                $possibleRows = $this->getBrowseCount($cat, $maxAge, $excludedCats, $groupName, $filters !== null ? $minSize : 0, $filters);
+                $possibleRows = $this->countMatches($conditions, (int) $groupName !== -1);
                 $sql[0]->_totalcount = $sql[0]->_totalrows = $possibleRows;
             }
         }
@@ -257,41 +247,44 @@ class ReleaseBrowseService
      */
     public function getBrowseCount(array $cat, int $maxAge = -1, array $excludedCats = [], int|string $groupName = -1, int $minSize = 0, ?ApiReleaseFilters $filters = null): int
     {
+        $conditions = $this->browseConditions($cat, $maxAge, $excludedCats, $groupName, $minSize, $filters);
+
+        return $this->countMatches($conditions, (int) $groupName !== -1);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $cat
+     * @param  array<int, int>  $excludedCats
+     */
+    private function browseConditions(array $cat, int $maxAge, array $excludedCats, int|string $groupName, int $minSize, ?ApiReleaseFilters $filters): ReleaseQueryConditions
+    {
+        $conditions = new ReleaseQueryConditions;
+        $conditions->add('r.passwordstatus '.$this->showPasswords());
+        $conditions->addCategories($cat, $excludedCats);
+        if ((int) $groupName !== -1) {
+            $conditions->add('g.name = ?', (string) $groupName);
+        }
+        $conditions->addBounds($maxAge, $minSize, $filters);
+
+        return $conditions;
+    }
+
+    private function countMatches(ReleaseQueryConditions $conditions, bool $joinGroup): int
+    {
         $maxResults = (int) config('nntmux.max_pager_results', 500000);
         $cacheExpiry = (int) config('nntmux.cache_expiry_short', 5);
-        $conditions = ['r.passwordstatus '.$this->showPasswords()];
-
-        // Add category conditions
-        $catQuery = Category::getCategorySearch($cat);
-        $catQuery = preg_replace('/^(WHERE|AND)\s+/i', '', trim($catQuery));
-        if (! empty($catQuery) && $catQuery !== '1=1') {
-            $conditions[] = $catQuery;
-        }
-
-        if ($filters === null && $maxAge > 0) {
-            $conditions[] = 'r.postdate > NOW() - INTERVAL '.$maxAge.' DAY';
-        }
-
-        if (! empty($excludedCats)) {
-            $conditions[] = 'r.categories_id NOT IN ('.implode(',', array_map('intval', $excludedCats)).')';
-        }
-
         $from = 'FROM releases r';
-        if ((int) $groupName !== -1) {
+        if ($joinGroup) {
             $from .= ' INNER JOIN usenet_groups g ON g.id = r.groups_id';
-            $conditions[] = sprintf('g.name = %s', escapeString($groupName));
         }
-        if ($minSize > 0) {
-            $conditions[] = 'r.size >= '.$minSize;
-        }
-        $from .= ' WHERE '.implode(' AND ', $conditions).($filters?->sql($maxAge) ?? '');
+        $from .= ' '.$conditions->where();
         $query = $maxResults > 0
             ? "SELECT COUNT(*) AS count FROM (SELECT 1 {$from} LIMIT {$maxResults}) AS matches"
             : "SELECT COUNT(*) AS count {$from}";
-        $cacheKey = 'browse_count_'.md5(serialize([$this->getCacheVersion(), $query]));
+        $cacheKey = 'browse_count_'.md5(serialize([self::getCacheVersion(), $query, $conditions->bindings]));
 
         try {
-            return (int) BrowseCache::remember($cacheKey, $cacheExpiry * 2, static fn () => DB::scalar($query));
+            return (int) BrowseCache::remember($cacheKey, $cacheExpiry * 2, static fn () => DB::scalar($query, $conditions->bindings));
         } catch (\Exception $e) {
             Log::error('getBrowseCount failed', ['error' => $e->getMessage()]);
 
@@ -334,7 +327,7 @@ class ReleaseBrowseService
         string $indexSortField,
         ?ApiReleaseFilters $filters = null,
     ): mixed {
-        $cacheVersion = $this->getCacheVersion();
+        $cacheVersion = self::getCacheVersion();
 
         $categoryIdsRaw = Category::getCategorySearch(is_array($cat) ? $cat : [], null, true);
         $categoryIds = null;
@@ -619,7 +612,7 @@ class ReleaseBrowseService
         Cache::forever(self::CACHE_VERSION_KEY, $current + 1);
     }
 
-    private function getCacheVersion(): int
+    public static function getCacheVersion(): int
     {
         return (int) Cache::get(self::CACHE_VERSION_KEY, 1);
     }

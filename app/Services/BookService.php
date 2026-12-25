@@ -16,6 +16,7 @@ use App\Services\Configuration\ConfigurationProvider;
 use App\Services\NameFixing\Data\ReleaseIdentity;
 use App\Services\NameFixing\Extractors\ObfuscatedSubjectExtractor;
 use App\Services\NameFixing\ReleaseUpdateService;
+use App\Services\Releases\ReleaseQueryConditions;
 use App\Support\BookIsbn;
 use App\Support\BookMatchScorer;
 use App\Support\Data\BookParseResult;
@@ -206,14 +207,13 @@ class BookService
             }
         }
 
-        $browseby = $this->getBrowseBy($useIndexForAuthorTitle);
-        $bookInClause = '';
+        $filters = $this->getBrowseBy($useIndexForAuthorTitle);
         if (is_array($bookIdsFromSearch) && $bookIdsFromSearch !== []) {
-            $bookInClause = ' AND boo.id IN ('.implode(',', array_map('intval', $bookIdsFromSearch)).')';
+            $filters->add('boo.id IN ('.implode(',', array_map('intval', $bookIdsFromSearch)).')');
         }
 
         return CoverCatalogQuery::page(
-            BookInfo::class, $browseby.$bookInClause, $this->getBookOrder($orderBy),
+            BookInfo::class, $filters, $this->getBookOrder($orderBy),
             $cat, $excludedCats, max(0, $start), $num,
         );
     }
@@ -282,20 +282,20 @@ class BookService
     /**
      * Get browse by SQL clause.
      */
-    public function getBrowseBy(bool $skipAuthorTitleLike = false): string
+    public function getBrowseBy(bool $skipAuthorTitleLike = false): ReleaseQueryConditions
     {
-        $browseby = ' ';
+        $filters = new ReleaseQueryConditions;
         foreach ($this->getBrowseByOptions() as $bbk => $bbv) {
             if ($skipAuthorTitleLike && ($bbk === 'author' || $bbk === 'title')) {
                 continue;
             }
-            if (! empty($_REQUEST[$bbk])) {
-                $bbs = stripslashes($_REQUEST[$bbk]);
-                $browseby .= ' AND boo.'.$bbv.' '.'LIKE '.escapeString('%'.$bbs.'%');
+            if (! empty($_REQUEST[$bbk]) && is_scalar($_REQUEST[$bbk])) {
+                $bbs = stripslashes((string) $_REQUEST[$bbk]);
+                $filters->add("boo.$bbv LIKE ?", '%'.$bbs.'%');
             }
         }
 
-        return $browseby;
+        return $filters;
     }
 
     /**

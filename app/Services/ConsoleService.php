@@ -13,6 +13,7 @@ use App\Models\Genre;
 use App\Models\Release;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\IGDB\Exceptions\IgdbHttpException;
+use App\Services\Releases\ReleaseQueryConditions;
 use App\Support\MetadataSearchLookup;
 use Illuminate\Database\Eloquent\Model;
 
@@ -165,14 +166,13 @@ class ConsoleService
             }
         }
 
-        $browseBy = $this->getBrowseBy($useIndexForTitlePlatform);
-        $consoleInClause = '';
+        $filters = $this->getBrowseBy($useIndexForTitlePlatform);
         if (is_array($consoleIdsFromSearch) && $consoleIdsFromSearch !== []) {
-            $consoleInClause = ' AND con.id IN ('.implode(',', array_map('intval', $consoleIdsFromSearch)).')';
+            $filters->add('con.id IN ('.implode(',', array_map('intval', $consoleIdsFromSearch)).')');
         }
 
         return CoverCatalogQuery::page(
-            ConsoleInfo::class, $browseBy.$consoleInClause, $this->getConsoleOrder($orderBy),
+            ConsoleInfo::class, $filters, $this->getConsoleOrder($orderBy),
             $cat, $excludedCats, max(0, $start), $num,
         );
     }
@@ -238,24 +238,24 @@ class ConsoleService
     /**
      * Get browse by SQL clause.
      */
-    public function getBrowseBy(bool $skipTitlePlatformLike = false): string
+    public function getBrowseBy(bool $skipTitlePlatformLike = false): ReleaseQueryConditions
     {
-        $browseBy = ' ';
+        $filters = new ReleaseQueryConditions;
         foreach ($this->getBrowseByOptions() as $bbk => $bbv) {
             if ($skipTitlePlatformLike && ($bbk === 'title' || $bbk === 'platform')) {
                 continue;
             }
-            if (! empty($_REQUEST[$bbk])) {
-                $bbs = stripslashes($_REQUEST[$bbk]);
+            if (! empty($_REQUEST[$bbk]) && is_scalar($_REQUEST[$bbk])) {
+                $bbs = stripslashes((string) $_REQUEST[$bbk]);
                 if (stripos($bbv, 'id') !== false) {
-                    $browseBy .= ' AND con.'.$bbv.' = '.(int) $bbs;
+                    $filters->add("con.$bbv = ?", (int) $bbs);
                 } else {
-                    $browseBy .= ' AND con.'.$bbv.' LIKE '.escapeString('%'.$bbs.'%');
+                    $filters->add("con.$bbv LIKE ?", '%'.$bbs.'%');
                 }
             }
         }
 
-        return $browseBy;
+        return $filters;
     }
 
     // ========================================

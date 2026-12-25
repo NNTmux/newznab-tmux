@@ -32,7 +32,7 @@ final class TmuxMonitorProcessCountCacheTest extends TestCase
 
         DB::partialMock()->shouldReceive('selectOne')
             ->once()
-            ->with($query)
+            ->with($query, [])
             ->andReturn($databaseResult);
 
         $firstResult = $this->invokeCachedProc1Result($query);
@@ -40,7 +40,7 @@ final class TmuxMonitorProcessCountCacheTest extends TestCase
 
         $this->assertSame($databaseResult, $firstResult);
         $this->assertSame($databaseResult, $secondResult);
-        $this->assertSame($databaseResult, Cache::get('tmux:proc1:'.md5($query)));
+        $this->assertSame($databaseResult, Cache::get('tmux:proc1:'.md5(serialize([$query, []]))));
     }
 
     #[Test]
@@ -53,15 +53,26 @@ final class TmuxMonitorProcessCountCacheTest extends TestCase
 
         DB::partialMock()->shouldReceive('selectOne')
             ->once()
-            ->with($firstQuery)
+            ->with($firstQuery, [])
             ->andReturn($firstDatabaseResult);
         DB::partialMock()->shouldReceive('selectOne')
             ->once()
-            ->with($secondQuery)
+            ->with($secondQuery, [])
             ->andReturn($secondDatabaseResult);
 
         $this->assertSame($firstDatabaseResult, $this->invokeCachedProc1Result($firstQuery));
         $this->assertSame($secondDatabaseResult, $this->invokeCachedProc1Result($secondQuery));
+    }
+
+    #[Test]
+    public function it_separates_cached_nfo_counts_by_bound_size(): void
+    {
+        DB::statement('CREATE TABLE releases (size INTEGER)');
+        DB::statement('INSERT INTO releases VALUES (100), (200)');
+        $query = 'SELECT COUNT(*) AS processnfo FROM releases WHERE size < ?';
+
+        $this->assertSame(1, $this->invokeCachedProc1Result($query, [200])?->processnfo);
+        $this->assertSame(2, $this->invokeCachedProc1Result($query, [300])?->processnfo);
     }
 
     #[Test]
@@ -72,7 +83,7 @@ final class TmuxMonitorProcessCountCacheTest extends TestCase
 
         DB::partialMock()->shouldReceive('selectOne')
             ->twice()
-            ->with($query)
+            ->with($query, [])
             ->andReturn((object) ['processnfo' => 1], (object) ['processnfo' => 2]);
 
         $this->invokeCachedProc1Result($query);
@@ -119,13 +130,14 @@ final class TmuxMonitorProcessCountCacheTest extends TestCase
         return $monitor;
     }
 
-    private function invokeCachedProc1Result(string $query): ?object
+    /** @param list<int> $bindings */
+    private function invokeCachedProc1Result(string $query, array $bindings = []): ?object
     {
         $reflection = new ReflectionClass(TmuxMonitorService::class);
         /** @var TmuxMonitorService $monitor */
         $monitor = $reflection->newInstanceWithoutConstructor();
         $method = new ReflectionMethod(TmuxMonitorService::class, 'getCachedProc1Result');
 
-        return $method->invoke($monitor, $query);
+        return $method->invoke($monitor, $query, $bindings);
     }
 }

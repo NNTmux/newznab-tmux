@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\SearchController;
 use App\Services\Api\ApiReleaseRowCache;
+use App\Services\Api\V2\ApiReleaseFilters;
 use App\Services\Releases\ReleaseBrowseService;
 use App\Services\Releases\ReleaseSearchService;
 use App\Services\Search\DTO\ReleaseSearchQuery;
@@ -85,6 +86,46 @@ final class PartialReleaseSearchTest extends TestCase
         self::assertSame(4, (int) $rows[0]->_totalrows);
     }
 
+    public function test_release_bounds_use_the_same_instant_and_keep_the_clock_out_of_the_page_key(): void
+    {
+        $this->freezeTime();
+        $reference = now()->toImmutable();
+        $filters = new ApiReleaseFilters(2, 4294967296, []);
+        $this->travel(5)->seconds();
+
+        self::assertSame(['', []], (new ApiReleaseFilters(0, 0, []))->sqlPredicate(-1));
+        self::assertSame(['r.size <= ?', [4294967296]], (new ApiReleaseFilters(0, 4294967296, []))->sqlPredicate(0));
+        self::assertSame([
+            'r.size <= ? AND r.postdate <= ? AND r.postdate >= ?',
+            [4294967296, $reference->subSeconds(172800)->toDateTimeString(), $reference->subSeconds(259200)->toDateTimeString()],
+        ], $filters->sqlPredicate(3));
+        self::assertSame($reference->timestamp - 172800, $filters->indexCriteria()['max_date']);
+        self::assertSame($filters->cacheKey(), (new ApiReleaseFilters(2, 4294967296, []))->cacheKey());
+    }
+
+    public function test_sql_fallback_binds_the_name_subquery_before_inclusive_size_and_age_bounds(): void
+    {
+        $this->unavailableSearch();
+        $this->freezeTime();
+        $cutoff = now()->subSeconds(172800)->toDateTimeString();
+        DB::table('releases')->insert([
+            $this->release(42, "O'Brien.Show.1080p", ['postdate' => $cutoff, 'size' => 4294967296]),
+            $this->release(43, "O'Brien.Show.720p", ['postdate' => $cutoff, 'size' => 150]),
+            $this->release(44, "O'Brien.Show.480p", ['postdate' => $cutoff, 'size' => 149]),
+        ]);
+
+        DB::enableQueryLog();
+        $rows = (new ReleaseSearchService)->apiSearch("O'Brien.Sh*", -1, limit: 1, maxAge: 2, minSize: 150, filters: new ApiReleaseFilters(2, 4294967296, []));
+        self::assertSame([43], $rows->pluck('id')->all());
+        self::assertSame(2, (int) $rows[0]->_totalrows);
+
+        $queries = array_values(array_filter(DB::getQueryLog(), static fn (array $query): bool => str_contains($query['query'], 'REGEXP ?')));
+        self::assertCount(2, $queries);
+        self::assertSame($queries[0]['bindings'], $queries[1]['bindings']);
+        self::assertSame([150, 4294967296, $cutoff, $cutoff], array_slice($queries[0]['bindings'], -4));
+        self::assertStringNotContainsString('4294967296', $queries[0]['query']);
+    }
+
     public function test_acronis_search_matches_the_name_and_embedded_terms(): void
     {
         $this->unavailableSearch();
@@ -124,6 +165,8 @@ final class PartialReleaseSearchTest extends TestCase
         $performMySQLSearch = new \ReflectionMethod(ReleaseSearchService::class, 'performMySQLSearch');
 
         self::assertSame([30], $performMySQLSearch->invoke(new ReleaseSearchService, ['filename' => 'a1b2c3d4e5f6g7h8.part01.rar'], 50));
+        self::assertSame([30], $performMySQLSearch->invoke(new ReleaseSearchService, ['filename' => 'a1b2c3d4e5f6g7h8.part01.rar'], 50, new ApiReleaseFilters(0, 30000, [])));
+        self::assertSame([], $performMySQLSearch->invoke(new ReleaseSearchService, ['filename' => 'a1b2c3d4e5f6g7h8.part01.rar'], 50, new ApiReleaseFilters(0, 29999, [])));
         self::assertSame([], $performMySQLSearch->invoke(new ReleaseSearchService, ['filename' => 'missing.part01.rar'], 50));
     }
 

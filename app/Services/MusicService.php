@@ -12,6 +12,7 @@ use App\Models\Genre;
 use App\Models\MusicInfo;
 use App\Models\Release;
 use App\Services\Configuration\ConfigurationProvider;
+use App\Services\Releases\ReleaseQueryConditions;
 use App\Support\MetadataSearchLookup;
 use Illuminate\Support\Facades\DB;
 
@@ -136,14 +137,13 @@ class MusicService
             }
         }
 
-        $browseby = $this->getBrowseBy($useIndexForArtistTitle);
-        $musicInClause = '';
+        $filters = $this->getBrowseBy($useIndexForArtistTitle);
         if (is_array($musicIdsFromSearch) && $musicIdsFromSearch !== []) {
-            $musicInClause = ' AND m.id IN ('.implode(',', array_map('intval', $musicIdsFromSearch)).')';
+            $filters->add('m.id IN ('.implode(',', array_map('intval', $musicIdsFromSearch)).')');
         }
 
         return CoverCatalogQuery::page(
-            MusicInfo::class, $browseby.$musicInClause, $this->getMusicOrder($orderBy),
+            MusicInfo::class, $filters, $this->getMusicOrder($orderBy),
             $cat, $excludedCats, max(0, $start), $num,
         );
     }
@@ -204,24 +204,24 @@ class MusicService
     /**
      * Build browse by SQL clause.
      */
-    public function getBrowseBy(bool $skipArtistTitleLike = false): string
+    public function getBrowseBy(bool $skipArtistTitleLike = false): ReleaseQueryConditions
     {
-        $browseby = ' ';
+        $filters = new ReleaseQueryConditions;
         foreach ($this->getBrowseByOptions() as $bbk => $bbv) {
             if ($skipArtistTitleLike && ($bbk === 'artist' || $bbk === 'title')) {
                 continue;
             }
-            if (! empty($_REQUEST[$bbk]) && \is_scalar($_REQUEST[$bbk])) {
+            if (! empty($_REQUEST[$bbk]) && is_scalar($_REQUEST[$bbk])) {
                 $bbs = stripslashes((string) $_REQUEST[$bbk]);
                 if (stripos($bbv, 'id') !== false) {
-                    $browseby .= ' AND m.'.$bbv.' = '.(int) $bbs;
+                    $filters->add("m.$bbv = ?", (int) $bbs);
                 } else {
-                    $browseby .= ' AND m.'.$bbv.' '.'LIKE '.escapeString('%'.$bbs.'%');
+                    $filters->add("m.$bbv LIKE ?", '%'.$bbs.'%');
                 }
             }
         }
 
-        return $browseby;
+        return $filters;
     }
 
     /**

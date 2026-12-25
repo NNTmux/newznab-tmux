@@ -69,10 +69,10 @@ class MovieBrowseService
         }
 
         $order = $this->getMovieOrder($orderBy);
-        $whereAge = $maxAge > 0 ? ' AND r.postdate > NOW() - INTERVAL '.$maxAge.' DAY' : '';
+        $whereAge = $maxAge > 0 ? ' AND r.postdate > NOW() - INTERVAL ? DAY' : '';
         $filters = self::catalogFilters(request());
         $fieldTerms = array_intersect_key($filters, array_flip(['title', 'director', 'actors', 'genre']));
-        $identity = [$filters, $catFilter, $this->showPasswords, $maxAge, config('search.default'), config('search.index_generation')];
+        $identity = [ReleaseBrowseService::getCacheVersion(), $filters, $catFilter, $this->showPasswords, $maxAge, config('search.default'), config('search.index_generation')];
         $pageKey = 'movie_range_v4:'.md5(serialize([$identity, $order, $start, $num, $page]));
 
         // The normal page cache is readable without probing the search driver.
@@ -114,7 +114,7 @@ class MovieBrowseService
             && $num > 0 && $start + $num <= self::RECENT_RELEASE_LIMIT;
 
         return BrowseCache::remember($pageKey, (int) config('nntmux.cache_expiry_medium'),
-            fn () => $this->loadPage($movieWhere, $visibility, $bindings, $order, $start, $num, $tryRecent));
+            fn () => $this->loadPage($movieWhere, $visibility, $bindings, $maxAge, $order, $start, $num, $tryRecent));
     }
 
     /**
@@ -122,12 +122,15 @@ class MovieBrowseService
      * @param  array{string, string}  $order
      * @return Collection<int, MovieInfo>
      */
-    private function loadPage(string $movieWhere, string $visibility, array $bindings, array $order, int $start, int $num, bool $tryRecent): Collection
+    private function loadPage(string $movieWhere, string $visibility, array $bindings, int $maxAge, array $order, int $start, int $num, bool $tryRecent): Collection
     {
         // movieinfo.imdbid is unique. Stop at the first visible release for each movie.
+        if ($maxAge > 0) {
+            $bindings[] = $maxAge;
+        }
         $countSql = "SELECT COUNT(*) FROM movieinfo m WHERE {$movieWhere}
             AND EXISTS (SELECT 1 FROM releases r WHERE r.imdbid = m.imdbid AND {$visibility})";
-        $countKey = 'movie_count_v4:'.md5(serialize([$countSql, $bindings]));
+        $countKey = 'movie_count_v4:'.md5(serialize([ReleaseBrowseService::getCacheVersion(), $countSql, $bindings]));
         $totalCount = (int) BrowseCache::remember($countKey, 30, static fn () => DB::scalar($countSql, $bindings));
         if ($totalCount === 0) {
             return new Collection;
@@ -156,7 +159,14 @@ class MovieBrowseService
                 .' ORDER BY r.postdate DESC, r.id DESC LIMIT 2)';
 
         $releasesSql = implode(' UNION ALL ', array_fill(0, count($movieImdbIds), $unionPart));
-        $releases = DB::select($releasesSql, $movieImdbIds);
+        $releaseBindings = [];
+        foreach ($movieImdbIds as $imdbId) {
+            $releaseBindings[] = $imdbId;
+            if ($maxAge > 0) {
+                $releaseBindings[] = $maxAge;
+            }
+        }
+        $releases = DB::select($releasesSql, $releaseBindings);
 
         // Group by imdbid
         $releasesByMovie = [];

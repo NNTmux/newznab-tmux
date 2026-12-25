@@ -9,6 +9,7 @@ use App\Services\NNTP\NNTPService;
 use App\Services\Nzb\NzbContentsService;
 use App\Services\Nzb\NzbParserService;
 use App\Services\Nzb\NzbService;
+use App\Services\Tmux\Tmux;
 use DariusIII\NetNntp\Error as NntpError;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -74,7 +75,14 @@ final class NfoServiceCandidateQueryTest extends TestCase
         $query = (new ReflectionMethod(NfoService::class, 'buildNfoProcessingQuery'))->invoke(new NfoService, '', 'a');
 
         $this->assertSame([1], $query->pluck('id')->map(intval(...))->all());
-        $this->assertStringContainsString('AND r.nzbstatus = 1 AND', NfoService::NfoQueryString());
+        [$predicate, $bindings] = NfoService::processingPredicate();
+        $this->assertSame([1], DB::table('releases as r')->whereRaw($predicate, $bindings)->pluck('id')->all());
+        $this->assertSame([NzbService::NZB_ADDED, self::DEFAULT_FLOOR, NfoService::NFO_UNPROC], array_slice($bindings, 0, 3));
+
+        $monitorBindings = [];
+        $monitorSql = app(Tmux::class)->proc_query(1, '', bindings: $monitorBindings);
+        $this->assertStringContainsString("SUM(IF($predicate,1,0)) AS processnfo", $monitorSql);
+        $this->assertSame($bindings, $monitorBindings);
     }
 
     #[Test]

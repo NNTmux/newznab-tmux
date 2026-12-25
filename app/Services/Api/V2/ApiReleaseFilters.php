@@ -6,17 +6,30 @@ namespace App\Services\Api\V2;
 
 use App\Enums\SecondarySearchIndex;
 use App\Facades\Search;
+use App\Models\Release;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 final readonly class ApiReleaseFilters
 {
+    private CarbonImmutable $reference;
+
     /** @param array<string,string> $metadata */
     public function __construct(
         public int $minAge,
         public int $maxSize,
         public array $metadata,
-    ) {}
+    ) {
+        $this->reference = now()->toImmutable();
+    }
+
+    /** @return array{minAge: int, maxSize: int, metadata: array<string, string>} */
+    public function cacheKey(): array
+    {
+        return ['minAge' => $this->minAge, 'maxSize' => $this->maxSize, 'metadata' => $this->metadata];
+    }
 
     public static function fromRequest(Request $request, string $endpoint): self
     {
@@ -39,21 +52,45 @@ final readonly class ApiReleaseFilters
     /** @return array<string,int> */
     public function indexCriteria(): array
     {
-        return ['max_size' => $this->maxSize, 'max_date' => $this->minAge > 0 ? max(1, now()->subSeconds($this->minAge * 86400)->timestamp) : 0];
+        return ['max_size' => $this->maxSize, 'max_date' => $this->minAge > 0 ? max(1, $this->reference->subSeconds($this->minAge * 86400)->timestamp) : 0];
     }
 
-    /** Additional constraints for the existing SQL paths, which alias releases as r. */
-    public function sql(int $maxAge): string
+    /** @return array{string, list<int|string>} */
+    public function sqlPredicate(int $maxAge): array
     {
-        $sql = $this->maxSize > 0 ? ' AND r.size <= '.$this->maxSize : '';
-        if ($this->minAge > 0) {
-            $sql .= " AND r.postdate <= '".now()->subSeconds($this->minAge * 86400)->toDateTimeString()."'";
-        }
-        if ($maxAge > 0) {
-            $sql .= " AND r.postdate >= '".now()->subSeconds($maxAge * 86400)->toDateTimeString()."'";
+        $predicates = [];
+        $bindings = [];
+        foreach ($this->bounds($maxAge) as [$column, $operator, $value]) {
+            $predicates[] = "r.$column $operator ?";
+            $bindings[] = $value;
         }
 
-        return $sql;
+        return [implode(' AND ', $predicates), $bindings];
+    }
+
+    /** @param Builder<Release> $query */
+    public function applyTo(Builder $query, int $maxAge): void
+    {
+        foreach ($this->bounds($maxAge) as [$column, $operator, $value]) {
+            $query->where($column, $operator, $value);
+        }
+    }
+
+    /** @return list<array{string, string, int|string}> */
+    private function bounds(int $maxAge): array
+    {
+        $bounds = [];
+        if ($this->maxSize > 0) {
+            $bounds[] = ['size', '<=', $this->maxSize];
+        }
+        if ($this->minAge > 0) {
+            $bounds[] = ['postdate', '<=', $this->reference->subSeconds($this->minAge * 86400)->toDateTimeString()];
+        }
+        if ($maxAge > 0) {
+            $bounds[] = ['postdate', '>=', $this->reference->subSeconds($maxAge * 86400)->toDateTimeString()];
+        }
+
+        return $bounds;
     }
 
     /** @return list<int> */

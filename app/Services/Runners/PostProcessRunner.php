@@ -382,10 +382,10 @@ class PostProcessRunner extends BaseRunner
             return;
         }
 
-        $nfoQuery = NfoService::NfoQueryString();
+        [$nfoQuery, $bindings] = NfoService::processingPredicate();
 
-        $checkSql = 'SELECT r.id FROM releases r WHERE 1=1 '.$nfoQuery.' LIMIT 1';
-        if (count(DB::select($checkSql)) === 0) {
+        $checkSql = 'SELECT r.id FROM releases r WHERE '.$nfoQuery.' LIMIT 1';
+        if (count(DB::select($checkSql, $bindings)) === 0) {
             $this->headerNone();
 
             return;
@@ -395,9 +395,9 @@ class PostProcessRunner extends BaseRunner
         $sql = '
             SELECT DISTINCT '.$bucketExpr.' AS id
             FROM releases r
-            WHERE 1=1 '.$nfoQuery.'
+            WHERE '.$nfoQuery.'
             LIMIT 16';
-        $queue = DB::select($sql);
+        $queue = DB::select($sql, $bindings);
 
         $maxProcesses = (int) app(ConfigurationProvider::class)->postProcessing()->nfoThreads;
         $this->runPostProcess($queue, $maxProcesses, 'nfo', 'nfo postprocessing');

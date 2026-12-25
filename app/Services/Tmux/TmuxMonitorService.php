@@ -250,8 +250,9 @@ class TmuxMonitorService
         try {
             $dbName = (string) config('nntmux.db_name');
 
-            $proc1Query = $this->tmux->proc_query(1, $dbName, '');
-            $proc1Result = $this->getCachedProc1Result($proc1Query);
+            $bindings = [];
+            $proc1Query = $this->tmux->proc_query(1, $dbName, bindings: $bindings);
+            $proc1Result = $this->getCachedProc1Result($proc1Query, $bindings);
 
             if ($proc1Result) {
                 foreach ((array) $proc1Result as $key => $value) {
@@ -290,12 +291,13 @@ class TmuxMonitorService
         }
     }
 
-    protected function getCachedProc1Result(string $query): ?object
+    /** @param list<int> $bindings */
+    protected function getCachedProc1Result(string $query, array $bindings = []): ?object
     {
         return Cache::remember(
-            'tmux:proc1:'.md5($query),
+            'tmux:proc1:'.md5(serialize([$query, $bindings])),
             max(1, (int) config('tmux.monitor.proc1_cache_ttl', 300)),
-            static fn (): ?object => DB::selectOne($query),
+            static fn (): ?object => DB::selectOne($query, $bindings),
         );
     }
 

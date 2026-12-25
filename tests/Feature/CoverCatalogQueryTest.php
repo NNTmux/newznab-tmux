@@ -104,6 +104,14 @@ final class CoverCatalogQueryTest extends TestCase
         }
         if ($table === 'gamesinfo') {
             $this->assertSame(2024, (int) $first->year);
+            DB::table('gamesinfo')->where('id', 1)->update(['title' => "Alpha's Game"]);
+            DB::flushQueryLog();
+            $_REQUEST = ['title' => "Alpha's"];
+            $this->assertSame(1, $page(0)->first()->id);
+            $this->assertSame(["%Alpha's%"], DB::getQueryLog()[0]['bindings']);
+            $this->assertSame([], DB::getQueryLog()[1]['bindings']);
+            $_REQUEST = ['title' => 'Bet%'];
+            $this->assertSame(2, $page(0)->first()->id);
         }
     }
 }
