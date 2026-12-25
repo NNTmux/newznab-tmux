@@ -12,6 +12,8 @@ use App\Models\MovieInfo;
 use App\Models\MusicInfo;
 use App\Models\SteamApp;
 use App\Models\Video;
+use App\Services\Categorization\SecondaryCategories;
+use App\Services\Releases\ReleaseCategoryFilter;
 use App\Services\Search\Contracts\SearchDriverInterface;
 use App\Services\Search\DTO\NameFixingSearchQuery;
 use App\Services\Search\DTO\NameFixingSearchResult;
@@ -1522,6 +1524,7 @@ class ElasticSearchDriver implements SearchDriverInterface
                 'plainsearchname' => $searchNameDotless,
                 'fromname' => (string) ($release['fromname'] ?? ''),
                 'categories_id' => (int) ($release['categories_id'] ?? 0),
+                'secondary_category_ids' => SecondaryCategories::ids($release['secondary_category_ids'] ?? []),
                 'filename' => (string) ($release['filename'] ?? ''),
             ];
 
@@ -2859,6 +2862,23 @@ class ElasticSearchDriver implements SearchDriverInterface
     }
 
     /**
+     * @param  array<array-key,mixed>  $categories
+     * @return array<string,mixed>
+     */
+    private static function categoryFilter(array $categories, bool $primaryOnly = false): array
+    {
+        $ids = array_values(array_map('intval', $categories));
+        $primary = ['terms' => ['categories_id' => $ids]];
+        if ($primaryOnly || ! ReleaseCategoryFilter::needsSecondary($ids)) {
+            return $primary;
+        }
+
+        return ['bool' => ['should' => [
+            $primary, ['terms' => ['secondary_category_ids' => $ids]],
+        ], 'minimum_should_match' => 1]];
+    }
+
+    /**
      * Search releases by category ID using the search index.
      * This provides a fast way to get release IDs for a specific category without hitting the database.
      *
@@ -2890,11 +2910,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             $searchParams = [
                 'index' => $this->getReleasesIndex(),
                 'body' => [
-                    'query' => [
-                        'terms' => [
-                            'categories_id' => array_map('intval', $validCategoryIds),
-                        ],
-                    ],
+                    'query' => self::categoryFilter($validCategoryIds),
                     'size' => min($limit, self::MAX_RESULTS),
                     '_source' => false,
                 ],
@@ -2971,11 +2987,7 @@ class ElasticSearchDriver implements SearchDriverInterface
 
             // Add category filter if provided
             if (! empty($validCategoryIds)) {
-                $query['bool']['filter'] = [
-                    'terms' => [
-                        'categories_id' => array_map('intval', $validCategoryIds),
-                    ],
-                ];
+                $query['bool']['filter'] = self::categoryFilter($validCategoryIds);
             }
 
             $searchParams = [
@@ -3282,14 +3294,14 @@ class ElasticSearchDriver implements SearchDriverInterface
         if (is_array($categoryIds) && $categoryIds !== []) {
             $valid = array_values(array_filter($categoryIds, static fn ($id): bool => (int) $id > 0));
             if ($valid !== []) {
-                $filter[] = ['terms' => ['categories_id' => array_map(static fn ($id): int => (int) $id, $valid)]];
+                $filter[] = self::categoryFilter($valid, (bool) ($criteria['primary_category_only'] ?? false));
             }
         }
 
         $excluded = $criteria['excluded_category_ids'] ?? [];
         if ($excluded !== []) {
             $filter[] = ['bool' => ['must_not' => [
-                ['terms' => ['categories_id' => array_map(static fn ($id): int => (int) $id, $excluded)]],
+                self::categoryFilter($excluded),
             ]]];
         }
 

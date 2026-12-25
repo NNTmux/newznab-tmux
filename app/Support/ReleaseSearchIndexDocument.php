@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Services\Categorization\SecondaryCategories;
+
 /**
  * Normalizes release rows into search index document fields (Manticore + Elasticsearch).
  */
@@ -18,7 +20,7 @@ final class ReleaseSearchIndexDocument
     ];
 
     // Manticore always supplies the document ID separately from _source.
-    public const API_FIELDS = [...self::API_TEXT, ...self::API_NUMBERS, 'postdate_ts', 'adddate_ts', 'firstaired_ts'];
+    public const API_FIELDS = [...self::API_TEXT, ...self::API_NUMBERS, 'secondary_category_ids', 'postdate_ts', 'adddate_ts', 'firstaired_ts'];
 
     /** @param array<string, mixed> $document */
     public static function toApiRow(array $document): \stdClass
@@ -33,6 +35,7 @@ final class ReleaseSearchIndexDocument
         foreach (['postdate', 'adddate', 'firstaired'] as $field) {
             $row[$field] = self::unixToDatetime(self::datetimeToUnix($document[$field] ?? $document[$field.'_ts'] ?? null));
         }
+        $row['secondary_category_ids'] = SecondaryCategories::ids($document['secondary_category_ids'] ?? []);
         $row['title'] = $row['episode_title'];
         unset($row['episode_title']);
 
@@ -49,7 +52,7 @@ final class ReleaseSearchIndexDocument
     {
         return [
             'id', 'guid', 'name', 'searchname', 'plainsearchname', 'fromname', 'filename',
-            'categories_id', 'category_name', 'parent_category', 'sub_category',
+            'categories_id', 'secondary_category_ids', 'category_name', 'parent_category', 'sub_category',
             'groups_id', 'group_name', 'imdbid', 'tmdbid', 'traktid', 'tvdb', 'tvmaze',
             'tvrage', 'trakt', 'imdb', 'tmdb', 'videos_id', 'tv_episodes_id', 'movieinfo_id', 'anidbid',
             'parentid', 'episode_title', 'series', 'episode', 'firstaired_ts',
@@ -101,6 +104,7 @@ final class ReleaseSearchIndexDocument
             'plainsearchname' => self::text($row['plainsearchname'] ?? self::plainSearchName($row['searchname'] ?? '')),
             'fromname' => self::text($row['fromname'] ?? ''),
             'categories_id' => (int) ($row['categories_id'] ?? 0),
+            'secondary_category_ids' => SecondaryCategories::ids($row['secondary_category_ids'] ?? []),
             'category_name' => self::text($row['category_name'] ?? ''),
             'parent_category' => self::text($row['parent_category'] ?? ''),
             'sub_category' => self::text($row['sub_category'] ?? ''),

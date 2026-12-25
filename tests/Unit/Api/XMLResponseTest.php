@@ -44,7 +44,7 @@ final class XMLResponseTest extends TestCase
         self::assertStringContainsString('Single Release', $xml);
     }
 
-    public function test_newznab_xml_lists_parent_before_subcategory_for_each_item(): void
+    public function test_newznab_xml_groups_parent_and_release_categories_before_size_for_each_item(): void
     {
         $rows = [
             $this->release(['categories_id' => Category::MOVIE_SD]),
@@ -52,6 +52,7 @@ final class XMLResponseTest extends TestCase
             $this->release(['categories_id' => Category::TV_ROOT, 'parentid' => Category::TV_ROOT]),
             $this->release(['categories_id' => Category::OTHER_MISC, 'parentid' => 0]),
             $this->release(['categories_id' => 100124]),
+            $this->release(['categories_id' => 2040, 'secondary_category_ids' => '2050,2060']),
         ];
 
         foreach (['0', '1'] as $extended) {
@@ -66,9 +67,17 @@ final class XMLResponseTest extends TestCase
                 $values = $item->xpath('newznab:attr[@name="category"]/@value');
                 self::assertIsArray($values);
                 $categories[] = array_map('strval', $values);
+
+                $names = $item->xpath('newznab:attr/@name');
+                self::assertIsArray($names);
+                self::assertSame(
+                    [...array_fill(0, count($values), 'category'), 'size'],
+                    array_map('strval', array_slice($names, 0, count($values) + 1))
+                );
             }
 
-            self::assertSame([['2000', '2030'], ['5000', '100123'], ['5000'], ['1', '10'], ['100124']], $categories);
+            self::assertSame([['2000', '2030'], ['5000', '100123'], ['5000'], ['1', '10'], ['100124'], ['2000', '2040', '2050', '2060']], $categories);
+            self::assertSame([2040, 2050, 2060], $response->returnArray()['item'][5]['category_ids']);
             self::assertSame(Category::MOVIE_SD, $response->returnArray()['item'][0]['attr']['category']);
         }
     }

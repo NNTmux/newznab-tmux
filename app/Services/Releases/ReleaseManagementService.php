@@ -6,6 +6,7 @@ namespace App\Services\Releases;
 
 use App\Facades\Search;
 use App\Models\Release;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Nzb\NzbService;
 use App\Services\ReleaseImageService;
 use App\Support\ReleaseSearchIndexSync;
@@ -154,7 +155,7 @@ class ReleaseManagementService
         }
 
         $update = [
-            'categories_id' => $category === -1 ? 'categories_id' : $category,
+            ...((int) $category === -1 ? [] : ['categories_id' => $category]),
             'grabs' => $grabs,
             'videos_id' => $videoId,
             'tv_episodes_id' => $episodeId,
@@ -163,7 +164,8 @@ class ReleaseManagementService
         ];
 
         $releaseIds = Release::query()->whereIn('guid', $guids)->pluck('id');
-        $updated = Release::query()->whereIn('guid', $guids)->update($update);
+        $query = Release::query()->whereKey($releaseIds->all());
+        $updated = isset($update['categories_id']) ? SecondaryCategories::update($query, $update) : $query->update($update);
         ReleaseSearchIndexSync::forIds($releaseIds);
 
         return $updated;
@@ -186,12 +188,10 @@ class ReleaseManagementService
                 ->whereIn('guid', $guids)
                 ->pluck('id');
 
-            $updated = Release::query()
-                ->whereIn('guid', $guids)
-                ->update(['categories_id' => $categoryId, 'iscategorized' => 1]);
+            $updated = SecondaryCategories::update(Release::query()->whereKey($releaseIds->all()), ['categories_id' => $categoryId, 'iscategorized' => 1]);
 
             if ($updated > 0) {
-                $this->syncReleasesToSearchIndex($releaseIds);
+                DB::afterCommit(fn () => $this->syncReleasesToSearchIndex($releaseIds));
                 Release::clearAdminReleasesRangeCache();
             }
         });

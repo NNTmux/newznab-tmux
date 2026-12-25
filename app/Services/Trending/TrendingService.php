@@ -7,6 +7,7 @@ namespace App\Services\Trending;
 use App\Enums\TrendingMediaType;
 use App\Enums\TrendingRange;
 use App\Services\Releases\ReleaseBrowseService;
+use App\Services\Releases\ReleaseCategoryFilter;
 use App\Services\Trending\DTO\TrendingTitle;
 use App\Services\TvProcessing\Providers\BaseVideoProvider;
 use Illuminate\Database\Query\Builder;
@@ -129,7 +130,7 @@ class TrendingService
                 ->whereRaw('r.passwordstatus '.$passwordClause);
 
             if ($excluded !== []) {
-                $releases->whereNotIn('r.categories_id', $excluded);
+                $releases->whereRaw(ReleaseCategoryFilter::sql($excluded, true));
             }
 
             if ($type === TrendingMediaType::Movie) {

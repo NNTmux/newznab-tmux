@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Models\MovieInfo;
 use App\Services\Releases\BrowseCache;
 use App\Services\Releases\ReleaseBrowseService;
+use App\Services\Releases\ReleaseCategoryFilter;
 use App\Support\MovieReleaseFilters;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
@@ -44,8 +45,7 @@ class MovieBrowseService
         $page = max(1, $page);
         $start = max(0, $start);
 
-        // Build effective category filter: merge inclusion and exclusion into a single IN clause
-        // to avoid redundant IN + NOT IN predicates and help the optimizer
+        // A hidden secondary category must veto even an explicitly selected primary.
         $catArray = [];
         if ($cat !== [] && $cat[0] !== -1) {
             $catArray = (array) (Category::getCategorySearch($cat, null, true) ?? []);
@@ -62,10 +62,11 @@ class MovieBrowseService
                 return collect();
             }
             sort($allowed);
-            $catFilter = ' AND r.categories_id IN ('.implode(',', $allowed).')';
-        } elseif ($excluded !== []) {
+            $catFilter = ' AND '.ReleaseCategoryFilter::sql($allowed);
+        }
+        if ($excluded !== []) {
             sort($excluded);
-            $catFilter = ' AND r.categories_id NOT IN ('.implode(',', $excluded).')';
+            $catFilter .= ' AND '.ReleaseCategoryFilter::sql($excluded, true);
         }
 
         $order = $this->getMovieOrder($orderBy);
@@ -202,7 +203,7 @@ class MovieBrowseService
             FROM (
                 SELECT m.imdbid, MAX(r.postdate) AS latest_postdate
                 FROM (
-                    SELECT imdbid, categories_id, passwordstatus, postdate
+                    SELECT id, imdbid, categories_id, passwordstatus, postdate
                     FROM releases ORDER BY postdate DESC LIMIT {$limit}
                 ) r
                 INNER JOIN movieinfo m ON m.imdbid = r.imdbid
@@ -283,7 +284,7 @@ class MovieBrowseService
             ->leftJoin('video_data as re', 're.releases_id', '=', 'r.id')
             ->where('r.imdbid', $imdbid)
             ->whereRaw("r.passwordstatus {$this->showPasswords}")
-            ->whereNotIn('r.categories_id', array_map('intval', $excludedCats));
+            ->whereRaw(ReleaseCategoryFilter::sql($excludedCats, true));
         $filters->apply($query);
 
         return $query->paginate(max(1, (int) config('nntmux.items_per_page')), [

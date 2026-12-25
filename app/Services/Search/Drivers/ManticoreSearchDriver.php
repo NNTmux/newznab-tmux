@@ -13,6 +13,7 @@ use App\Models\MusicInfo;
 use App\Models\Release;
 use App\Models\SteamApp;
 use App\Models\Video;
+use App\Services\Releases\ReleaseCategoryFilter;
 use App\Services\Search\Contracts\SearchDriverInterface;
 use App\Services\Search\DTO\NameFixingSearchQuery;
 use App\Services\Search\DTO\NameFixingSearchResult;
@@ -32,6 +33,8 @@ use Illuminate\Support\Facades\Log;
 use Manticoresearch\Client;
 use Manticoresearch\Exceptions\ResponseException;
 use Manticoresearch\Exceptions\RuntimeException;
+use Manticoresearch\Query\BoolQuery;
+use Manticoresearch\Query\In;
 use Manticoresearch\Search;
 
 /**
@@ -2729,6 +2732,21 @@ class ManticoreSearchDriver implements SearchDriverInterface
         return $resultIds;
     }
 
+    /** @param array<array-key,mixed> $categories */
+    private static function filterCategories(Search $query, array $categories, bool $primaryOnly = false): void
+    {
+        $ids = array_values(array_map('intval', $categories));
+        if ($primaryOnly || ! ReleaseCategoryFilter::needsSecondary($ids)) {
+            $query->filter('categories_id', 'in', $ids);
+
+            return;
+        }
+
+        $query->filter((new BoolQuery)
+            ->should(new In('categories_id', $ids))
+            ->should(new In('secondary_category_ids', $ids)));
+    }
+
     /**
      * Search releases by category ID using the search index.
      * This provides a fast way to get release IDs for a specific category without hitting the database.
@@ -2760,12 +2778,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                 ->setTable($this->getReleasesIndex())
                 ->limit(min($limit, 10000));
 
-            // Use IN filter for multiple category IDs
-            if (count($validCategoryIds) === 1) {
-                $query->filter('categories_id', '=', (int) $validCategoryIds[0]); // @phpstan-ignore offsetAccess.notFound
-            } else {
-                $query->filter('categories_id', 'in', array_map('intval', $validCategoryIds));
-            }
+            self::filterCategories($query, $validCategoryIds);
 
             $results = $query->get();
 
@@ -2831,11 +2844,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
             // Add category filter if provided
             if (! empty($validCategoryIds)) {
-                if (count($validCategoryIds) === 1) {
-                    $query->filter('categories_id', '=', (int) $validCategoryIds[0]); // @phpstan-ignore offsetAccess.notFound
-                } else {
-                    $query->filter('categories_id', 'in', array_map('intval', $validCategoryIds));
-                }
+                self::filterCategories($query, $validCategoryIds);
             }
 
             $results = $query->get();
@@ -3076,16 +3085,18 @@ class ManticoreSearchDriver implements SearchDriverInterface
         $categoryIds = $criteria['category_ids'] ?? null;
         if (is_array($categoryIds) && $categoryIds !== []) {
             $valid = array_values(array_filter($categoryIds, static fn ($id): bool => (int) $id > 0));
-            if (count($valid) === 1) {
-                $query->filter('categories_id', '=', (int) $valid[0]);
-            } elseif (count($valid) > 1) {
-                $query->filter('categories_id', 'in', array_map(static fn ($id): int => (int) $id, $valid));
+            if ($valid !== []) {
+                self::filterCategories($query, $valid, (bool) ($criteria['primary_category_only'] ?? false));
             }
         }
 
         $excluded = $criteria['excluded_category_ids'] ?? [];
         if ($excluded !== []) {
-            $query->notFilter('categories_id', 'in', array_map(static fn ($id): int => (int) $id, $excluded));
+            $ids = array_values(array_map('intval', $excluded));
+            $query->notFilter('categories_id', 'in', $ids);
+            if (ReleaseCategoryFilter::needsSecondary($ids)) {
+                $query->notFilter('secondary_category_ids', 'in', $ids);
+            }
         }
 
         $minSize = (int) ($criteria['min_size'] ?? 0);

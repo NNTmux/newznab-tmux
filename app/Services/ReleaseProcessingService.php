@@ -15,6 +15,7 @@ use App\Services\Binaries\CollectionCompletion;
 use App\Services\Binaries\Obfuscated\ObfuscatedUploadAssembler;
 use App\Services\Binaries\Obfuscated\ObfuscatedUploadConfig;
 use App\Services\Categorization\CategorizationService;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\Configuration\ProcessingRuntimeStateRepository;
 use App\Services\NNTP\NNTPService;
@@ -295,17 +296,11 @@ final class ReleaseProcessingService
      */
     public function resetCategorize(string $where = ''): void
     {
-        if ($where !== '') {
-            DB::update(
-                'UPDATE releases SET categories_id = ?, iscategorized = 0 '.$where,
-                [Category::OTHER_MISC]
-            );
-        } else {
-            Release::query()->update([
-                'categories_id' => Category::OTHER_MISC,
-                'iscategorized' => 0,
-            ]);
-        }
+        DB::transaction(function () use ($where): void {
+            DB::update('UPDATE releases SET categories_id = ?, iscategorized = 0 '.$where, [Category::OTHER_MISC]);
+            DB::table('release_categories')->whereIn('releases_id', DB::table('releases')
+                ->select('id')->where('categories_id', Category::OTHER_MISC))->delete();
+        });
 
         ReleaseSearchIndexSync::reindexMatchingWhere($where);
     }
@@ -345,12 +340,10 @@ final class ReleaseProcessingService
                     sourceName: (string) ($release->name ?? ''),
                 );
 
-                Release::query()
-                    ->where('id', $release->id)
-                    ->update([
-                        'categories_id' => $categoryResult['categories_id'],
-                        'iscategorized' => 1,
-                    ]);
+                SecondaryCategories::update(Release::query()->whereKey($release->id), [
+                    'categories_id' => $categoryResult['categories_id'],
+                    'iscategorized' => 1,
+                ]);
 
                 ReleaseSearchIndexSync::forIds([(int) $release->id]);
 

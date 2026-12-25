@@ -282,6 +282,7 @@ class XML_Response
      *     comments: string,
      *     pubDate: string,
      *     category: mixed,
+     *     category_ids?: list<int>,
      *     description: mixed,
      *     enclosure?: array{url: string, length: mixed, type: string},
      *     attr: array<string, mixed>
@@ -597,6 +598,12 @@ class XML_Response
             if ($this->namespace === 'newznab') {
                 $this->writeParentCategory((int) $payload['attr']['category']);
             }
+            if (isset($payload['category_ids'])) {
+                foreach ($payload['category_ids'] as $categoryId) {
+                    $this->writeZedAttr('category', $categoryId);
+                }
+                unset($payload['attr']['category']);
+            }
             $this->setZedAttributes($payload['attr']);
             $this->xml->endElement();
         }
@@ -630,6 +637,7 @@ class XML_Response
      *     comments: string,
      *     pubDate: string,
      *     category: mixed,
+     *     category_ids?: list<int>,
      *     description: mixed,
      *     enclosure?: array{url: string, length: mixed, type: string},
      *     attr: array<string, mixed>

@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\Category;
 use App\Models\Release;
 use App\Services\Releases\ReleaseBrowseService;
+use App\Services\Releases\ReleaseCategoryFilter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
@@ -22,11 +23,12 @@ class SeriesReleaseService
 
     /**
      * @param  array<int, int>  $categories
+     * @param  array<int, int|string>  $excluded
      * @return array<int, int>
      */
-    public function seasonCounts(int $videoId, array $categories): array
+    public function seasonCounts(int $videoId, array $categories, array $excluded = []): array
     {
-        $counts = $this->baseReleaseQuery($videoId, $categories)
+        $counts = $this->baseReleaseQuery($videoId, $categories, $excluded)
             ->join('tv_episodes as tve', 'r.tv_episodes_id', '=', 'tve.id')
             ->where('tve.videos_id', $videoId)
             ->selectRaw('tve.series as season, COUNT(*) as release_count')
@@ -36,7 +38,7 @@ class SeriesReleaseService
             ->mapWithKeys(static fn ($count, $season): array => [(int) $season => (int) $count])
             ->all();
 
-        foreach ($this->fallbackSeasonCounts($videoId, $categories) as $season => $count) {
+        foreach ($this->fallbackSeasonCounts($videoId, $categories, $excluded) as $season => $count) {
             $counts[$season] = ($counts[$season] ?? 0) + $count;
         }
 
@@ -47,12 +49,13 @@ class SeriesReleaseService
 
     /**
      * @param  array<int, int>  $categories
+     * @param  array<int, int|string>  $excluded
      * @return array{releases:EloquentCollection<int, Release>, total:int}
      */
-    public function releasesForSeason(int $videoId, int $season, int $offset, int $limit, array $categories): array
+    public function releasesForSeason(int $videoId, int $season, int $offset, int $limit, array $categories, array $excluded = []): array
     {
-        $matchedCount = $this->matchedSeasonCount($videoId, $season, $categories);
-        $fallback = $this->fallbackReleasesForSeason($videoId, $season, $categories);
+        $matchedCount = $this->matchedSeasonCount($videoId, $season, $categories, $excluded);
+        $fallback = $this->fallbackReleasesForSeason($videoId, $season, $categories, $excluded);
         $fallbackCount = $fallback->count();
 
         $matchedLimit = $limit;
@@ -74,7 +77,7 @@ class SeriesReleaseService
         }
 
         $matched = $matchedLimit > 0
-            ? $this->matchedSeasonReleaseQuery($videoId, $season, $categories)
+            ? $this->matchedSeasonReleaseQuery($videoId, $season, $categories, $excluded)
                 ->orderByDesc('r.postdate')
                 ->limit($matchedLimit)
                 ->offset($matchedOffset)
@@ -94,10 +97,11 @@ class SeriesReleaseService
 
     /**
      * @param  array<int, int>  $categories
+     * @param  array<int, int|string>  $excluded
      */
-    private function matchedSeasonCount(int $videoId, int $season, array $categories): int
+    private function matchedSeasonCount(int $videoId, int $season, array $categories, array $excluded): int
     {
-        return $this->baseReleaseQuery($videoId, $categories)
+        return $this->baseReleaseQuery($videoId, $categories, $excluded)
             ->join('tv_episodes as tve', 'r.tv_episodes_id', '=', 'tve.id')
             ->where('tve.videos_id', $videoId)
             ->where('tve.series', $season)
@@ -106,11 +110,12 @@ class SeriesReleaseService
 
     /**
      * @param  array<int, int>  $categories
+     * @param  array<int, int|string>  $excluded
      * @return Builder<Release>
      */
-    private function matchedSeasonReleaseQuery(int $videoId, int $season, array $categories): Builder
+    private function matchedSeasonReleaseQuery(int $videoId, int $season, array $categories, array $excluded): Builder
     {
-        return $this->baseReleaseQuery($videoId, $categories)
+        return $this->baseReleaseQuery($videoId, $categories, $excluded)
             ->join('tv_episodes as tve', 'r.tv_episodes_id', '=', 'tve.id')
             ->where('tve.videos_id', $videoId)
             ->where('tve.series', $season)
@@ -138,9 +143,10 @@ class SeriesReleaseService
 
     /**
      * @param  array<int, int>  $categories
+     * @param  array<int, int|string>  $excluded
      * @return Builder<Release>
      */
-    private function baseReleaseQuery(int $videoId, array $categories): Builder
+    private function baseReleaseQuery(int $videoId, array $categories, array $excluded): Builder
     {
         $query = Release::query()
             ->from('releases as r')
@@ -148,7 +154,10 @@ class SeriesReleaseService
             ->whereRaw('r.passwordstatus '.$this->releaseBrowseService->showPasswords());
 
         if ($categories !== []) {
-            $query->whereIn('r.categories_id', $categories);
+            $query->whereRaw(ReleaseCategoryFilter::sql($categories));
+        }
+        if ($excluded !== []) {
+            $query->whereRaw(ReleaseCategoryFilter::sql($excluded, true));
         }
 
         return $query;
@@ -156,11 +165,12 @@ class SeriesReleaseService
 
     /**
      * @param  array<int, int>  $categories
+     * @param  array<int, int|string>  $excluded
      * @return array<int, int>
      */
-    private function fallbackSeasonCounts(int $videoId, array $categories): array
+    private function fallbackSeasonCounts(int $videoId, array $categories, array $excluded): array
     {
-        return $this->fallbackCandidates($videoId, $categories)
+        return $this->fallbackCandidates($videoId, $categories, $excluded)
             ->groupBy(static fn (Release $release): int => (int) $release->getAttribute('series'))
             ->map(static fn (Collection $releases): int => $releases->count())
             ->all();
@@ -168,12 +178,13 @@ class SeriesReleaseService
 
     /**
      * @param  array<int, int>  $categories
+     * @param  array<int, int|string>  $excluded
      * @return EloquentCollection<int, Release>
      */
-    private function fallbackReleasesForSeason(int $videoId, int $season, array $categories): EloquentCollection
+    private function fallbackReleasesForSeason(int $videoId, int $season, array $categories, array $excluded): EloquentCollection
     {
         return new EloquentCollection(
-            $this->fallbackCandidates($videoId, $categories)
+            $this->fallbackCandidates($videoId, $categories, $excluded)
                 ->filter(static fn (Release $release): bool => (int) $release->getAttribute('series') === $season)
                 ->values()
                 ->all()
@@ -182,11 +193,12 @@ class SeriesReleaseService
 
     /**
      * @param  array<int, int>  $categories
+     * @param  array<int, int|string>  $excluded
      * @return Collection<int, Release>
      */
-    private function fallbackCandidates(int $videoId, array $categories): Collection
+    private function fallbackCandidates(int $videoId, array $categories, array $excluded): Collection
     {
-        $candidates = $this->baseReleaseQuery($videoId, $categories)
+        $candidates = $this->baseReleaseQuery($videoId, $categories, $excluded)
             ->where(static function (Builder $query): void {
                 $query->whereNull('r.tv_episodes_id')
                     ->orWhere('r.tv_episodes_id', '<=', 0);

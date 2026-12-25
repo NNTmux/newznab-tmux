@@ -430,5 +430,6 @@ class ApiPerformanceHelpersTest extends TestCase
             $table->unsignedInteger('consoleinfo_id')->default(0);
             $table->unsignedInteger('groups_id')->nullable();
         });
+        $this->createReleaseCategoriesTable();
     }
 }

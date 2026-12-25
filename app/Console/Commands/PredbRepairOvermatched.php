@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Facades\Search;
 use App\Models\Release;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\NameFixing\PredbMatchGuard;
 use App\Services\NameFixing\ReleaseNameResetPayload;
 use App\Support\PredbSearchDocument;
@@ -96,7 +97,7 @@ class PredbRepairOvermatched extends Command
                             continue;
                         }
 
-                        Release::query()->whereKey($release->id)->update(ReleaseNameResetPayload::for($release));
+                        SecondaryCategories::update(Release::query()->whereKey($release->id), ReleaseNameResetPayload::for($release));
 
                         try {
                             Search::updateRelease($release->id);

@@ -56,6 +56,7 @@ class FixNzbSplitNamesCommandTest extends TestCase
             $table->integer('book_lookup_attempts')->default(0);
             $table->dateTime('book_lookup_retry_at')->nullable();
         });
+        $this->createReleaseCategoriesTable();
 
         Schema::create('release_files', function (Blueprint $table): void {
             $table->integer('releases_id');

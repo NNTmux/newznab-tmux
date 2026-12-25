@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Listeners;
 
 use App\Events\ReleaseNameFixed;
+use App\Models\Release;
 use App\Services\Categorization\CategorizationService;
+use App\Services\Categorization\SecondaryCategories;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -43,12 +45,10 @@ class RecategorizeReleaseAfterNameFix
             return;
         }
 
-        DB::table('releases')
-            ->where('id', $release->id)
-            ->update([
-                'categories_id' => $newCategoryId,
-                'iscategorized' => 1,
-            ]);
+        SecondaryCategories::update(Release::query()->whereKey($release->id)->where('searchname', $event->newName), [
+            'categories_id' => $newCategoryId,
+            'iscategorized' => 1,
+        ]);
 
         if (config('nntmux.categorization.log', false)) {
             Log::info('categorization.rename_recategorized', [

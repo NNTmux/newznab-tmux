@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Facades\Elasticsearch;
 use App\Facades\Search;
 use App\Models\Predb;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Search\Support\ReleaseIndexProjection;
 use App\Support\PredbSearchDocument;
 use App\Support\ReleaseSearchIndexDocument;
@@ -200,6 +201,7 @@ class NntmuxOffsetWorker extends Command
                 return $engine === 'manticore'
                     ? ReleaseSearchIndexDocument::normalize($row)
                     : array_merge($row, [
+                        'secondary_category_ids' => SecondaryCategories::ids($row['secondary_category_ids'] ?? []),
                         'plainsearchname' => str_replace(['.', '-'], ' ', (string) ($item->searchname ?? '')),
                     ]);
             };

@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Models\Release;
 use App\Models\UsenetGroup;
 use App\Services\Api\V2\ApiReleaseFilters;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\Search\Support\SearchFailureTracker;
 use App\Support\ReleaseSearchIndexDocument;
@@ -158,7 +159,7 @@ class ReleaseBrowseService
         // Build SELECT and JOINs based on purpose
         if ($purpose === 'api') {
             // API needs category-specific fields for ApiTransformer
-            $outerSelect = "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.nfostatus, r.group_name,
+            $outerSelect = 'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.nfostatus, r.group_name,
 				c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
 				rn.releases_id AS nfoid,
 				v.tvdb, v.trakt, v.tvrage, v.tvmaze, v.imdb, v.tmdb,
@@ -173,7 +174,7 @@ class ReleaseBrowseService
             $innerSelect = 'SELECT r.id, r.searchname, r.guid, r.postdate, r.groups_id, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.tv_episodes_id, r.haspreview, r.nfostatus, g.name AS group_name, r.movieinfo_id';
         } else {
             // Browse only needs columns used in browse/index.blade.php and search/index.blade.php
-            $outerSelect = "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.jpgstatus, r.nfostatus, r.group_name,
+            $outerSelect = 'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.jpgstatus, r.nfostatus, r.group_name,
 				CONCAT(cp.title, ' > ', c.title) AS category_name,
 				MAX(df.failed) AS failed_count,
         COUNT(DISTINCT rr.id) AS total_report_count,
@@ -388,7 +389,7 @@ class ReleaseBrowseService
         }
         sort($cacheCriteria['excluded_category_ids']);
 
-        $searchCacheKey = 'release-api-browse:2:'.md5($cacheVersion.serialize([
+        $searchCacheKey = 'release-api-browse:3:'.md5($cacheVersion.serialize([
             'driver' => config('search.default'),
             'generation' => config('search.index_generation', '1'),
             'criteria' => $cacheCriteria,
@@ -426,7 +427,7 @@ class ReleaseBrowseService
         $fieldOrder = implode(',', $ids);
 
         $sql = sprintf(
-            "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.nfostatus, r.group_name,
+            'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.haspreview, r.nfostatus, r.group_name,
 				c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
 				rn.releases_id AS nfoid,
 				v.tvdb, v.trakt, v.tvrage, v.tvmaze, v.imdb, v.tmdb,
@@ -643,9 +644,9 @@ class ReleaseBrowseService
         // If categories are specified, filter the results by querying the database for just the IDs
         if (! empty($categories) && ! in_array(-1, $categories, true)) {
             $filteredIds = Release::query()
-                ->select('id')
-                ->whereIn('id', $releaseIds)
-                ->whereIn('categories_id', $categories)
+                ->from('releases as r')->select('r.id')
+                ->whereIn('r.id', $releaseIds)
+                ->whereRaw(ReleaseCategoryFilter::sql($categories))
                 ->pluck('id')
                 ->toArray();
 

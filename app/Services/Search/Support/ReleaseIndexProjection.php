@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Search\Support;
 
+use App\Services\Categorization\SecondaryCategories;
 use App\Support\ReleaseSearchIndexDocument;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -64,6 +65,7 @@ final class ReleaseIndexProjection
                 'c.title as sub_category', 'tve.title as episode_title', 'tve.series',
                 'tve.episode', 'tve.firstaired',
                 'cp.title as parent_category', DB::raw("{$categoryName} AS category_name"),
+                DB::raw(SecondaryCategories::PROJECTION),
                 DB::raw("{$filename} AS filename"),
                 DB::raw('COALESCE(mi.tmdbid, 0) AS tmdbid'),
                 DB::raw('COALESCE(mi.traktid, 0) AS traktid'),

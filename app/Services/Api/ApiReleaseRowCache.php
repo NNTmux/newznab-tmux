@@ -137,7 +137,7 @@ class ApiReleaseRowCache
             unset($parameters['q'], $parameters['id']);
         }
 
-        return 'api_release_rows:2:'.$apiVersion.':'.$scope.':'.md5(serialize([
+        return 'api_release_rows:3:'.$apiVersion.':'.$scope.':'.md5(serialize([
             'matching' => ReleaseNameQuery::VERSION,
             'driver' => Search::getCurrentDriver(),
             'generation' => config('search.index_generation', '1'),

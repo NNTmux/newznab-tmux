@@ -44,6 +44,7 @@ final class RssFeedQueryTest extends TestCase
 
         $this->registerMysqlFunctions();
         $this->createSchema();
+        $this->createReleaseCategoriesTable();
         $this->travelTo(Carbon::parse('2026-12-04 12:00:00'));
     }
 
@@ -132,6 +133,27 @@ final class RssFeedQueryTest extends TestCase
         $this->assertSame(['movie', 'older'], $rss->getWatchlistRss(2, self::USER_ID)->pluck('searchname')->all());
         $item->delete();
         $this->assertSame(['movie'], $rss->getWatchlistRss(2, self::USER_ID)->pluck('searchname')->all());
+    }
+
+    #[Test]
+    public function secondary_categories_match_feeds_and_watchlists_once_and_can_hide_the_primary(): void
+    {
+        Search::shouldReceive('updateRelease')->once();
+        $id = Release::insertRelease([
+            'name' => 'movie', 'searchname' => 'Film.2026.1080p.3D.BluRay', 'categories_id' => Category::MOVIE_HD,
+            'guid' => 'movie-guid', 'groups_id' => 1, 'postdate' => now(), 'fromname' => 'poster',
+            'totalpart' => 10, 'size' => 1000000, 'nzbstatus' => 1, 'isrenamed' => 1, 'predb_id' => 0,
+        ]);
+        DB::table('releases')->where('id', $id)->update(['imdbid' => '0133093']);
+        DB::table('watchlist_items')->insert(['imdbid' => '0133093', 'users_id' => self::USER_ID,
+            'media_type' => 'movie', 'categories' => '2050|2060']);
+        Search::shouldReceive('isAvailable')->andReturnFalse();
+        $rss = app(RSS::class);
+        $this->assertCount(1, $rss->getRss([2050], -1, -1, self::USER_ID));
+        $this->assertCount(1, $rss->getRss([2040, 2050, 2060], -1, -1, self::USER_ID));
+        $this->assertCount(0, $rss->getRss([2040], -1, -1, self::USER_ID, excludedCats: [2050]));
+        $this->assertCount(1, $rss->getWatchlistRss(10, self::USER_ID));
+        $this->assertCount(0, $rss->getWatchlistRss(10, self::USER_ID, [2060]));
     }
 
     #[Test]
@@ -308,6 +330,8 @@ final class RssFeedQueryTest extends TestCase
             $table->tinyInteger('nfostatus')->default(-1);
             $table->tinyInteger('nzbstatus')->default(0);
             $table->boolean('isrenamed')->default(false);
+            $table->boolean('iscategorized')->default(false);
+            $table->integer('predb_id')->default(0);
             $table->unsignedInteger('videos_id')->default(0);
             $table->integer('tv_episodes_id')->default(0);
             $table->integer('anidbid')->nullable();

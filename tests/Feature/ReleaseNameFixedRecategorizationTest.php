@@ -9,6 +9,7 @@ use App\Facades\Search;
 use App\Models\Category;
 use App\Models\Release;
 use App\Models\UsenetGroup;
+use App\Services\NameFixing\Data\ReleaseIdentity;
 use App\Services\NameFixing\ReleaseUpdateService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Schema\Blueprint;
@@ -65,6 +66,7 @@ class ReleaseNameFixedRecategorizationTest extends TestCase
         DB::reconnect();
 
         $this->createSchema();
+        $this->createReleaseCategoriesTable();
     }
 
     protected function tearDown(): void
@@ -78,6 +80,20 @@ class ReleaseNameFixedRecategorizationTest extends TestCase
         foreach ($this->originalEnvironment as $key => $value) {
             $this->setEnvironmentValue($key, $value === false ? null : $value);
         }
+    }
+
+    public function test_a_rename_replaces_memberships_even_when_the_primary_stays_the_same(): void
+    {
+        Search::shouldReceive('updateRelease')->twice();
+        $group = UsenetGroup::query()->create(['name' => 'alt.binaries.hdtv', 'active' => 1, 'backfill' => 0]);
+        $release = Release::factory()->create([
+            'name' => 'Show.S01E03.1080p.x265', 'searchname' => 'Show.S01E03.1080p.x265',
+            'categories_id' => Category::TV_HD, 'groups_id' => $group->id, 'iscategorized' => 1,
+        ]);
+        $this->assertDatabaseHas('release_categories', ['releases_id' => $release->id, 'categories_id' => Category::TV_X265]);
+        app(ReleaseUpdateService::class)->applyRename(ReleaseIdentity::fromRelease($release->fresh()), 'Show.S01E03.1080p.x264', recategorize: true);
+        $this->assertSame(Category::TV_HD, $release->fresh()->categories_id);
+        $this->assertDatabaseCount('release_categories', 0);
     }
 
     public function test_renaming_hashed_release_recategorizes_it_synchronously(): void

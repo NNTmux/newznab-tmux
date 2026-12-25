@@ -12,6 +12,7 @@ use App\Models\UsenetGroup;
 use App\Services\AdditionalProcessing\ReleaseSearchSyncCoordinator;
 use App\Services\AdditionalProcessing\State\PersistenceMetricsCollector;
 use App\Services\Categorization\CategorizationService;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\NameFixing\Data\ReleaseIdentity;
 use App\Services\ReleaseCleaningService;
 use App\Services\TvProcessing\TvProcessingCandidateQuery;
@@ -356,6 +357,7 @@ class ReleaseUpdateService
 
             if ($changed) {
                 Release::query()->where('id', $releaseId)->update($columns);
+                SecondaryCategories::syncChanges($stored, $columns);
             }
 
             return DB::table('releases')->where('id', $releaseId)->first();
@@ -597,6 +599,7 @@ class ReleaseUpdateService
             }
 
             DB::table('releases')->where('id', $releaseId)->update($columns);
+            SecondaryCategories::syncChanges($stored, $columns);
             $previous = $stored;
 
             return RenameApplyResult::Applied;

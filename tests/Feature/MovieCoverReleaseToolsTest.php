@@ -60,6 +60,7 @@ class MovieCoverReleaseToolsTest extends TestCase
             $table->integer('jpgstatus')->default(0);
             $table->integer('nfostatus')->default(0);
         });
+        $this->createReleaseCategoriesTable();
         Schema::create('video_data', function (Blueprint $table): void {
             $table->unsignedBigInteger('releases_id')->primary();
         });
@@ -97,6 +98,18 @@ class MovieCoverReleaseToolsTest extends TestCase
         $this->assertReleaseTools($releases[1], ['sample-badge', 'mediainfo-badge']);
         $this->assertReleaseTools($releases[2], []);
         $this->assertNull($releases[2]->reid);
+    }
+
+    public function test_movie_cards_use_secondary_memberships_for_counts_and_visibility(): void
+    {
+        DB::table('release_categories')->insert(['releases_id' => 1, 'categories_id' => 2050]);
+        $service = new MovieBrowseService;
+        $movie = $service->getMovieRange(1, [2050], 0, 10, 'title_asc')->first();
+        $this->assertSame(1, (int) $movie->total_releases);
+        $this->assertSame([1], array_column($movie->releases, 'id'));
+        $visible = $service->getMovieRange(1, [2030], 0, 10, 'title_asc', -1, [2050])->first();
+        $this->assertSame(2, (int) $visible->total_releases);
+        $this->assertSame([2, 3], array_column($visible->releases, 'id'));
     }
 
     public function test_movie_cover_range_keeps_top_two_releases_and_loads_their_available_tools(): void

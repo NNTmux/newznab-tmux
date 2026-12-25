@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Services\Releases\ReleaseCategoryFilter;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -319,7 +320,7 @@ class Category extends Model
     public static function getCategorySearch(array $cat = [], ?string $searchType = null, mixed $builder = false): string|array|null
     {
         // Generate a cache key based on the input parameters
-        $cacheKey = 'cat_search_'.md5(serialize($cat).(string) ($searchType ?? '').($builder ? '1' : '0'));
+        $cacheKey = 'cat_search_v2_'.md5(serialize($cat).(string) ($searchType ?? '').($builder ? '1' : '0'));
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
             return $cached;
@@ -385,11 +386,7 @@ class Category extends Model
             return $result;
         }
 
-        $result = match ($catCount) {
-            0 => 'AND 1=1',
-            1 => $categories[0] !== -1 ? ' AND r.categories_id = '.$categories[0] : '',
-            default => ' AND r.categories_id IN ('.implode(', ', $categories).') ',
-        };
+        $result = $categories === [] ? 'AND 1=1' : ' AND '.ReleaseCategoryFilter::sql($categories).' ';
 
         Cache::put($cacheKey, $result, now()->addHours(24));
 

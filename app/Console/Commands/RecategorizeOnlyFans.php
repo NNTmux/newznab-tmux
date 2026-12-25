@@ -8,6 +8,7 @@ use App\Facades\Search;
 use App\Models\Category;
 use App\Models\Release;
 use App\Services\Categorization\CategorizationService;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Releases\ReleaseBrowseService;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
@@ -130,7 +131,7 @@ class RecategorizeOnlyFans extends Command
                 return false;
             }
 
-            return Release::query()->whereKey($release->id)->update(['categories_id' => Category::XXX_ONLYFANS]) === 1;
+            return SecondaryCategories::update(Release::query()->whereKey($release->id), ['categories_id' => Category::XXX_ONLYFANS]) === 1;
         });
     }
 }

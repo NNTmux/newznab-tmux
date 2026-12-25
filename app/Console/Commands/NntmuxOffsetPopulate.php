@@ -407,6 +407,7 @@ class NntmuxOffsetPopulate extends Command
                     'searchname' => ['type' => 'text', 'analyzer' => 'standard'],
                     'plainsearchname' => ['type' => 'text', 'analyzer' => 'standard'],
                     'fromname' => ['type' => 'text', 'analyzer' => 'standard'],
+                    'secondary_category_ids' => ['type' => 'integer'],
                     'categories_id' => ['type' => 'integer'],
                     'filename' => ['type' => 'text', 'analyzer' => 'standard'],
                     'postdate' => ['type' => 'date'],

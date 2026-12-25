@@ -9,6 +9,7 @@
     $followed = auth()->id() ? app(\App\Services\WatchlistService::class)->followedReleases(auth()->user(), $results) : [];
     $activeDateField = (string) $dateField;
     $coverUrls = [];
+    $secondaryLabels = \App\Services\Categorization\SecondaryCategories::labels($results);
 @endphp
 
 <!-- Results Table (Desktop) -->
@@ -81,6 +82,8 @@
                             :category-name="$result->category_name ?? null"
                             :parent-category="$result->parent_category ?? null"
                             :sub-category="$result->sub_category ?? null"
+                            :secondary-ids="$result->secondary_category_ids ?? []"
+                            :secondary-labels="$secondaryLabels"
                         />
                     </td>
                     <td class="px-3 py-4 whitespace-nowrap text-sm tabular-nums text-gray-600 dark:text-gray-400">
@@ -147,6 +150,8 @@
                             :category-name="$result->category_name ?? null"
                             :parent-category="$result->parent_category ?? null"
                             :sub-category="$result->sub_category ?? null"
+                            :secondary-ids="$result->secondary_category_ids ?? []"
+                            :secondary-labels="$secondaryLabels"
                         />
                         <span><i aria-hidden="true" class="fas fa-clock mr-1"></i>{{ $dateValue ? userDateDiffForHumans($dateValue) : 'Unknown' }}</span>
                         <span><i aria-hidden="true" class="fas fa-hdd mr-1"></i>{{ $sizeLabel }}</span>

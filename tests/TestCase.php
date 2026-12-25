@@ -23,6 +23,12 @@ abstract class TestCase extends BaseTestCase
      */
     private static ?array $baselineEnvironment = null;
 
+    /** Add the sparse category memberships to isolated release fixtures. */
+    protected function createReleaseCategoriesTable(): void
+    {
+        (require database_path('migrations/2026_12_25_163547_create_release_categories_table.php'))->up();
+    }
+
     protected function setUp(): void
     {
         self::$baselineEnvironment ??= self::captureEnvironment();

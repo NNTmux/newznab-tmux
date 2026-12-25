@@ -9,6 +9,7 @@ use App\Http\Middleware\Google2FAMiddleware;
 use App\Http\Middleware\TrustedDevice2FAMiddleware;
 use App\Models\Category;
 use App\Models\User;
+use App\Services\SeriesReleaseService;
 use App\View\Composers\GlobalDataComposer;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Schema\Blueprint;
@@ -76,6 +77,7 @@ class SeriesControllerTest extends TestCase
         Cache::flush();
 
         $this->createSchema();
+        $this->createReleaseCategoriesTable();
         $this->seedBaseData();
         $this->resetGlobalComposerState();
         app(PermissionRegistrar::class)->forgetCachedPermissions();
@@ -97,6 +99,18 @@ class SeriesControllerTest extends TestCase
         foreach ($this->originalEnvironment as $key => $value) {
             $this->setEnvironmentValue($key, $value === false ? null : $value);
         }
+    }
+
+    public function test_secondary_filters_and_exclusions_apply_to_season_counts_and_pages(): void
+    {
+        $videoId = $this->createShow();
+        $this->createMatchedRelease($videoId, 1, 1, 'Example.S01E01.480p.x265');
+        $id = DB::table('releases')->value('id');
+        DB::table('release_categories')->insert(['releases_id' => $id, 'categories_id' => Category::TV_X265]);
+        $service = app(SeriesReleaseService::class);
+        self::assertSame([1 => 1], $service->seasonCounts($videoId, [Category::TV_X265]));
+        self::assertSame([], $service->seasonCounts($videoId, [Category::TV_SD], [Category::TV_X265]));
+        self::assertSame(0, $service->releasesForSeason($videoId, 1, 0, 10, [Category::TV_SD], [Category::TV_X265])['total']);
     }
 
     public function test_selected_season_renders_only_that_season_releases(): void

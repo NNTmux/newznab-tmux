@@ -41,6 +41,7 @@ class WatchlistPagesTest extends TestCase
         Queue::fake();
 
         $this->createSchema();
+        $this->createReleaseCategoriesTable();
         $property = (new \ReflectionClass(GlobalDataComposer::class))->getProperty('resolvedData');
         $property->setValue(null, null);
         app(PermissionRegistrar::class)->forgetCachedPermissions();

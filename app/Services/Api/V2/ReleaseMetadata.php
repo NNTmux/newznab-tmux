@@ -6,6 +6,7 @@ namespace App\Services\Api\V2;
 
 use App\Enums\TvLookupStatus;
 use App\Models\Category;
+use App\Services\Categorization\SecondaryCategories;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -84,6 +85,11 @@ final class ReleaseMetadata
             'identifiers' => (object) $ids,
             'links' => ['details' => $base.'/api/v2/details?id='.$encoded, 'download' => $base.'/api/v2/getnzb?id='.$encoded, 'web' => $base.'/details/'.$encoded],
         ];
+
+        $secondary = SecondaryCategories::ids($row->secondary_category_ids ?? []);
+        if ($secondary !== []) {
+            $data['category_ids'] = [$category, ...$secondary];
+        }
 
         if ($tv) {
             $season = isset($row->series) && $row->series !== '' && ($row->tv_episodes_id ?? 1) > 0 ? (int) $row->series : null;

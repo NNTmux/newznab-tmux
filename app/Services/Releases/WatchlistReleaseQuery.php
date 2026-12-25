@@ -7,6 +7,7 @@ namespace App\Services\Releases;
 use App\Enums\WatchlistType;
 use App\Models\Category;
 use App\Models\Release;
+use App\Services\Categorization\SecondaryCategories;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -45,6 +46,7 @@ final readonly class WatchlistReleaseQuery
                 ->select(['r.id', 'r.guid', 'r.searchname', 'r.postdate', 'r.adddate', 'r.categories_id', 'r.size',
                     'r.totalpart', 'r.fromname', 'r.passwordstatus', 'r.grabs', 'r.comments', 'r.videos_id', 'r.imdbid',
                     'r.haspreview', 'r.jpgstatus', 'r.nfostatus', 'g.name as group_name'])
+                ->selectRaw(SecondaryCategories::PROJECTION)
                 ->selectRaw("CONCAT(cp.title, ' > ', c.title) AS category_name")
                 ->orderBy('page.'.$field, $direction)->orderByDesc('page.id')->get();
         }
@@ -83,7 +85,13 @@ final readonly class WatchlistReleaseQuery
             ->where('w.'.$column, '<>', $type === WatchlistType::Movie ? '' : 0)
             ->whereBetween('r.categories_id', [$type->root(), $type === WatchlistType::Movie ? Category::MOVIE_OTHER : Category::TV_OTHER])
             ->whereNotIn('r.categories_id', $excluded)
-            ->whereRaw("(w.categories IS NULL OR FIND_IN_SET(r.categories_id, REPLACE(w.categories, '|', ',')) > 0)")
+            ->when(ReleaseCategoryFilter::needsSecondary($excluded), fn (Builder $query) => $query->whereNotExists(
+                fn (Builder $extra) => $extra->selectRaw('1')->from('release_categories as rc')
+                    ->whereColumn('rc.releases_id', 'r.id')->whereIn('rc.categories_id', $excluded)
+            ))
+            ->whereRaw("(w.categories IS NULL OR FIND_IN_SET(r.categories_id, REPLACE(w.categories, '|', ',')) > 0
+                OR EXISTS (SELECT 1 FROM release_categories rc WHERE rc.releases_id = r.id
+                    AND FIND_IN_SET(rc.categories_id, REPLACE(w.categories, '|', ',')) > 0))")
             ->whereRaw('r.passwordstatus '.($feed ? $this->browse->showPasswordsForRss() : $this->browse->showPasswords()));
     }
 

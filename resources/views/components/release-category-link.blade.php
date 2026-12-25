@@ -2,6 +2,8 @@
     'categoryName' => null,
     'parentCategory' => null,
     'subCategory' => null,
+    'secondaryIds' => [],
+    'secondaryLabels' => [],
 ])
 
 @php
@@ -38,3 +40,14 @@
 @else
     <span class="{{ $categoryClasses }}">{{ $categoryLabel }}</span>
 @endif
+@foreach(\App\Services\Categorization\SecondaryCategories::ids($secondaryIds) as $secondaryId)
+    @if($resolvedParentCategory !== '' && isset($secondaryLabels[$secondaryId]))
+        <div class="mt-1">
+            <a href="{{ route('browse', ['parentCategory' => $resolvedParentCategory, 'id' => $secondaryLabels[$secondaryId]]) }}"
+               class="{{ $categoryClasses }} hover:underline"
+               aria-label="Browse releases in {{ $resolvedParentCategory }} &gt; {{ $secondaryLabels[$secondaryId] }}">
+                {{ $secondaryLabels[$secondaryId] }}
+            </a>
+        </div>
+    @endif
+@endforeach

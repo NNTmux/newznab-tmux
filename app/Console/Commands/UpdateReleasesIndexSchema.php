@@ -21,7 +21,7 @@ class UpdateReleasesIndexSchema extends Command
      * @var string
      */
     protected $signature = 'nntmux:update-releases-index
-                                        {--add-fields : Add new media-related fields to releases_rt index}
+                                        {--add-fields : Add missing release filter and media fields}
                                         {--update-media-ids : Update existing indexed releases with media IDs from database}
                                         {--batch-size=5000 : Batch size for bulk update operations}
                                         {--movies-only : Only update releases with movie info}
@@ -47,6 +47,7 @@ class UpdateReleasesIndexSchema extends Command
         'fromname' => ['type' => 'text'],
         'filename' => ['type' => 'text'],
         'categories_id' => ['type' => 'int'],
+        'secondary_category_ids' => ['type' => 'multi'],
         // External media IDs for efficient searching
         'imdbid' => ['type' => 'int'],
         'tmdbid' => ['type' => 'int'],
@@ -134,7 +135,7 @@ class UpdateReleasesIndexSchema extends Command
 
         try {
             // Use the table describe method instead of raw SQL
-            $columns = $this->client->table('releases_rt')->describe();
+            $columns = $this->client->table(config('search.drivers.manticore.indexes.releases', 'releases_rt'))->describe();
 
             if (empty($columns)) {
                 $this->warn('Index releases_rt does not exist or has no columns.');
@@ -203,7 +204,7 @@ class UpdateReleasesIndexSchema extends Command
 
         try {
             // Get current schema using table describe method
-            $columns = $this->client->table('releases_rt')->describe();
+            $columns = $this->client->table(config('search.drivers.manticore.indexes.releases', 'releases_rt'))->describe();
 
             if (empty($columns)) {
                 $this->error('Index releases_rt does not exist. Create it first with: php artisan manticore:create-indexes');
@@ -218,6 +219,7 @@ class UpdateReleasesIndexSchema extends Command
 
             // Media + filter/sort fields that should exist
             $mediaFields = [
+                'secondary_category_ids' => 'multi',
                 'imdbid' => 'int',
                 'tmdbid' => 'int',
                 'traktid' => 'int',
@@ -264,7 +266,7 @@ class UpdateReleasesIndexSchema extends Command
             // Add each field using the ManticoreSearch PHP client alter method
             foreach ($fieldsToAdd as $field => $type) {
                 try {
-                    $this->client->table('releases_rt')->alter('add', $field, $type);
+                    $this->client->table(config('search.drivers.manticore.indexes.releases', 'releases_rt'))->alter('add', $field, $type);
                     $this->info("Added field: {$field}");
                 } catch (ResponseException $e) {
                     if (str_contains($e->getMessage(), 'already exists')) {
@@ -536,26 +538,8 @@ class UpdateReleasesIndexSchema extends Command
 
                 $this->client->table($indexName)->replaceDocument($document, $id);
             } else {
-                // Document doesn't exist in index, we need full data from database
-                $release = Release::with(['video'])->find($id);
-                if ($release) {
-                    Search::insertRelease([
-                        'id' => $release->id,
-                        'name' => $release->name ?? '',
-                        'searchname' => $release->searchname ?? '',
-                        'fromname' => $release->fromname ?? '',
-                        'categories_id' => $release->categories_id ?? 0,
-                        'filename' => '',
-                        'imdbid' => $mediaData['imdbid'],
-                        'tmdbid' => $mediaData['tmdbid'],
-                        'traktid' => $mediaData['traktid'],
-                        'tvdb' => $mediaData['tvdb'],
-                        'tvmaze' => $mediaData['tvmaze'],
-                        'tvrage' => $mediaData['tvrage'],
-                        'videos_id' => $mediaData['videos_id'],
-                        'movieinfo_id' => $mediaData['movieinfo_id'],
-                    ]);
-                }
+                // Use the complete projection, including existing secondary memberships.
+                Search::updateRelease($id);
             }
         } catch (\Throwable $e) {
             throw $e;

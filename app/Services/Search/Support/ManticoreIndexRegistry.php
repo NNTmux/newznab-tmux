@@ -22,7 +22,7 @@ final class ManticoreIndexRegistry
                 'fromname' => ['type' => 'text'], 'filename' => ['type' => 'text'],
                 'category_name' => ['type' => 'string'], 'parent_category' => ['type' => 'string'],
                 'sub_category' => ['type' => 'string'], 'group_name' => ['type' => 'string'],
-                'categories_id' => ['type' => 'integer'], 'imdbid' => ['type' => 'string'],
+                'categories_id' => ['type' => 'integer'], 'secondary_category_ids' => ['type' => 'multi'], 'imdbid' => ['type' => 'string'],
                 'tmdbid' => ['type' => 'integer'], 'traktid' => ['type' => 'integer'],
                 'tvdb' => ['type' => 'integer'], 'tvmaze' => ['type' => 'integer'],
                 'tvrage' => ['type' => 'integer'], 'trakt' => ['type' => 'integer'],

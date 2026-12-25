@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Facades\Search;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\TvProcessing\TvProcessingCandidateQuery;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -46,6 +47,7 @@ use Illuminate\Support\Facades\DB;
  * @property int|null $image From join (video.tvInfo relationship)
  * @property int|null $source From join (video relationship)
  * @property string|null $parent_category From join (category.parent relationship)
+ * @property string|null $secondary_category_ids Additional subcategory IDs from the SQL projection
  * @property string|null $category_ids Computed from category relationship
  * @property string|null $group_names Computed from releaseGroup relationship
  * @property float|null $release_size Computed column (size in GiB)
@@ -206,33 +208,37 @@ class Release extends Model
     public static function insertRelease(array $parameters = [])
     {
         $passwordStatus = $parameters['passwordstatus'] ?? (config('nntmux_settings.check_passworded_rars') === true ? -1 : 0);
-        $parameters['id'] = self::query()
-            ->insertGetId(
-                [
-                    'name' => $parameters['name'],
-                    'searchname' => $parameters['searchname'],
-                    'totalpart' => $parameters['totalpart'],
-                    'groups_id' => $parameters['groups_id'],
-                    'adddate' => now(),
-                    'guid' => $parameters['guid'],
-                    'leftguid' => $parameters['guid'][0],
-                    'postdate' => $parameters['postdate'],
-                    'fromname' => $parameters['fromname'],
-                    'size' => $parameters['size'],
-                    'passwordstatus' => $passwordStatus,
-                    'haspreview' => -1,
-                    'categories_id' => $parameters['categories_id'],
-                    'nfostatus' => -1,
-                    'nzbstatus' => $parameters['nzbstatus'],
-                    'isrenamed' => $parameters['isrenamed'],
-                    'iscategorized' => 1,
-                    'predb_id' => $parameters['predb_id'],
-                ]
-            );
 
-        self::syncSearchIndexAfterCommit((int) $parameters['id']);
+        return DB::transaction(function () use ($parameters, $passwordStatus): int {
+            $id = self::query()
+                ->insertGetId(
+                    [
+                        'name' => $parameters['name'],
+                        'searchname' => $parameters['searchname'],
+                        'totalpart' => $parameters['totalpart'],
+                        'groups_id' => $parameters['groups_id'],
+                        'adddate' => now(),
+                        'guid' => $parameters['guid'],
+                        'leftguid' => $parameters['guid'][0],
+                        'postdate' => $parameters['postdate'],
+                        'fromname' => $parameters['fromname'],
+                        'size' => $parameters['size'],
+                        'passwordstatus' => $passwordStatus,
+                        'haspreview' => -1,
+                        'categories_id' => $parameters['categories_id'],
+                        'nfostatus' => -1,
+                        'nzbstatus' => $parameters['nzbstatus'],
+                        'isrenamed' => $parameters['isrenamed'],
+                        'iscategorized' => 1,
+                        'predb_id' => $parameters['predb_id'],
+                    ]
+                );
 
-        return $parameters['id'];
+            SecondaryCategories::sync($id, (int) $parameters['categories_id'], (string) $parameters['searchname'], true);
+            self::syncSearchIndexAfterCommit($id);
+
+            return $id;
+        });
     }
 
     /**
@@ -244,7 +250,7 @@ class Release extends Model
         if (! empty($imDbId)) {
             $movieInfoId = MovieInfo::whereImdbid($imDbId)->first(['id']);
         }
-        self::whereId($id)->update(
+        SecondaryCategories::update(self::query()->whereKey($id),
             [
                 'name' => $name,
                 'searchname' => $searchName,
@@ -461,6 +467,7 @@ class Release extends Model
         $criteria = [
             'phrases' => ['searchname' => $search],
             'category_ids' => $categoryId !== null ? [$categoryId] : null,
+            'primary_category_only' => true,
             'sort_field' => 'postdate_ts',
             'sort_dir' => 'desc',
             'try_fuzzy' => true,
@@ -530,7 +537,7 @@ class Release extends Model
 
     public static function getByGuid(mixed $guid): mixed
     {
-        $query = self::with([
+        $query = self::query()->select('releases.*')->selectRaw(SecondaryCategories::RELEASE_PROJECTION)->with([
             'group:id,name',
             'category:id,title,root_categories_id',
             'category.parent:id,title',
@@ -565,7 +572,9 @@ class Release extends Model
             $release->parent_category = $release->category->parent->title ?? null;
             $release->sub_category = $release->category->title ?? null;
             $release->category_name = $release->parent_category.' > '.$release->sub_category;
-            $release->category_ids = $release->category ? ($release->category->root_categories_id.','.$release->category->id) : '';
+            $release->category_ids = $release->category ? implode(',', [
+                $release->category->root_categories_id, $release->category->id, ...SecondaryCategories::ids($release->secondary_category_ids),
+            ]) : '';
 
             $release->group_names = $release->releaseGroup->map(function ($relGroup) {
                 return $relGroup->group ? $relGroup->group->name : null;
@@ -631,6 +640,7 @@ class Release extends Model
             'releases.comments',
             'releases.adddate',
             DB::raw($categoryNameExpression),
+            DB::raw(SecondaryCategories::RELEASE_PROJECTION),
             'v.tvdb',
             'v.trakt',
             'v.tvrage',

@@ -104,6 +104,7 @@ class ApiRequestMatrixTest extends TestCase
         config(['nntmux.nzb_upload_folder' => $this->nzbUploadFolder]);
 
         $this->createSchema();
+        $this->createReleaseCategoriesTable();
         $this->seedData();
     }
 

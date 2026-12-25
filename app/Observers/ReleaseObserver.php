@@ -6,6 +6,7 @@ namespace App\Observers;
 
 use App\Facades\Search;
 use App\Models\Release;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Nzb\NzbService;
 use App\Services\ReleaseImageService;
 use Illuminate\Support\Facades\DB;
@@ -26,6 +27,7 @@ class ReleaseObserver
      */
     public function created(Release $release): void
     {
+        SecondaryCategories::sync((int) $release->id, (int) $release->categories_id, (string) $release->searchname, true);
         $this->syncAfterCommit($release);
     }
 
@@ -37,6 +39,14 @@ class ReleaseObserver
      */
     public function updated(Release $release): void
     {
+        if ($release->isDirty(['categories_id', 'searchname'])) {
+            DB::transaction(function () use ($release): void {
+                $row = DB::table('releases')->where('id', $release->id)->lockForUpdate()->first(['id', 'categories_id', 'searchname']);
+                if ($row !== null) {
+                    SecondaryCategories::sync((int) $row->id, (int) $row->categories_id, (string) $row->searchname);
+                }
+            });
+        }
         $indexedFields = [
             'name',
             'guid',

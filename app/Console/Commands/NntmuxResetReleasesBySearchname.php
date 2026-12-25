@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Facades\Search;
 use App\Models\Release;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\NameFixing\ReleaseNameResetPayload;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -82,9 +83,7 @@ class NntmuxResetReleasesBySearchname extends Command
 
         $baseQuery->chunkById(500, function ($releases) use (&$updated, &$searchSyncFailures, $progressBar): void {
             foreach ($releases as $release) {
-                Release::query()
-                    ->where('id', $release->id)
-                    ->update(ReleaseNameResetPayload::for($release));
+                SecondaryCategories::update(Release::query()->whereKey($release->id), ReleaseNameResetPayload::for($release));
 
                 try {
                     Search::updateRelease($release->id);

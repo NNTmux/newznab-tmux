@@ -44,6 +44,7 @@ final class PartialReleaseSearchTest extends TestCase
         $pdo->createFunction('regexp', static fn (string $pattern, string $value): int => (int) preg_match('~'.$pattern.'~u', $value));
         Cache::flush();
         $this->createSchema();
+        $this->createReleaseCategoriesTable();
         foreach (ReleaseNameQueryTest::NAMES as $id => $name) {
             DB::table('releases')->insert($this->release($id, $name));
         }
@@ -85,6 +86,24 @@ final class PartialReleaseSearchTest extends TestCase
         self::assertSame([8, 7], $rows->pluck('id')->all());
         self::assertSame([5000, 5000], $rows->pluck('parentid')->all());
         self::assertSame(4, (int) $rows[0]->_totalrows);
+    }
+
+    public function test_secondary_category_sql_search_pages_each_release_once(): void
+    {
+        $this->unavailableSearch();
+        DB::table('release_categories')->insert([
+            ['releases_id' => 8, 'categories_id' => 5090],
+            ['releases_id' => 8, 'categories_id' => 5010],
+            ['releases_id' => 7, 'categories_id' => 5090],
+        ]);
+        $service = new ReleaseSearchService;
+        $first = $service->apiSearch('The.Legend.of.Hanuman.S07', -1, 0, 1, cat: [5090, 5010]);
+        $second = $service->apiSearch('The.Legend.of.Hanuman.S07', -1, 1, 1, cat: [5090, 5010]);
+        self::assertSame(2, (int) $first[0]->_totalrows);
+        self::assertSame([8], $first->pluck('id')->all());
+        self::assertSame([7], $second->pluck('id')->all());
+        $visible = $service->apiSearch('The.Legend.of.Hanuman.S07', -1, 0, 2, excludedCats: [5010], cat: [5090]);
+        self::assertSame([7], $visible->pluck('id')->all());
     }
 
     public function test_release_bounds_use_the_same_instant_and_keep_the_clock_out_of_the_page_key(): void

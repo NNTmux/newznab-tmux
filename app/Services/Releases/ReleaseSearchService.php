@@ -12,6 +12,7 @@ use App\Models\Category;
 use App\Models\Release;
 use App\Models\UsenetGroup;
 use App\Services\Api\V2\ApiReleaseFilters;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\Search\DTO\ReleaseSearchQuery;
 use App\Services\Search\DTO\SearchCursor;
@@ -294,7 +295,7 @@ class ReleaseSearchService
             $whereSql = 'WHERE r.id IN ('.$idList.')';
 
             $sql = sprintf(
-                "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
+                'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
                     cp.title AS parent_category, c.title AS sub_category,
                     c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
                     g.name AS group_name,
@@ -352,7 +353,7 @@ class ReleaseSearchService
         }
 
         $sql = sprintf(
-            "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
+            'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
                 cp.title AS parent_category, c.title AS sub_category,
                 c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
                 g.name AS group_name,
@@ -427,7 +428,7 @@ class ReleaseSearchService
         $whereSql = $conditions->where();
 
         $sql = sprintf(
-            "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
+            'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
                     cp.title AS parent_category, c.title AS sub_category,
                     c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
                     g.name AS group_name,
@@ -837,7 +838,7 @@ class ReleaseSearchService
         $limitClause = $limit > 0 ? sprintf(' LIMIT %d OFFSET %d', $limit, $offset) : '';
 
         $baseSql = sprintf(
-            "SELECT r.id, r.searchname, r.guid, r.postdate, r.groups_id, r.categories_id,
+            'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.groups_id, r.categories_id,
                     r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments,
                     r.adddate, r.videos_id, r.tv_episodes_id,
                     v.title, v.tvdb, v.trakt, v.imdb, v.tmdb, v.tvmaze, v.tvrage,
@@ -1026,7 +1027,7 @@ class ReleaseSearchService
         $conditions->addBounds($maxAge, $minSize, $filters, $skipSqlReleaseFilters);
         $whereSql = $conditions->where();
         $baseSql = sprintf(
-            "SELECT r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
+            'SELECT '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate,
                 r.tv_episodes_id, v.title, %s v.tvdb, v.trakt, v.imdb, v.tmdb, v.tvmaze, v.tvrage,
                 tve.series, tve.episode, tve.firstaired, cp.title AS parent_category, c.title AS sub_category,
                 CONCAT(cp.title, ' > ', c.title) AS category_name, g.name AS group_name
@@ -1121,7 +1122,7 @@ class ReleaseSearchService
         $conditions->addBounds($maxAge, $minSize, $filters);
         $whereSql = $conditions->where();
         $baseSql = sprintf(
-            "SELECT r.id, r.searchname, r.guid, r.postdate, %s r.groups_id, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.haspreview, r.jpgstatus,  cp.title AS parent_category, c.title AS sub_category,
+            'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, %s r.groups_id, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.haspreview, r.jpgstatus,  cp.title AS parent_category, c.title AS sub_category,
 				c.root_categories_id AS parentid, CONCAT(cp.title, ' > ', c.title) AS category_name,
 				g.name AS group_name,
 				rn.releases_id AS nfoid
@@ -1256,7 +1257,7 @@ class ReleaseSearchService
 
         // Select only fields required by XML/API transformers
         $baseSql = sprintf(
-            "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id,
+            'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id,
                     r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments,
                     r.adddate,
                     %s
@@ -1771,7 +1772,7 @@ class ReleaseSearchService
     private function buildSearchBaseSql(string $whereSql): string
     {
         return sprintf(
-            "SELECT r.id, r.searchname, r.guid, r.postdate, r.categories_id, r.size,
+            'SELECT r.id, '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size,
                     r.totalpart, r.fromname, r.grabs, r.comments, r.adddate,
                     r.videos_id, r.haspreview, r.jpgstatus, r.nfostatus,
                     cp.id AS categoryparentid,

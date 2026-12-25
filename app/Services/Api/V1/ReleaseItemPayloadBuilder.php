@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Api\V1;
 
+use App\Services\Categorization\SecondaryCategories;
+
 final readonly class ReleaseItemPayloadBuilder
 {
     private string $serverUrl;
@@ -43,6 +45,7 @@ final readonly class ReleaseItemPayloadBuilder
      *     comments: string,
      *     pubDate: string,
      *     category: mixed,
+     *     category_ids?: list<int>,
      *     description: mixed,
      *     enclosure?: array{url: string, length: mixed, type: string},
      *     attr: array<string, mixed>
@@ -73,6 +76,10 @@ final readonly class ReleaseItemPayloadBuilder
         }
 
         $payload['attr'] = $this->attributes($release);
+        $secondary = SecondaryCategories::ids($this->value($release, 'secondary_category_ids'));
+        if ($secondary !== []) {
+            $payload['category_ids'] = [(int) $payload['attr']['category'], ...$secondary];
+        }
 
         return $payload;
     }

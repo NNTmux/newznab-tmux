@@ -8,6 +8,7 @@ use App\Facades\Search;
 use App\Models\Category;
 use App\Models\Release;
 use App\Services\Categorization\CategorizationService;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\TvProcessing\TvProcessingCandidateQuery;
 use Illuminate\Console\Command;
 
@@ -81,7 +82,7 @@ class RecategorizeReleases extends Command
                 if ($this->option('test')) {
                     $this->info('Would have changed '.$result->searchname.' from '.$result->categories_id.' to '.$catId['categories_id']);
                 } else {
-                    Release::query()->where('id', $result->id)->update([
+                    SecondaryCategories::update(Release::query()->whereKey($result->id), [
                         'iscategorized' => 1,
                         ...TvProcessingCandidateQuery::resetColumns(),
                         'imdbid' => null,

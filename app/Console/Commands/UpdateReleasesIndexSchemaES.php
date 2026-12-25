@@ -20,7 +20,7 @@ class UpdateReleasesIndexSchemaES extends Command
      * @var string
      */
     protected $signature = 'nntmux:update-releases-index-es
-                                        {--add-fields : Add new media-related fields to releases index}
+                                        {--add-fields : Add missing release filter and media fields}
                                         {--update-media-ids : Update existing indexed releases with media IDs from database}
                                         {--batch-size=1000 : Batch size for bulk update operations}
                                         {--movies-only : Only update releases with movie info}
@@ -42,6 +42,7 @@ class UpdateReleasesIndexSchemaES extends Command
      * @var array<string, mixed>
      */
     private array $mediaFields = [
+        'secondary_category_ids' => ['type' => 'integer'],
         'imdbid' => ['type' => 'keyword'],
         'tmdbid' => ['type' => 'integer'],
         'traktid' => ['type' => 'integer'],

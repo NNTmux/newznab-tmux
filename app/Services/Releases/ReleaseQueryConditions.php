@@ -44,7 +44,7 @@ final class ReleaseQueryConditions
             $this->add($category);
         }
         if ($excluded !== []) {
-            $this->add('r.categories_id NOT IN ('.implode(',', array_map('intval', $excluded)).')');
+            $this->add(ReleaseCategoryFilter::sql($excluded, true));
         }
     }
 

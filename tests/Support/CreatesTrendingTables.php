@@ -51,6 +51,7 @@ trait CreatesTrendingTables
             $table->unsignedInteger('videos_id')->default(0);
             $table->smallInteger('passwordstatus')->default(0);
         });
+        $this->createReleaseCategoriesTable();
         Schema::create('user_downloads', static function (Blueprint $table): void {
             $table->increments('id');
             $table->unsignedInteger('users_id');

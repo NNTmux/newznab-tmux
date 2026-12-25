@@ -60,7 +60,8 @@ class SeriesController extends BasePageController
             } else {
                 $following = $this->userdata->watchlistItems()->where('videos_id', $show['id'])->exists();
                 $categoryIds = $this->seriesReleaseService->categoryIds($catarray);
-                $seasonCounts = $this->seriesReleaseService->seasonCounts((int) $show['id'], $categoryIds);
+                $excluded = (array) ($this->userdata->categoryexclusions ?? []);
+                $seasonCounts = $this->seriesReleaseService->seasonCounts((int) $show['id'], $categoryIds, $excluded);
 
                 if ($seasonCounts === []) {
                     $nodata = 'No releases for this series.';
@@ -75,7 +76,8 @@ class SeriesController extends BasePageController
                         (int) $selectedSeason,
                         $offset,
                         $seriesLimit,
-                        $categoryIds
+                        $categoryIds,
+                        $excluded
                     );
 
                     $series = [];

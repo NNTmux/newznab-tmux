@@ -37,6 +37,7 @@ final class MovieSearchApiTest extends TestCase
 
         $this->registerSqliteConcatIfNeeded();
         $this->createSchema();
+        $this->createReleaseCategoriesTable();
         $this->seedData();
     }
 

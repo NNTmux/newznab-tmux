@@ -28,6 +28,10 @@ final class ReleaseGetByGuidTest extends TestCase
         $this->capsule->bootEloquent();
 
         $schema = $this->capsule->schema();
+        $schema->create('release_categories', function (Blueprint $table): void {
+            $table->unsignedInteger('releases_id');
+            $table->unsignedInteger('categories_id');
+        });
         $schema->create('releases', function (Blueprint $table): void {
             $table->increments('id');
             $table->string('guid', 40);

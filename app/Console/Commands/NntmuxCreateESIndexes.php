@@ -108,6 +108,7 @@ class NntmuxCreateESIndexes extends Command
                             ],
                         ],
                     ],
+                    'secondary_category_ids' => ['type' => 'integer'],
                     'categories_id' => [
                         'type' => 'integer',
                     ],

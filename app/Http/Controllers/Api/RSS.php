@@ -8,7 +8,9 @@ use App\Facades\Search;
 use App\Models\Category;
 use App\Models\Release;
 use App\Models\WatchlistItem;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Releases\ReleaseBrowseService;
+use App\Services\Releases\ReleaseCategoryFilter;
 use App\Services\Releases\ReleaseSearchService;
 use App\Services\Releases\WatchlistReleaseQuery;
 use Illuminate\Database\Eloquent\Collection;
@@ -27,7 +29,7 @@ class RSS extends ApiController
     /** Releases listed per title in the trending feeds. */
     private const int TRENDING_RELEASES_PER_TITLE = 5;
 
-    private const string RELEASE_COLUMNS = 'r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.tv_episodes_id, r.nfostatus';
+    private const string RELEASE_COLUMNS = SecondaryCategories::PROJECTION.', r.searchname, r.guid, r.postdate, r.categories_id, r.size, r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments, r.adddate, r.videos_id, r.tv_episodes_id, r.nfostatus';
 
     /**
      * @throws \Exception
@@ -254,7 +256,7 @@ class RSS extends ApiController
     {
         $categoryIds = $this->categoryIds($excludedCategories);
 
-        return $categoryIds === [] ? '' : ' AND r.categories_id NOT IN ('.implode(',', $categoryIds).')';
+        return $categoryIds === [] ? '' : ' AND '.ReleaseCategoryFilter::sql($categoryIds, true);
     }
 
     /**
@@ -286,9 +288,9 @@ class RSS extends ApiController
 
         $placeholders = implode(',', array_fill(0, count($imdbIds), '?'));
         $sql = sprintf(
-            "SELECT * FROM (
+            'SELECT * FROM (
                 SELECT
-                    r.searchname, r.guid, r.postdate, r.categories_id, r.size,
+                    '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size,
                     r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments,
                     r.adddate, r.imdbid,
                     m.title, m.year, m.rating, m.plot, m.genre, m.cover, m.tmdbid, m.traktid,
@@ -335,9 +337,9 @@ class RSS extends ApiController
 
         $placeholders = implode(',', array_fill(0, count($videoIds), '?'));
         $sql = sprintf(
-            "SELECT * FROM (
+            'SELECT * FROM (
                 SELECT
-                    r.searchname, r.guid, r.postdate, r.categories_id, r.size,
+                    '.SecondaryCategories::PROJECTION.", r.searchname, r.guid, r.postdate, r.categories_id, r.size,
                     r.totalpart, r.fromname, r.passwordstatus, r.grabs, r.comments,
                     r.adddate, r.videos_id, r.tv_episodes_id,
                     v.title, v.started, v.tvdb, v.tvmaze, v.trakt, v.tmdb, v.countries_id,

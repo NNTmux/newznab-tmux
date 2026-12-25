@@ -21,6 +21,9 @@
                             @else
                                 Other
                             @endif
+                            @foreach(\App\Services\Categorization\SecondaryCategories::labels([$release]) as $label)
+                                <a href="{{ route('browse', ['parentCategory' => $sidebarParent, 'id' => $label]) }}" class="block text-link hover:underline dark:text-primary-400">{{ $label }}</a>
+                            @endforeach
                         </dd>
                     </div>
                     <div class="{{ $sidebarRow }}">
