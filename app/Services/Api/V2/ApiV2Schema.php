@@ -57,7 +57,7 @@ final readonly class ApiV2Schema
                     'content' => ['application/json' => ['schema' => self::ref('Error')]]],
             ],
         ];
-        if (! $endpoint['authentication_required']) {
+        if (! $endpoint['authenticationRequired']) {
             $operation['security'] = [];
             $operation['responses'][304] = ['description' => 'Capabilities unchanged'];
 
@@ -73,7 +73,7 @@ final readonly class ApiV2Schema
                 'airdate' => ['type' => 'string', 'format' => 'date'],
                 'include' => ['type' => 'string', 'description' => 'Comma-separated media, artwork and availability groups.'],
                 'sort' => ['type' => 'string', 'example' => 'posted_desc'],
-                'cursor' => ['type' => 'string', 'description' => 'Start with an empty string, then use pagination.next_cursor.'],
+                'cursor' => ['type' => 'string', 'description' => 'Start with an empty string, then use pagination.nextCursor.'],
                 'year' => ['type' => 'integer', 'minimum' => 1000, 'maximum' => 9999],
                 'cat' => $method === 'QUERY' ? ['oneOf' => [['type' => 'string'], ['type' => 'integer'], ['type' => 'array', 'items' => ['type' => ['integer', 'string']]]]] : ['type' => 'string'],
                 'season','ep','episode','vid','tvdbid','tmdbid','tvmazeid','traktid','rid','anidbid','anilistid' => ['type' => ['string', 'integer']],
@@ -122,36 +122,40 @@ final readonly class ApiV2Schema
         $date = $string + ['format' => 'date-time'];
         $object = ['type' => 'object'];
         $strings = ['type' => 'array', 'items' => $text];
+        $category = ['id' => $number, 'name' => $string];
+        $categories = ['parentId' => $number, 'parentName' => $string] + $category;
+        $memberships = ['type' => 'array', 'minItems' => 2, 'maxItems' => 3, 'description' => 'Assigned subcategories, primary first. Present for releases with multiple subcategories.'];
         $base = [
-            'guid' => $text, 'title' => $text, 'details' => $text, 'category' => $number, 'category_name' => $string,
-            'added' => $text, 'usenetdate' => $text, 'size' => $legacy, 'files' => $legacy, 'grabs' => $legacy, 'comments' => $legacy, 'password' => $legacy,
-            'media_type' => $text, 'group' => $string, 'size_bytes' => $integer, 'published_at' => $date, 'indexed_at' => $date,
-            'categories' => self::obj(['parent_id' => $number, 'parent_name' => $string, 'id' => $number, 'name' => $string]),
+            'guid' => $text, 'title' => $text, 'details' => $text, 'category' => $number, 'categoryName' => $string,
+            'added' => $text, 'usenetDate' => $text, 'files' => $legacy, 'grabs' => $legacy, 'comments' => $legacy, 'password' => $legacy,
+            'mediaType' => $text, 'group' => $string, 'sizeBytes' => $integer, 'publishedAt' => $date, 'indexedAt' => $date,
+            'categories' => self::obj($categories + ['subcategories' => $memberships + ['items' => self::obj($category)]], array_keys($categories)),
             'identifiers' => self::obj(['imdb' => $string] + array_fill_keys(['tmdb', 'tvdb', 'trakt', 'tvmaze', 'tvrage', 'anidb'], $integer), []),
             'links' => self::obj(array_fill_keys(['details', 'web', 'download'], $text + ['format' => 'uri'])),
         ];
         $optional = [
-            'url' => $text, 'link' => $text, 'episode_title' => $string, 'season' => $string, 'episode' => $string, 'tvairdate' => $string,
-            'tv' => self::obj(['season' => $integer, 'episode' => $integer, 'episode_title' => $string, 'airdate' => $string + ['format' => 'date']]),
+            'categoryIds' => $memberships + ['items' => $number],
+            'url' => $text, 'link' => $text, 'episodeTitle' => $string, 'season' => $string, 'episode' => $string, 'tvAirDate' => $string,
+            'tv' => self::obj(['season' => $integer, 'episode' => $integer, 'episodeTitle' => $string, 'airDate' => $string + ['format' => 'date']]),
             'movie' => self::obj(['title' => $string, 'year' => $integer]),
             'music' => self::obj(['artist' => $string, 'album' => $string, 'year' => $integer]),
             'book' => self::obj(['author' => $string, 'title' => $string]),
             'anime' => self::obj(['anidb' => $integer, 'anilist' => $integer]),
             'availability' => self::obj(array_fill_keys(['nfo', 'preview', 'password'], ['type' => ['boolean', 'null']])),
             'artwork' => self::obj(['cover' => $string]),
-        ] + array_fill_keys(['imdbid', 'tmdbid', 'traktid', 'tvdbid', 'tvrageid', 'tvmazeid'], $legacy);
+        ] + array_fill_keys(['imdbId', 'tmdbId', 'traktId', 'tvdbId', 'tvrageId', 'tvmazeId'], $legacy);
         $allowance = self::obj(['used' => $number, 'limit' => $number, 'remaining' => $number]);
 
         return [
             'Release' => self::obj($base + $optional, array_keys($base)),
             'Page' => self::obj([
-                'Total' => $number, 'apiCurrent' => $number, 'apiMax' => $legacy, 'grabCurrent' => $number, 'grabMax' => $legacy,
+                'total' => $number, 'apiCurrent' => $number, 'apiMax' => $legacy, 'grabCurrent' => $number, 'grabMax' => $legacy,
                 'apiOldestTime' => $text, 'grabOldestTime' => $text,
                 'usage' => self::obj(['requests' => $allowance, 'downloads' => $allowance]),
-                'pagination' => self::obj(['total' => $number, 'offset' => $number, 'limit' => $number, 'returned' => $number, 'has_more' => $bool, 'next_offset' => $integer, 'next_cursor' => $string]),
+                'pagination' => self::obj(['total' => $number, 'offset' => $number, 'limit' => $number, 'returned' => $number, 'hasMore' => $bool, 'nextOffset' => $integer, 'nextCursor' => $string]),
                 'results' => ['type' => 'array', 'items' => self::ref('Release')],
             ]),
-            'Error' => self::obj(['error' => $text, 'code' => $text, 'status' => $number, 'retryable' => $bool, 'parameter' => $text, 'retry_after' => $number], ['error', 'code', 'status', 'retryable']),
+            'Error' => self::obj(['error' => $text, 'code' => $text, 'status' => $number, 'retryable' => $bool, 'parameter' => $text, 'retryAfter' => $number], ['error', 'code', 'status', 'retryable']),
             'Capabilities' => self::obj([
                 'api' => self::obj([
                     'name' => $text, 'version' => $text, 'format' => $text, 'authentication' => $strings, 'pagination' => $strings,
@@ -159,10 +163,10 @@ final readonly class ApiV2Schema
                 ]),
                 'server' => $object, 'searching' => $object, 'limits' => self::obj(['max' => $number, 'default' => $number]),
                 'endpoints' => ['type' => 'object', 'additionalProperties' => self::obj([
-                    'path' => $text, 'methods' => $strings, 'filters' => $strings, 'authentication_required' => $bool,
+                    'path' => $text, 'methods' => $strings, 'filters' => $strings, 'authenticationRequired' => $bool,
                     'browse' => $bool, 'identifiers' => $strings, 'include' => $strings, 'sort' => $strings,
                     'directions' => $strings, 'pagination' => $strings,
-                ], ['path', 'methods', 'filters', 'authentication_required'])],
+                ], ['path', 'methods', 'filters', 'authenticationRequired'])],
                 'categories' => ['type' => 'array', 'items' => $object],
             ]),
             'Upload' => self::obj(['success' => $bool, 'status' => $text, 'name' => $text, 'category' => $legacy, 'files' => $object]),

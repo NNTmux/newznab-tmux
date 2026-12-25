@@ -267,8 +267,8 @@ class ApiRequestMatrixTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertIsString($content);
-        $this->assertSame('Movies > WEBDL', $response->getData(true)['results'][0]['category_name']);
-        $this->assertStringContainsString('"category_name":"Movies > WEBDL"', $content);
+        $this->assertSame('Movies > WEBDL', $response->getData(true)['results'][0]['categoryName']);
+        $this->assertStringContainsString('"categoryName":"Movies > WEBDL"', $content);
         $this->assertStringNotContainsString('\u003E', $content);
     }
 
@@ -719,7 +719,9 @@ class ApiRequestMatrixTest extends TestCase
         $menu = $apiController->getForMenu();
 
         $this->assertSame('alt.binaries.test', $menu['groups'][0]['name']);
+        $this->assertArrayHasKey('lastupdate', $menu['groups'][0]);
         $this->assertSame('Test Genre', $menu['genres'][0]['name']);
+        $this->assertSame(3000, $menu['genres'][0]['categoryid']);
     }
 
     public function test_v1_caps_catalogs_are_served_from_cache_between_requests(): void
@@ -739,7 +741,9 @@ class ApiRequestMatrixTest extends TestCase
         $this->getJson('/api/v2/capabilities')
             ->assertOk()
             ->assertJsonPath('groups.0.name', 'alt.binaries.test')
-            ->assertJsonPath('genres.0.name', 'Test Genre');
+            ->assertJsonPath('genres.0.name', 'Test Genre')
+            ->assertJsonPath('genres.0.categoryId', 3000)
+            ->assertJsonStructure(['groups' => [['lastUpdate']]]);
     }
 
     public function test_caps_advertise_the_configured_page_limits(): void
@@ -755,7 +759,7 @@ class ApiRequestMatrixTest extends TestCase
         $this->getJson('/api/v2/capabilities')->assertJsonPath('limits', ['max' => 300, 'default' => 300]);
     }
 
-    public function test_v2_details_response_shape_is_unchanged(): void
+    public function test_v2_details_returns_camel_case_fields(): void
     {
         $token = (string) DB::table('users')->value('api_token');
 
@@ -765,8 +769,11 @@ class ApiRequestMatrixTest extends TestCase
             ->assertJsonPath('details', 'http://localhost/details/release-guid')
             ->assertJsonPath('link', 'http://localhost/getnzb?id=release-guid.nzb&r='.$token)
             ->assertJsonPath('category', 5030)
-            ->assertJsonPath('category_name', 'TV > SD')
-            ->assertJsonPath('size', 123456)
+            ->assertJsonPath('categoryName', 'TV > SD')
+            ->assertJsonStructure(['usenetDate', 'imdbId', 'tmdbId', 'traktId', 'tvAirDate', 'tvdbId', 'tvrageId', 'tvmazeId',
+                'publishedAt', 'indexedAt', 'tv' => ['episodeTitle', 'airDate']])
+            ->assertJsonMissingPath('size')
+            ->assertJsonPath('sizeBytes', 123456)
             ->assertJsonPath('files', 10)
             ->assertJsonPath('grabs', 2)
             ->assertJsonPath('comments', 1)
@@ -1264,16 +1271,16 @@ class ApiRequestMatrixTest extends TestCase
             collect([$this->releaseRow(12)]),
         );
         $codec = app(SearchCursorCodec::class);
-        $cursor = $codec->decode($this->getJson($path)->assertOk()->json('pagination.next_cursor'));
+        $cursor = $codec->decode($this->getJson($path)->assertOk()->json('pagination.nextCursor'));
         $token = static fn (array $tuple): string => $codec->encode(new SearchCursor(
             $tuple, $cursor->total, $cursor->queryHash, $cursor->driver, $cursor->indexGeneration, time() + 60,
         ));
         $a = $token([100, 42]);
         $b = $token([100, 42]);
         $this->assertNotSame($a, $b);
-        $this->getJson($path.urlencode($a))->assertOk()->assertJsonPath('Total', 11);
-        $this->getJson($path.urlencode($b))->assertOk()->assertJsonPath('Total', 11);
-        $this->getJson($path.urlencode($token([42, 100])))->assertOk()->assertJsonPath('Total', 12);
+        $this->getJson($path.urlencode($a))->assertOk()->assertJsonPath('total', 11);
+        $this->getJson($path.urlencode($b))->assertOk()->assertJsonPath('total', 11);
+        $this->getJson($path.urlencode($token([42, 100])))->assertOk()->assertJsonPath('total', 12);
         $this->getJson($path.urlencode('bad'.$b))->assertBadRequest();
     }
 
@@ -1299,7 +1306,7 @@ class ApiRequestMatrixTest extends TestCase
 
         $cursor = (string) $this->getJson('/api/v2/search?api_token='.$token.'&id=ubuntu&cat=2000,5030&limit=1&cursor=')
             ->assertOk()
-            ->json('pagination.next_cursor');
+            ->json('pagination.nextCursor');
         $this->assertNotSame('', $cursor);
 
         $equivalent = [
@@ -1624,6 +1631,8 @@ class ApiRequestMatrixTest extends TestCase
         $this->getJson('/api/v2/search?api_token='.$this->apiToken().'&id=ubuntu')
             ->assertServiceUnavailable()
             ->assertHeader('Retry-After', '30')
+            ->assertJsonPath('retryAfter', 30)
+            ->assertJsonPath('code', 'search_unavailable')
             ->assertJsonPath('error', 'Search is temporarily unavailable, retry shortly');
 
         $this->getJson('/api/v2/search?api_token='.$this->apiToken().'&id=ubuntu')
@@ -1656,7 +1665,63 @@ class ApiRequestMatrixTest extends TestCase
 
         $this->getJson('/api/v2/search?api_token='.$this->apiToken().'&id=ubuntu')
             ->assertOk()
-            ->assertJsonPath('results.0.guid', 'movie-release-guid');
+            ->assertJsonPath('results.0.guid', 'movie-release-guid')
+            ->assertJsonMissingPath('results.0.categories.subcategories')
+            ->assertJsonMissingPath('results.0.categoryIds');
+    }
+
+    public function test_v2_details_and_indexed_search_show_all_named_subcategories_primary_first(): void
+    {
+        $this->prepareMedia(true);
+        DB::table('root_categories')->where('id', 2000)->update(['title' => 'Movies']);
+        $subcategories = [
+            ['id' => 2045, 'name' => 'UHD'],
+            ['id' => 2060, 'name' => 'BluRay'],
+            ['id' => 2090, 'name' => 'X265'],
+        ];
+        foreach ($subcategories as $category) {
+            DB::table('categories')->insert(['id' => $category['id'], 'root_categories_id' => 2000, 'title' => $category['name']]);
+        }
+        DB::table('categories')->insert([
+            ['id' => 5045, 'root_categories_id' => 5000, 'title' => 'UHD'],
+            ['id' => 5010, 'root_categories_id' => 5000, 'title' => 'WEB-DL'],
+        ]);
+        DB::table('releases')->where('id', 1)->update(['categories_id' => 2045]);
+        DB::table('release_categories')->insert([
+            ['releases_id' => 1, 'categories_id' => 2060],
+            ['releases_id' => 1, 'categories_id' => 2090],
+        ]);
+        Search::shouldReceive('searchReleasesFiltered')->once()->andReturn([
+            'ids' => [1, 2], 'total' => 2, 'fuzzy' => false,
+            'documents' => [[
+                'id' => 1, 'guid' => 'release-guid', 'categories_id' => 2045, 'category_name' => 'Movies > UHD',
+                'secondary_category_ids' => [2060, 2090], 'searchname' => 'Movie.UHD.BluRay.2160p.x265',
+                'postdate_ts' => 1792713600, 'adddate_ts' => 1792713600,
+            ], [
+                'id' => 2, 'guid' => 'tv-guid', 'categories_id' => 5045, 'category_name' => 'TV > UHD',
+                'secondary_category_ids' => [5010], 'searchname' => 'Show.S01E01.2160p.WEB-DL',
+                'postdate_ts' => 1792713599, 'adddate_ts' => 1792713599,
+            ]],
+        ]);
+
+        $details = $this->getJson('/api/v2/details?id=release-guid')->assertOk();
+        $search = $this->getJson('/api/v2/search')->assertOk();
+        $this->assertCamelCaseKeys($details->json());
+        $this->assertCamelCaseKeys($search->json());
+        foreach (['' => $details, 'results.0.' => $search] as $prefix => $response) {
+            $response
+                ->assertJsonPath($prefix.'category', 2045)
+                ->assertJsonPath($prefix.'categories.parentId', 2000)
+                ->assertJsonPath($prefix.'categories.id', 2045)
+                ->assertJsonPath($prefix.'categories.name', 'UHD')
+                ->assertJsonPath($prefix.'categoryIds', [2045, 2060, 2090])
+                ->assertJsonPath($prefix.'categories.subcategories', $subcategories);
+        }
+        $search->assertJsonPath('results.1.categoryIds', [5045, 5010])
+            ->assertJsonPath('results.1.categories.subcategories', [
+                ['id' => 5045, 'name' => 'UHD'],
+                ['id' => 5010, 'name' => 'WEB-DL'],
+            ]);
     }
 
     public function test_v2_capabilities_only_advertise_filters_the_endpoints_apply(): void
@@ -1669,7 +1734,7 @@ class ApiRequestMatrixTest extends TestCase
             $this->assertContains('maxsize', $parameters, $function);
             $this->assertNotContains('genre', $parameters, $function);
         }
-        $this->assertContains('minsize', explode(',', $searching['anime-search']['supportedParams']));
+        $this->assertContains('minsize', explode(',', $searching['animeSearch']['supportedParams']));
     }
 
     public function test_name_sorted_api_search_orders_all_index_candidates_by_name_before_paging(): void
@@ -1733,11 +1798,12 @@ class ApiRequestMatrixTest extends TestCase
         $row->imdbid = '0816692';
         $this->bindSearchMocks()->shouldReceive('apiSearch')->once()->andReturn(collect([$row]));
         $this->withToken($this->apiToken())->getJson('/api/v2/search?query=ubuntu&limit=1')
-            ->assertOk()->assertJsonPath('results.0.size', '4294967296')
-            ->assertJsonPath('results.0.size_bytes', 4294967296)
+            ->assertOk()->assertJsonMissingPath('results.0.size')
+            ->assertJsonPath('results.0.sizeBytes', 4294967296)
+            ->assertJsonPath('results.0.imdbId', '0816692')
             ->assertJsonPath('results.0.identifiers.imdb', 'tt0816692')
             ->assertJsonPath('results.0.links.download', url('/api/v2/getnzb?id=movie-release-guid'))
-            ->assertJsonPath('pagination.next_offset', 1)->assertJsonPath('usage.requests.remaining', 999);
+            ->assertJsonPath('pagination.nextOffset', 1)->assertJsonPath('usage.requests.remaining', 999);
         $this->queryJson('/api/v2/search', ['api_token' => $this->apiToken(), 'id' => 'ubuntu', 'limit' => 1])
             ->assertOk()->assertJsonPath('apiCurrent', 2);
         $this->assertSame(['/api/v2/search?id=ubuntu&limit=1'], DB::table('user_requests')->distinct()->pluck('request')->all());
@@ -1754,7 +1820,8 @@ class ApiRequestMatrixTest extends TestCase
             ->assertOk()->assertHeader('X-RateLimit-Remaining', '0');
         $response = $this->getJson('/api/v2/search?id=ubuntu&api_token='.$this->apiToken())
             ->assertTooManyRequests()->assertJsonPath('code', 'rate_limit_exceeded')->assertJsonPath('retryable', true);
-        $this->assertSame((int) $response->headers->get('Retry-After'), $response->json('retry_after'));
+        $this->assertSame((int) $response->headers->get('Retry-After'), $response->json('retryAfter'));
+        $response->assertJsonMissingPath('retry_after');
         $this->assertDatabaseCount('user_requests', 1);
     }
 
@@ -1763,10 +1830,10 @@ class ApiRequestMatrixTest extends TestCase
         $this->bindSearchMocks()->shouldReceive('apiSearch')->twice()->andReturn(collect([$this->releaseRow(2)]), collect([$this->releaseRow(2)]));
         $this->withToken($this->apiToken());
         $cursor = $this->getJson('/api/v2/search?query=ubuntu&limit=1&minage=2&maxsize=4096&cursor=')
-            ->assertOk()->assertJsonPath('pagination.offset', 0)->assertJsonPath('pagination.has_more', true)->json('pagination.next_cursor');
+            ->assertOk()->assertJsonPath('pagination.offset', 0)->assertJsonPath('pagination.hasMore', true)->json('pagination.nextCursor');
         $body = ['id' => 'ubuntu', 'limit' => 1, 'minage' => 2, 'maxsize' => 4096, 'cursor' => $cursor, 'api_token' => $this->apiToken()];
         $this->queryJson('/api/v2/search', $body)->assertOk()->assertJsonPath('pagination.offset', 1)
-            ->assertJsonPath('pagination.has_more', false)->assertJsonPath('pagination.next_cursor', null);
+            ->assertJsonPath('pagination.hasMore', false)->assertJsonPath('pagination.nextCursor', null);
         $body['maxsize'] = 4097;
         $this->queryJson('/api/v2/search', $body)->assertBadRequest()->assertJsonPath('code', 'invalid_cursor');
     }
@@ -1783,8 +1850,25 @@ class ApiRequestMatrixTest extends TestCase
 
     public function test_v2_capabilities_match_schema_and_public_download_contract(): void
     {
-        $caps = $this->getJson('/api/v2/capabilities')->assertOk()->assertJsonPath('api.authentication.0', 'bearer')->json();
+        $caps = $this->getJson('/api/v2/capabilities')->assertOk()
+            ->assertJsonPath('api.authentication.0', 'bearer')
+            ->assertJsonPath('api.authentication.1', 'api_token')
+            ->assertJsonPath('api.features.httpQuery', true)
+            ->assertJsonPath('endpoints.getNzb.path', '/api/v2/getnzb')
+            ->assertJsonPath('endpoints.nzbAdd.path', '/api/v2/nzbadd')
+            ->assertJsonPath('endpoints.tv.authenticationRequired', true)
+            ->assertJsonPath('endpoints.tv.identifiers.1', 'tvdbid')
+            ->json();
+        $this->assertCamelCaseKeys($caps);
         $schema = app(ApiV2Schema::class)->document();
+        $release = $schema['components']['schemas']['Release'];
+        self::assertArrayNotHasKey('size', $release['properties']);
+        self::assertSame('int64', $release['properties']['sizeBytes']['format']);
+        $categories = $release['properties']['categories'];
+        self::assertSame('integer', $release['properties']['categoryIds']['items']['type']);
+        self::assertNotContains('categoryIds', $release['required']);
+        self::assertSame(['id', 'name'], $categories['properties']['subcategories']['items']['required']);
+        self::assertNotContains('subcategories', $categories['required']);
         foreach ($caps['endpoints'] as $endpoint) {
             foreach ($endpoint['methods'] as $method) {
                 $this->assertArrayHasKey(strtolower($method), $schema['paths'][$endpoint['path']]);
@@ -1805,7 +1889,7 @@ class ApiRequestMatrixTest extends TestCase
         )->andReturn(['ids' => [], 'total' => 0, 'fuzzy' => false]);
         $this->withToken($this->apiToken());
         $url = '/api/v2/search?minage=2&minsize=12&maxsize=4294967296&limit=5';
-        $this->getJson($url.'&query=release')->assertOk()->assertJsonPath('pagination.has_more', false);
+        $this->getJson($url.'&query=release')->assertOk()->assertJsonPath('pagination.hasMore', false);
         $this->getJson($url)->assertOk()->assertJsonPath('pagination.total', 0);
     }
 
@@ -1864,7 +1948,7 @@ class ApiRequestMatrixTest extends TestCase
         DB::table('releases')->update(['bookinfo_id' => 1, 'categories_id' => 7020]);
         $this->getJson('/api/v2/books?title=Foundation&author=Asimov&include=media')->assertOk()->assertJsonPath('results.0.book.author', 'Isaac Asimov');
         $this->getJson('/api/v2/details?id=release-guid&include=media')->assertOk()->assertJsonPath('guid', 'release-guid')
-            ->assertJsonPath('book.title', 'Foundation')->assertJsonPath('media_type', 'book')->assertJsonPath('group', 'alt.binaries.test');
+            ->assertJsonPath('book.title', 'Foundation')->assertJsonPath('mediaType', 'book')->assertJsonPath('group', 'alt.binaries.test');
     }
 
     public function test_v2_external_identifiers_year_specials_and_daily_episodes(): void
@@ -1881,7 +1965,7 @@ class ApiRequestMatrixTest extends TestCase
         DB::table('releases')->update(['videos_id' => 1, 'tv_episodes_id' => 1, 'categories_id' => 5030]);
         $tv = '/api/v2/tv?tvdbid=123&cat=5030&';
         foreach (['season=0&episode=3', 'season=2025&ep=11/10', 'airdate=2025-11-10'] as $query) {
-            $this->getJson($tv.$query)->assertOk()->assertJsonPath('results.0.tv.season', 0)->assertJsonPath('results.0.tv.episode_title', 'Special');
+            $this->getJson($tv.$query)->assertOk()->assertJsonPath('results.0.tv.season', 0)->assertJsonPath('results.0.tv.episodeTitle', 'Special');
         }
         $this->getJson($tv.'season=1&episode=3')->assertOk()->assertJsonCount(0, 'results');
         $this->getJson($tv.'tmdbid=999&query=Ubuntu')->assertOk()->assertJsonCount(0, 'results');
@@ -1917,7 +2001,7 @@ class ApiRequestMatrixTest extends TestCase
                 ->assertDontSee('href="'.url('/api/v2/nzbadd'), false);
             $token = rawurlencode($user->api_token);
             foreach (ApiV2Contract::endpoints() as $endpoint) {
-                if ($endpoint['authentication_required'] && in_array('GET', $endpoint['methods'], true)) {
+                if ($endpoint['authenticationRequired'] && in_array('GET', $endpoint['methods'], true)) {
                     $page->assertSee('href="'.url($endpoint['path']).'?', false);
                 }
             }
@@ -1939,6 +2023,19 @@ class ApiRequestMatrixTest extends TestCase
             ->assertJsonPath('components.securitySchemes.bearer.scheme', 'bearer');
         $this->get('/apiv2help/postman')->assertDownload('nntmux_api_v2.postman_collection.json');
         $this->get('/apiv2help/sample')->assertDownload('NNTmuxClient.cs');
+    }
+
+    /** @param array<array-key, mixed> $payload */
+    private function assertCamelCaseKeys(array $payload): void
+    {
+        foreach ($payload as $key => $value) {
+            if (is_string($key)) {
+                self::assertMatchesRegularExpression('/^[a-z][a-zA-Z0-9]*$/D', $key);
+            }
+            if (is_array($value)) {
+                $this->assertCamelCaseKeys($value);
+            }
+        }
     }
 
     private function prepareMedia(bool $indexed = false): void

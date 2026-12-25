@@ -167,7 +167,7 @@ class ApiV2Controller extends BasePageController
         }
         $pagination = [
             'total' => $total, 'offset' => $offset, 'limit' => $context['limit'], 'returned' => count($rows),
-            'has_more' => $hasMore, 'next_offset' => ! $context['enabled'] && $hasMore ? $nextOffset : null, 'next_cursor' => $nextCursor,
+            'hasMore' => $hasMore, 'nextOffset' => ! $context['enabled'] && $hasMore ? $nextOffset : null, 'nextCursor' => $nextCursor,
         ];
 
         // Read display statistics only for responses that actually include them.

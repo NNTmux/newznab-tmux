@@ -25,21 +25,21 @@ final class DetailsData extends Data
         public string $details,
         public string $link,
         public int $category,
-        public ?string $category_name,
+        public ?string $categoryName,
         public string $added,
-        public int|string|null $size,
+        public ?int $sizeBytes,
         public int|string|null $files,
         public int|string|null $grabs,
         public int|string|null $comments,
         public int|string|null $password,
-        public string $usenetdate,
-        public Optional|int|string|null $imdbid = new Optional,
-        public Optional|int|string|null $tmdbid = new Optional,
-        public Optional|int|string|null $traktid = new Optional,
-        public Optional|string|null $tvairdate = new Optional,
-        public Optional|int|string|null $tvdbid = new Optional,
-        public Optional|int|string|null $tvrageid = new Optional,
-        public Optional|int|string|null $tvmazeid = new Optional,
+        public string $usenetDate,
+        public Optional|int|string|null $imdbId = new Optional,
+        public Optional|int|string|null $tmdbId = new Optional,
+        public Optional|int|string|null $traktId = new Optional,
+        public Optional|string|null $tvAirDate = new Optional,
+        public Optional|int|string|null $tvdbId = new Optional,
+        public Optional|int|string|null $tvrageId = new Optional,
+        public Optional|int|string|null $tvmazeId = new Optional,
     ) {}
 
     public static function fromRelease(Release|\stdClass $release, User $user): self
@@ -70,31 +70,31 @@ final class DetailsData extends Data
             'details' => $detailsBaseUrl.$guid,
             'link' => $getNzbBaseUrl.'?id='.$guid.'.nzb&r='.$user->api_token,
             'category' => $categoriesId,
-            'category_name' => $get('category_name'),
+            'categoryName' => $get('category_name'),
             'added' => Carbon::parse($get('adddate'))->toRssString(),
-            'size' => $get('size'),
+            'sizeBytes' => isset($release->size) ? (int) $release->size : null,
             'files' => $get('totalpart'),
             'grabs' => $get('grabs'),
             'comments' => $get('comments'),
             'password' => $get('passwordstatus'),
-            'usenetdate' => Carbon::parse($get('postdate'))->toRssString(),
+            'usenetDate' => Carbon::parse($get('postdate'))->toRssString(),
         ];
 
         if (in_array($categoriesId, Category::MOVIES_GROUP, true)) {
             return $base + [
-                'imdbid' => $get('imdbid'),
+                'imdbId' => $get('imdbid'),
             ];
         }
 
         if (in_array($categoriesId, Category::TV_GROUP, true)) {
             return $base + [
-                'imdbid' => $get('imdb'),
-                'tmdbid' => $get('tmdb'),
-                'traktid' => $get('trakt'),
-                'tvairdate' => $get('firstaired'),
-                'tvdbid' => $get('tvdb'),
-                'tvrageid' => $get('tvrage'),
-                'tvmazeid' => $get('tvmaze'),
+                'imdbId' => $get('imdb'),
+                'tmdbId' => $get('tmdb'),
+                'traktId' => $get('trakt'),
+                'tvAirDate' => $get('firstaired'),
+                'tvdbId' => $get('tvdb'),
+                'tvrageId' => $get('tvrage'),
+                'tvmazeId' => $get('tvmaze'),
             ];
         }
 

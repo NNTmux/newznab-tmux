@@ -2,6 +2,8 @@
 
 Code-first reference for the JSON API under `/api/v2`.
 
+All JSON response keys use camelCase, including `total`, `categoryName`, `imdbId` and `tvAirDate`. The API returns only the camelCase spelling. Request parameter names, URL paths and error code values are unchanged. For example, `endpoints.getNzb.path` is `/api/v2/getnzb` and `endpoints.getNzb.authenticationRequired` is true.
+
 See the [API v2 developer guide](api-v2/README.md) for the Newznab migration map, implementation changes, C# client, OpenAPI schema and Postman collection.
 
 ## Authentication and Rate Limits
@@ -58,7 +60,7 @@ unsupported type`) before the request is counted.
 Zero disables each size or age bound. Sizes are inclusive 64-bit byte counts. Ages use the Usenet post date and whole days of 86,400 seconds, with a maximum input of 100,000 days. The legacy value `maxage=-1` also disables that bound. Reversed active ranges return 400. Filtering precedes counting and paging. Discover effective limits on this site through `/capabilities`.
 
 Text search with `sort=name_asc|name_desc` orders by name across the 2,000 most
-recent matches (after all filters); `Total` is capped at that number, so paging
+recent matches (after all filters); `total` is capped at that number, so paging
 never goes past what the ordering covers.
 
 ## Search and browse
@@ -78,13 +80,13 @@ External IDs take precedence over text. A missing match yields an empty page. IM
 
 ## Reading pages and releases
 
-The existing `Total`, `results`, flat quota fields and original release fields retain their types. The following excerpt shows the extra page fields.
+Each page includes `total`, `results`, flat quota fields, `pagination` and `usage`.
 
 ```json
 {
   "pagination": {
     "total": 85, "offset": 0, "limit": 50, "returned": 50,
-    "has_more": true, "next_offset": 50, "next_cursor": null
+    "hasMore": true, "nextOffset": 50, "nextCursor": null
   },
   "usage": {
     "requests": {"used": 10, "limit": 1000, "remaining": 990},
@@ -93,18 +95,19 @@ The existing `Total`, `results`, flat quota fields and original release fields r
 }
 ```
 
-Follow `next_offset` for offset paging. For cursor paging start with `cursor=`, URL-encode each opaque `next_cursor` and keep every filter, include and page size unchanged. Stop at null. A nonzero offset with a cursor returns 400. Restart on `invalid_cursor` and skip previously seen GUIDs. For periodic sync start a new newest-first search each run and overlap pages to tolerate inserts.
+Follow `nextOffset` for offset paging. For cursor paging start with `cursor=`, URL-encode each opaque `nextCursor` and keep every filter, include and page size unchanged. Stop at null. A nonzero offset with a cursor returns 400. Restart on `invalid_cursor` and skip previously seen GUIDs. For periodic sync start a new newest-first search each run and overlap pages to tolerate inserts.
 
 Use a single release model for `results[]` and `GET /details?id=GUID`.
 
 | Field | Meaning |
 |---|---|
-| `guid`, `title`, `group`, `media_type` | Stable release key, display title, nullable Usenet group and media classification |
-| `published_at`, `indexed_at` | UTC ISO 8601 posting and indexing times, nullable |
-| `size_bytes` | Nullable 64-bit integer |
-| `categories` | Numeric `id`, `parent_id` with nullable `name`, `parent_name` |
+| `guid`, `title`, `group`, `mediaType` | Stable release key, display title, nullable Usenet group and media classification |
+| `publishedAt`, `indexedAt` | UTC ISO 8601 posting and indexing times, nullable |
+| `sizeBytes` | Nullable 64-bit integer |
+| `categories` | Primary subcategory (`id`, `name`) and parent (`parentId`, `parentName`). Names can be null. |
+| `categories.subcategories`, `categoryIds` | For releases with multiple subcategories, these lists contain all assigned subcategories as `{id, name}` objects and numeric IDs respectively, primary first. The parent is separate. |
 | `identifiers` | Applicable provider IDs. IMDb uses a tt-prefixed string, others are integers. Unknown values can be null. |
-| `tv` | Nullable season, episode, episode_title and airdate for TV and anime |
+| `tv` | Nullable `season`, `episode`, `episodeTitle` and `airDate` for TV and anime |
 | `links` | Token-free `details`, `download` and `web` URLs. Legacy `url` on results and `link` on details still contain a token. |
 | `include=media` | Applicable `movie`, `music`, `book` or `anime` object with nullable metadata |
 | `include=availability,artwork` | Nullable boolean `availability.nfo`, `preview` and `password`, plus nullable `artwork.cover` |
@@ -119,7 +122,7 @@ Check for `application/x-nzb` on a successful grab. A grab consumes quota. Redac
 
 ## Errors
 
-Use HTTP status and `code` for control flow. Keep `error` for display. Validation can include `parameter`. Retry temporary failures only with bounded backoff. Respect `Retry-After` and `retry_after` (seconds) when available. A rolling quota may require waiting hours.
+Use HTTP status and `code` for control flow. Keep `error` for display. Validation can include `parameter`. Retry temporary failures only with bounded backoff. Respect `Retry-After` and `retryAfter` (seconds) when available. A rolling quota may require waiting hours.
 
 | HTTP | Codes |
 |---|---|

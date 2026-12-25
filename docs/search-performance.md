@@ -3,7 +3,7 @@
 The website, Newznab API, and API v2 share the release search contract in
 `app/Services/Search/DTO`. Offset responses keep exact totals. API v2 also accepts an
 empty `cursor` parameter to start cursor-mode pagination and returns the next opaque,
-signed cursor in `pagination.next_cursor`.
+signed cursor in `pagination.nextCursor`.
 
 ## Baseline and validation
 

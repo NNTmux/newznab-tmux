@@ -51,7 +51,7 @@ await foreach (var page in client.PagesAsync(args.FirstOrDefault() ?? "search?li
 public sealed class NNTmuxClient(HttpClient http)
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
     async Task<HttpResponseMessage> SendAsync(string path, CancellationToken ct, bool retry = true)
@@ -119,13 +119,15 @@ public record Allowance(long Used, long Limit, long Remaining);
 public record Release(string Guid, string Title, string MediaType, string? Group, long? SizeBytes,
     DateTimeOffset? PublishedAt, DateTimeOffset? IndexedAt, Categories Categories,
     Identifiers Identifiers, Links Links, Episode? Tv, Movie? Movie, Music? Music, Book? Book,
-    Availability? Availability, Artwork? Artwork, Anime? Anime);
-public record Categories(int ParentId, string? ParentName, int Id, string? Name);
+    Availability? Availability, Artwork? Artwork, Anime? Anime, int[]? CategoryIds);
+public record Categories(int ParentId, string? ParentName, int Id, string? Name,
+    Subcategory[]? Subcategories);
+public record Subcategory(int Id, string? Name);
 public record Identifiers(string? Imdb, long? Tmdb, long? Trakt, long? Tvdb, long? Tvmaze,
     long? Tvrage, long? Anidb);
 public record Links(Uri Details, Uri Download, Uri Web);
 public record Episode(int? Season, [property: System.Text.Json.Serialization.JsonPropertyName("episode")]
-    int? Number, string? EpisodeTitle, DateOnly? Airdate);
+    int? Number, string? EpisodeTitle, DateOnly? AirDate);
 public record Movie(string? Title, int? Year);
 public record Music(string? Artist, string? Album, int? Year);
 public record Book(string? Author, string? Title);

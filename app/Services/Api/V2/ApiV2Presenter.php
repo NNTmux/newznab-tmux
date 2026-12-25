@@ -40,7 +40,7 @@ final class ApiV2Presenter
         }
 
         $payload = array_merge(
-            ['Total' => $pagination['total']],
+            ['total' => $pagination['total']],
             $usage,
             ['results' => $results],
         );

@@ -10,9 +10,12 @@ use App\Services\Categorization\SecondaryCategories;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
-/** Request-local enrichment. The default search projection needs no extra SQL. */
+/** Request-local enrichment shared by search results and release details. */
 final class ReleaseMetadata
 {
+    /** @var array<int, string>|null */
+    private ?array $categoryNames = null;
+
     /** @var array<string,object> */
     private array $extra = [];
 
@@ -76,19 +79,25 @@ final class ReleaseMetadata
         $encoded = rawurlencode($guid);
         $data = [
             'guid' => $guid,
-            'media_type' => $type,
+            'mediaType' => $type,
             'group' => ($row->group_name ?? '') ?: null,
-            'published_at' => self::date($row->postdate ?? null),
-            'indexed_at' => self::date($row->adddate ?? null),
-            'size_bytes' => isset($row->size) ? (int) $row->size : null,
-            'categories' => ['parent_id' => $root, 'parent_name' => $row->parent_category ?? ($parent ?: null), 'id' => $category, 'name' => $row->sub_category ?? $name],
+            'publishedAt' => self::date($row->postdate ?? null),
+            'indexedAt' => self::date($row->adddate ?? null),
+            'categories' => ['parentId' => $root, 'parentName' => $row->parent_category ?? ($parent ?: null), 'id' => $category, 'name' => $row->sub_category ?? $name],
             'identifiers' => (object) $ids,
             'links' => ['details' => $base.'/api/v2/details?id='.$encoded, 'download' => $base.'/api/v2/getnzb?id='.$encoded, 'web' => $base.'/details/'.$encoded],
         ];
 
         $secondary = SecondaryCategories::ids($row->secondary_category_ids ?? []);
         if ($secondary !== []) {
-            $data['category_ids'] = [$category, ...$secondary];
+            // Use one cached set of labels for the page, regardless of the combinations returned.
+            $this->categoryNames ??= Category::getByIds([...SecondaryCategories::MOVIES, ...SecondaryCategories::TV])
+                ->pluck('title', 'id')->all();
+            $data['categoryIds'] = [$category, ...$secondary];
+            $data['categories']['subcategories'] = array_map(fn (int $id): array => [
+                'id' => $id,
+                'name' => $this->categoryNames[$id] ?? null,
+            ], $data['categoryIds']);
         }
 
         if ($tv) {
@@ -100,8 +109,8 @@ final class ReleaseMetadata
             $data['tv'] = [
                 'season' => $season,
                 'episode' => self::positive($row->episode ?? null),
-                'episode_title' => property_exists($row, 'episode_name') ? $row->episode_name : (($row->title ?? '') ?: null),
-                'airdate' => empty($row->firstaired) || str_starts_with((string) $row->firstaired, '0000-') ? null : substr((string) $row->firstaired, 0, 10),
+                'episodeTitle' => property_exists($row, 'episode_name') ? $row->episode_name : (($row->title ?? '') ?: null),
+                'airDate' => empty($row->firstaired) || str_starts_with((string) $row->firstaired, '0000-') ? null : substr((string) $row->firstaired, 0, 10),
             ];
         }
         if (in_array('media', $this->includes, true)) {

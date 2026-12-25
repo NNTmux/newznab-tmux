@@ -36,8 +36,10 @@ final class ApiV2Errors
             default => 'request_failed',
         };
         $data += ['error' => $message, 'status' => $status, 'code' => $code, 'retryable' => in_array($status, [429, 503], true)];
+        // The shared throttle also serves v1 and emits retry_after.
+        unset($data['retry_after']);
         if ($response->headers->has('Retry-After')) {
-            $data['retry_after'] = (int) $response->headers->get('Retry-After');
+            $data['retryAfter'] = (int) $response->headers->get('Retry-After');
         }
         $response->setData($data);
     }

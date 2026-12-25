@@ -30,26 +30,26 @@ final class ReleaseData extends Data
         public string $details,
         public string $url,
         public int $category,
-        public ?string $category_name,
+        public ?string $categoryName,
         public string $added,
-        public int|string|null $size,
+        public ?int $sizeBytes,
         public int|string|null $files,
         public int|string|null $grabs,
         public int|string|null $comments,
         public int|string|null $password,
-        public string $usenetdate,
+        public string $usenetDate,
         // Movie/TV optional fields
-        public Optional|int|string|null $imdbid = new Optional,
-        public Optional|int|string|null $tmdbid = new Optional,
-        public Optional|int|string|null $traktid = new Optional,
+        public Optional|int|string|null $imdbId = new Optional,
+        public Optional|int|string|null $tmdbId = new Optional,
+        public Optional|int|string|null $traktId = new Optional,
         // TV-only
-        public Optional|string|null $episode_title = new Optional,
+        public Optional|string|null $episodeTitle = new Optional,
         public Optional|string|null $season = new Optional,
         public Optional|string|null $episode = new Optional,
-        public Optional|string|null $tvairdate = new Optional,
-        public Optional|int|string|null $tvdbid = new Optional,
-        public Optional|int|string|null $tvrageid = new Optional,
-        public Optional|int|string|null $tvmazeid = new Optional,
+        public Optional|string|null $tvAirDate = new Optional,
+        public Optional|int|string|null $tvdbId = new Optional,
+        public Optional|int|string|null $tvrageId = new Optional,
+        public Optional|int|string|null $tvmazeId = new Optional,
     ) {}
 
     /**
@@ -84,36 +84,36 @@ final class ReleaseData extends Data
             'details' => $detailsBaseUrl.$guid,
             'url' => $getNzbBaseUrl.'?id='.$guid.'.nzb&r='.$user->api_token,
             'category' => $categoriesId,
-            'category_name' => $get('category_name'),
+            'categoryName' => $get('category_name'),
             'added' => Carbon::parse($get('adddate'))->toRssString(),
-            'size' => $get('size'),
+            'sizeBytes' => isset($release->size) ? (int) $release->size : null,
             'files' => $get('totalpart'),
             'grabs' => self::nullIfZero($get('grabs')),
             'comments' => self::nullIfZero($get('comments')),
             'password' => $get('passwordstatus'),
-            'usenetdate' => Carbon::parse($get('postdate'))->toRssString(),
+            'usenetDate' => Carbon::parse($get('postdate'))->toRssString(),
         ];
 
         if (in_array($categoriesId, Category::MOVIES_GROUP, true)) {
             return $base + [
-                'imdbid' => self::nullIfZero($get('imdbid')),
-                'tmdbid' => self::nullIfZero($get('tmdbid')),
-                'traktid' => self::nullIfZero($get('traktid')),
+                'imdbId' => self::nullIfZero($get('imdbid')),
+                'tmdbId' => self::nullIfZero($get('tmdbid')),
+                'traktId' => self::nullIfZero($get('traktid')),
             ];
         }
 
         if (in_array($categoriesId, Category::TV_GROUP, true)) {
             return $base + [
-                'imdbid' => self::nullIfZero($get('imdb')),
-                'tmdbid' => self::nullIfZero($get('tmdb')),
-                'traktid' => self::nullIfZero($get('trakt')),
-                'episode_title' => self::nullableString($get('title')),
+                'imdbId' => self::nullIfZero($get('imdb')),
+                'tmdbId' => self::nullIfZero($get('tmdb')),
+                'traktId' => self::nullIfZero($get('trakt')),
+                'episodeTitle' => self::nullableString($get('title')),
                 'season' => self::nullableString($get('series')),
                 'episode' => self::nullableString($get('episode')),
-                'tvairdate' => self::nullableString($get('firstaired')),
-                'tvdbid' => self::nullIfZero($get('tvdb')),
-                'tvrageid' => self::nullIfZero($get('tvrage')),
-                'tvmazeid' => self::nullIfZero($get('tvmaze')),
+                'tvAirDate' => self::nullableString($get('firstaired')),
+                'tvdbId' => self::nullIfZero($get('tvdb')),
+                'tvrageId' => self::nullIfZero($get('tvrage')),
+                'tvmazeId' => self::nullIfZero($get('tvmaze')),
             ];
         }
 

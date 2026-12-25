@@ -108,13 +108,19 @@ final class ReleaseCategoryMembershipTest extends TestCase
 
     public function test_index_projection_preserves_only_stored_memberships_and_v2_returns_all_ids(): void
     {
+        Schema::create('categories', static function (Blueprint $table): void {
+            $table->increments('id');
+            $table->string('title');
+        });
+        DB::table('categories')->insert([['id' => 2040, 'title' => 'HD'], ['id' => 2050, 'title' => '3D']]);
         $row = ['id' => 5, 'searchname' => 'Film.1080p.3D.BluRay', 'categories_id' => 2040];
         self::assertSame([], ReleaseSearchIndexDocument::normalize($row)['secondary_category_ids']);
         $document = ReleaseSearchIndexDocument::normalize($row + ['secondary_category_ids' => '2050,2060']);
         $api = ReleaseSearchIndexDocument::toApiRow(ReleaseSearchIndexDocument::normalizeForBulk($document));
         $metadata = (new ReleaseMetadata([$api], ''))->fields($api, '');
         self::assertSame(2040, $metadata['categories']['id']);
-        self::assertSame([2040, 2050, 2060], $metadata['category_ids']);
+        self::assertSame([2040, 2050, 2060], $metadata['categoryIds']);
+        self::assertSame(['HD', '3D', null], array_column($metadata['categories']['subcategories'], 'name'));
     }
 
     public function test_drivers_require_a_category_match_and_veto_excluded_memberships(): void

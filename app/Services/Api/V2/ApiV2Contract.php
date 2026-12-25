@@ -10,11 +10,11 @@ final class ApiV2Contract
 
     public const array SEARCHES = [
         'search' => ['search', [], ['group']],
-        'tv' => ['tv-search', ['vid', 'tvdbid', 'traktid', 'rid', 'tvmazeid', 'imdbid', 'tmdbid'], ['season', 'ep', 'episode', 'airdate']],
-        'movies' => ['movie-search', ['imdbid', 'tmdbid', 'traktid'], ['year']],
-        'audio' => ['audio-search', [], ['group', 'artist', 'album', 'year']],
-        'books' => ['book-search', [], ['group', 'author', 'title']],
-        'anime' => ['anime-search', ['anidbid', 'anilistid'], []],
+        'tv' => ['tvSearch', ['vid', 'tvdbid', 'traktid', 'rid', 'tvmazeid', 'imdbid', 'tmdbid'], ['season', 'ep', 'episode', 'airdate']],
+        'movies' => ['movieSearch', ['imdbid', 'tmdbid', 'traktid'], ['year']],
+        'audio' => ['audioSearch', [], ['group', 'artist', 'album', 'year']],
+        'books' => ['bookSearch', [], ['group', 'author', 'title']],
+        'anime' => ['animeSearch', ['anidbid', 'anilistid'], []],
     ];
 
     /** @return array<string, array<string, mixed>> */
@@ -44,7 +44,7 @@ final class ApiV2Contract
                     'nzbadd' => ['POST'],
                     default => ['GET', 'QUERY'],
                 },
-                'authentication_required' => $name !== 'capabilities',
+                'authenticationRequired' => $name !== 'capabilities',
             ] + $endpoint;
         }
 

@@ -25,7 +25,7 @@ Implement a JSON provider for the application. Existing Newznab integrations can
 
 ## Changes for existing v2 clients
 
-Existing clients can adopt the new fields incrementally. Preserve unknown response properties when forwarding JSON, and tolerate additional fields while deserializing it.
+Use camelCase for all JSON response keys, including nested objects. Request names and URLs are unchanged. For example, send `tvdbid` in the query and read `tvdbId` or `identifiers.tvdb` from the release.
 
 | Existing input or result | Native implementation |
 |---|---|
@@ -33,10 +33,10 @@ Existing clients can adopt the new fields incrementally. Preserve unknown respon
 | Search text in `id`, TV episode in `ep` | Use `query` and `episode`. Keep `id` for the GUID on details and downloads. Conflicting aliases return 400. |
 | TV and movie searches | Omit selectors to browse recent releases. IDs take precedence over titles. For season packs omit the episode. For specials use season zero. |
 | `maxage` and `minsize` | Add `minage` in days and `maxsize` in bytes. Apply all filters on the initial request and keep them unchanged when paging. |
-| RSS item attributes or flat JSON properties | Read `categories`, `identifiers`, `media_type`, `group`, `size_bytes` and `tv` from the same release model for search and details. |
-| `added` and `usenetdate` | Parse `indexed_at` and `published_at` as nullable UTC timestamps. |
+| RSS item attributes or flat JSON properties | Read `categories`, `identifiers`, `mediaType`, `group`, `sizeBytes` and `tv` from the same release model for search and details. |
+| `added` and `usenetDate` | Parse `indexedAt` and `publishedAt` as nullable UTC timestamps. |
 | Search `url`, details `link` and the Newznab enclosure | Use token-free `links.download` and authenticate the request. `links.details` returns JSON and `links.web` opens the release page. |
-| `Total` and flat quota fields | Follow `pagination.next_cursor` or `pagination.next_offset`. Check `usage.requests` and `usage.downloads` separately. |
+| `total` and flat quota fields | Follow `pagination.nextCursor` or `pagination.nextOffset`. Check `usage.requests` and `usage.downloads` separately. |
 | Error text | Branch on HTTP status and `code`. Check `retryable` and honor `Retry-After` when present. |
 
 Request `include=media,artwork,availability` only when needed. Treat missing optional objects and nulls as unknown. For example, this excerpt from a movie result uses a string for IMDb to preserve leading zeros, a number for TMDB and a 64-bit byte count.
@@ -45,9 +45,9 @@ Request `include=media,artwork,availability` only when needed. Treat missing opt
 {
   "guid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "title": "Example.Movie.2014.1080p",
-  "media_type": "movie",
-  "size_bytes": 4294967296,
-  "published_at": "2024-11-20T10:00:00Z",
+  "mediaType": "movie",
+  "sizeBytes": 4294967296,
+  "publishedAt": "2024-11-20T10:00:00Z",
   "identifiers": {"imdb": "tt0816692", "tmdb": 157336, "trakt": null},
   "movie": {"title": "Interstellar", "year": 2014},
   "links": {

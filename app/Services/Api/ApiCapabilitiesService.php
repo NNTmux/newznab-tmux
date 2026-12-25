@@ -73,7 +73,7 @@ final readonly class ApiCapabilitiesService
     /** @return array<string, mixed> */
     public function v2(): array
     {
-        $data = Cache::remember('api_v2_capabilities_json_v3', 600, function (): array {
+        $data = Cache::remember('api_v2_capabilities_json_v4', 600, function (): array {
             return [
                 'server' => [
                     'title' => config('app.name'),
@@ -84,17 +84,24 @@ final readonly class ApiCapabilitiesService
                 'categories' => Category::getForApi()
                     ->map(static fn (RootCategory $category): array => CategoryData::fromCategory($category)->toArray())
                     ->values()->all(),
-                'groups' => $this->groups(),
-                'genres' => $this->genres(),
+                'groups' => $this->groups('lastUpdate'),
+                'genres' => $this->genres('categoryId'),
             ];
         });
 
         $data['api'] = [
             'name' => 'NNTmux', 'version' => '2', 'format' => 'json',
             'authentication' => ['bearer', 'api_token'], 'pagination' => ['offset', 'cursor'],
-            'features' => ['http_query' => true, 'structured_metadata' => true, 'extended_metadata' => true, 'usage_information' => true],
+            'features' => ['httpQuery' => true, 'structuredMetadata' => true, 'extendedMetadata' => true, 'usageInformation' => true],
         ];
-        $data['endpoints'] = ApiV2Contract::endpoints();
+        foreach (ApiV2Contract::endpoints() as $route => $endpoint) {
+            $name = match ($route) {
+                'getnzb' => 'getNzb',
+                'nzbadd' => 'nzbAdd',
+                default => $route,
+            };
+            $data['endpoints'][$name] = $endpoint;
+        }
         foreach (ApiV2Contract::SEARCHES as $name => [$key, $ids]) {
             $data['searching'][$key] = ['available' => 'yes', 'supportedParams' => implode(',', [...$ids, ...$data['endpoints'][$name]['filters']])];
         }
@@ -117,7 +124,7 @@ final readonly class ApiCapabilitiesService
     }
 
     /** @return list<array<string, mixed>> */
-    private function groups(): array
+    private function groups(string $lastUpdateKey = 'lastupdate'): array
     {
         if (! Schema::hasTable('usenet_groups')) {
             return [];
@@ -128,12 +135,12 @@ final readonly class ApiCapabilitiesService
             ->map(static fn (UsenetGroup $group): array => [
                 'name' => $group->name,
                 'description' => (string) ($group->description ?? ''),
-                'lastupdate' => $group->last_updated ? Carbon::parse($group->last_updated)->toRfc2822String() : '',
+                $lastUpdateKey => $group->last_updated ? Carbon::parse($group->last_updated)->toRfc2822String() : '',
             ])->values()->all();
     }
 
     /** @return list<array<string, mixed>> */
-    private function genres(): array
+    private function genres(string $categoryKey = 'categoryid'): array
     {
         if (! Schema::hasTable('genres')) {
             return [];
@@ -143,7 +150,7 @@ final readonly class ApiCapabilitiesService
             ->map(static fn (Genre $genre): array => [
                 'id' => $genre->id,
                 'name' => $genre->title,
-                'categoryid' => (int) ($genre->type ?? 0),
+                $categoryKey => (int) ($genre->type ?? 0),
             ])->values()->all();
     }
 
