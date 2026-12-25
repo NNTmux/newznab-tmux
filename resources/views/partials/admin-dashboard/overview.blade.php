@@ -13,7 +13,7 @@
 <section aria-label="Index overview" class="dashboard-overview grid gap-3">
     @foreach($cards as [$key, $label, $icon, $color, $route])
         <a href="{{ route($route) }}" class="group min-w-0 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500">
-            <x-admin.stat-card :label="$label" icon="fas {{ $icon }}" :color="$color" :stat-key="$key">
+            <x-admin.stat-card :label="$label" :icon="'fas '.$icon" :color="$color" :stat-key="$key">
                 <x-slot:value><span x-text="number(stats.{{ $key }})">{{ number_format($stats[$key]) }}</span></x-slot:value>
                 <x-slot:footerSlot>
                     <div class="mt-2 flex items-center justify-between gap-2 text-xs text-fg-muted">

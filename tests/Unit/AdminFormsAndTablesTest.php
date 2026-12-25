@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use Dom\HTMLDocument;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
@@ -83,7 +84,7 @@ class AdminFormsAndTablesTest extends TestCase
     #[Test]
     public function custom_admin_modals_are_announced_as_dialogs(): void
     {
-        foreach (['users/index', 'groups/index', 'release-reports/index'] as $view) {
+        foreach (['groups/index', 'release-reports/index'] as $view) {
             $source = (string) file_get_contents(__DIR__."/../../resources/views/admin/{$view}.blade.php");
 
             $handRolledModals = substr_count($source, 'role="dialog" aria-modal="true"');
@@ -101,6 +102,23 @@ class AdminFormsAndTablesTest extends TestCase
         $sharedModal = (string) file_get_contents(__DIR__.'/../../resources/views/components/modal.blade.php');
         $this->assertStringContainsString('<dialog', $sharedModal, 'The shared modal is a native dialog, so the browser traps focus');
         $this->assertStringContainsString('aria-labelledby="{{ $labelledby }}"', $sharedModal);
+    }
+
+    #[Test]
+    public function user_list_token_dialog_is_labelled_by_its_title(): void
+    {
+        $views = __DIR__.'/../../resources/views/admin/users';
+        $this->assertStringContainsString("@include('admin.users.partials.api-tokens')", (string) file_get_contents($views.'/index.blade.php'));
+
+        $source = (string) file_get_contents($views.'/partials/api-tokens.blade.php');
+        $document = HTMLDocument::createFromString($source, LIBXML_NOERROR);
+        $dialog = $document->querySelector('dialog[x-ref="tokenDialog"]');
+        $this->assertNotNull($dialog);
+
+        $title = $dialog->querySelector('h2[x-text="tokenTitle"]');
+        $this->assertNotNull($title);
+        $this->assertNotEmpty($title->id);
+        $this->assertSame($title->id, $dialog->getAttribute('aria-labelledby'));
     }
 
     /**

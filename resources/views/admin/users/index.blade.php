@@ -138,10 +138,10 @@
         </form>
         <table class="user-table" aria-label="{{ $title }}">
             <thead><tr>
-                <th scope="col">Account</th>
-                <th scope="col">Role &amp; expiry</th>
-                <th scope="col">{{ $deleted ? 'Deletion' : 'Last 24 hours' }}</th>
-                <th scope="col">Actions</th>
+                <x-admin.th>Account</x-admin.th>
+                <x-admin.th>Role &amp; expiry</x-admin.th>
+                <x-admin.th>{{ $deleted ? 'Deletion' : 'Last 24 hours' }}</x-admin.th>
+                <x-admin.th>Actions</x-admin.th>
             </tr></thead>
             @foreach($userlist as $member)
                 @php
