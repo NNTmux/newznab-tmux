@@ -351,7 +351,6 @@ SCRAPE_IRC_CHANNELS=#PreNNTmux,#nZEDbPRE
 
 Instead of or in addition to IRC, you can use PreDB APIs:
 
-- **predb.ovh** - Public API with RSS feeds: `https://predb.ovh/api/v1/`
 - **predb.net** - Comprehensive API: `https://predb.net/api-documentation/`
 - **predb.me** - Public PreDB with search
 - **predb.live** - NFO database included
