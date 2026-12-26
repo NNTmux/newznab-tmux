@@ -355,6 +355,7 @@ Instead of or in addition to IRC, you can use PreDB APIs:
 - **predb.net** - Comprehensive API: `https://predb.net/api-documentation/`
 - **predb.me** - Public PreDB with search
 - **predb.live** - NFO database included
+- **ngp.re** - Scene and P2P releases, JSON API with a free key: `https://ngp.re/api`
 
 ## TV & Movie Processing
 
