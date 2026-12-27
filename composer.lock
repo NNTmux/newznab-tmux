@@ -316,16 +316,16 @@
         },
         {
             "name": "dariusiii/rarinfo",
-            "version": "v3.3.1",
+            "version": "v3.3.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/DariusIII/rarinfo.git",
-                "reference": "27ce90eb4e0362585f1d61dbe8b1a07460500933"
+                "reference": "5a36cd1181c9ed0ace11a8a2675d4e3f2ca66527"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/DariusIII/rarinfo/zipball/27ce90eb4e0362585f1d61dbe8b1a07460500933",
-                "reference": "27ce90eb4e0362585f1d61dbe8b1a07460500933",
+                "url": "https://api.github.com/repos/DariusIII/rarinfo/zipball/5a36cd1181c9ed0ace11a8a2675d4e3f2ca66527",
+                "reference": "5a36cd1181c9ed0ace11a8a2675d4e3f2ca66527",
                 "shasum": ""
             },
             "require": {
@@ -364,10 +364,10 @@
             "description": "PHP archive reader helper class",
             "support": {
                 "issues": "https://github.com/DariusIII/rarinfo/issues",
-                "source": "https://github.com/DariusIII/rarinfo/tree/v3.3.1"
+                "source": "https://github.com/DariusIII/rarinfo/tree/v3.3.2"
             },
-            "time": "2026-12-27T12:58:02+00:00",
-            "published-time": "2026-12-27T12:59:29+00:00"
+            "time": "2026-12-27T13:29:48+00:00",
+            "published-time": "2026-12-27T13:32:20+00:00"
         },
         {
             "name": "dariusiii/tv-maze-php-api",
