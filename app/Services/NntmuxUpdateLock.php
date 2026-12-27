@@ -58,7 +58,8 @@ class NntmuxUpdateLock
         }
     }
 
-    public function ensureGitAvailable(int $timeout): void
+    /** Return the worktree's index lock path so callers can identify contention on this index. */
+    public function ensureGitAvailable(float $timeout): string
     {
         $result = Process::path(base_path())->run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'index.lock']);
         $path = trim($result->output());
@@ -71,7 +72,7 @@ class NntmuxUpdateLock
         while (true) {
             clearstatcache(true, $path);
             if (! File::exists($path)) {
-                return;
+                return $path;
             }
 
             if (hrtime(true) >= $deadline) {

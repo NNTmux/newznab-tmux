@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Services\NntmuxUpdateLock;
+use Closure;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
@@ -125,6 +126,69 @@ class UpdateNNTmuxGitTest extends TestCase
         $this->artisan('nntmux:git')->expectsOutputToContain('Already up-to-date')->assertSuccessful();
 
         Process::assertNotRan(fn (PendingProcess $process): bool => in_array($process->command[1], ['stash', 'pull'], true));
+    }
+
+    #[DataProvider('forceOptions')]
+    public function test_lock_acquired_during_fetch_blocks_the_final_write(bool $force): void
+    {
+        $path = $this->directory.'/.git/index.lock';
+        $this->fakeGit(behind: 1, onFetch: fn () => File::put($path, 'another process'));
+
+        $this->artisan('nntmux:git', ['--git-lock-timeout' => 0, '--force' => $force])
+            ->expectsOutputToContain('Git index is locked')
+            ->assertFailed();
+
+        Process::assertNotRan(fn (PendingProcess $process): bool => in_array($process->command[1], ['pull', 'reset'], true));
+        $this->assertSame('another process', File::get($path));
+    }
+
+    public function test_pull_retries_a_transient_index_lock_after_fetch_head(): void
+    {
+        $this->fakeGit(behind: 1, pullErrors: [$this->pullLockError()]);
+
+        $this->artisan('nntmux:git')
+            ->expectsOutputToContain('retrying (2/3)')
+            ->assertSuccessful();
+
+        Process::assertRanTimes(fn (PendingProcess $process): bool => $process->command === ['git', 'pull', 'origin', 'main'], 2);
+        Process::assertRanTimes(fn (PendingProcess $process): bool => $process->command[1] === 'fetch', 1);
+    }
+
+    public function test_pull_lock_retries_are_bounded(): void
+    {
+        $this->fakeGit(behind: 1, pullErrors: array_fill(0, 3, $this->pullLockError()));
+
+        $this->artisan('nntmux:git')->expectsOutputToContain('File exists')->assertFailed();
+
+        Process::assertRanTimes(fn (PendingProcess $process): bool => $process->command[1] === 'pull', 3);
+    }
+
+    #[DataProvider('nonRetryablePullFailures')]
+    public function test_pull_stops_when_a_retry_is_unsafe_or_disabled(?string $error, int $timeout, bool $headChanged, string $status): void
+    {
+        $this->fakeGit(status: $status, behind: 1, pullErrors: [$error ?? $this->pullLockError()], headChanged: $headChanged);
+
+        $this->artisan('nntmux:git', ['--git-lock-timeout' => $timeout, '--no-stash' => true])
+            ->expectsOutputToContain('Failed to pull changes')
+            ->assertFailed();
+
+        Process::assertRanTimes(fn (PendingProcess $process): bool => $process->command[1] === 'pull', 1);
+    }
+
+    /** @return iterable<string, array{?string, int, bool, string}> */
+    public static function nonRetryablePullFailures(): iterable
+    {
+        yield 'zero timeout' => [null, 0, false, ''];
+        yield 'HEAD changed' => [null, 10, true, ''];
+        yield 'local changes' => [null, 10, false, ' M composer.json'];
+        yield 'merge conflict' => ['Automatic merge failed', 10, false, ''];
+        yield 'permission denied' => ["fatal: Unable to create '.git/index.lock': Permission denied", 10, false, ''];
+        yield 'another worktree' => ["error: Unable to create '/other/.git/index.lock': File exists.", 10, false, ''];
+    }
+
+    private function pullLockError(): string
+    {
+        return "From origin\n * branch main -> FETCH_HEAD\nerror: Unable to create '$this->directory/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository.";
     }
 
     public function test_no_stash_option_preserves_local_changes(): void
@@ -271,10 +335,41 @@ class UpdateNNTmuxGitTest extends TestCase
     /**
      * @param  list<array{output?: string, errorOutput?: string, exitCode?: int}>  $stashResults
      * @param  list<string|null>  $stashReferences
+     * @param  list<string>  $pullErrors
      */
-    private function fakeGit(string $status = '', int $statusExitCode = 0, int $behind = 0, int $stashExitCode = 0, ?string $indexLockPath = null, array $stashResults = [], array $stashReferences = [null]): void
-    {
-        Process::fake(function (PendingProcess $process) use ($status, $statusExitCode, $behind, $stashExitCode, $indexLockPath, &$stashResults, &$stashReferences) {
+    private function fakeGit(
+        string $status = '',
+        int $statusExitCode = 0,
+        int $behind = 0,
+        int $stashExitCode = 0,
+        ?string $indexLockPath = null,
+        array $stashResults = [],
+        array $stashReferences = [null],
+        ?Closure $onFetch = null,
+        array $pullErrors = [],
+        bool $headChanged = false,
+    ): void {
+        $head = str_repeat('a', 40);
+        Process::fake(function (PendingProcess $process) use (
+            $status, $statusExitCode, $behind, $stashExitCode, $indexLockPath,
+            &$stashResults, &$stashReferences, $onFetch, &$pullErrors, $headChanged, &$head
+        ) {
+            if ($process->command === ['git', 'rev-parse', '--verify', 'HEAD']) {
+                return Process::result($head);
+            }
+
+            if ($process->command[1] === 'fetch' && $onFetch !== null) {
+                $onFetch();
+            }
+
+            if ($process->command[1] === 'pull' && $pullErrors !== []) {
+                if ($headChanged) {
+                    $head = str_repeat('b', 40);
+                }
+
+                return Process::result('', array_shift($pullErrors), 1);
+            }
+
             if ($process->command === ['git', 'rev-parse', '--verify', '--quiet', 'refs/stash']) {
                 $reference = $stashReferences[0] ?? null;
                 if (count($stashReferences) > 1) {

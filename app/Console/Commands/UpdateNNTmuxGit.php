@@ -85,7 +85,7 @@ class UpdateNNTmuxGit extends Command
 
         // Perform the update
         $this->info("🔄 Updating to latest $targetBranch...");
-        $this->pullChanges($targetBranch);
+        $this->pullChanges($lock, $currentBranch, $targetBranch);
 
         $this->info('✅ Git update completed successfully');
 
@@ -208,21 +208,53 @@ class UpdateNNTmuxGit extends Command
         return (int) trim($process->output()) > 0;
     }
 
-    /**
-     * Pull changes from remote
-     */
-    private function pullChanges(string $branch): void
+    private function getHead(): string
     {
-        $pullCommand = $this->option('force')
-            ? ['git', 'reset', '--hard', "origin/$branch"]
-            : ['git', 'pull', 'origin', $branch];
-
-        $process = Process::path(base_path())->timeout(300)->run($pullCommand);
-
-        if (! $process->successful()) {
-            throw new \Exception('Failed to pull changes: '.$process->errorOutput());
+        $process = Process::path(base_path())->run(['git', 'rev-parse', '--verify', 'HEAD']);
+        if (! $process->successful() || trim($process->output()) === '') {
+            throw new \Exception('Failed to check Git HEAD: '.$process->errorOutput());
         }
 
-        $this->line('  ✓ Changes pulled successfully');
+        return trim($process->output());
+    }
+
+    private function pullChanges(NntmuxUpdateLock $lock, string $currentBranch, string $targetBranch): void
+    {
+        $force = $this->option('force');
+        $command = $force
+            ? ['git', 'reset', '--hard', "origin/$targetBranch"]
+            : ['git', 'pull', 'origin', $targetBranch];
+        $timeout = max(0, (int) $this->option('git-lock-timeout'));
+        $head = $force || $timeout === 0 ? null : $this->getHead();
+        $deadline = hrtime(true) + $timeout * 1_000_000_000;
+        $path = $lock->ensureGitAvailable($timeout);
+
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $process = Process::path(base_path())->timeout(300)->run($command);
+            if ($process->successful()) {
+                $this->line('  ✓ Changes pulled successfully');
+
+                return;
+            }
+
+            // Pull fetches again before locking the index. Another process can win that race.
+            $error = $process->errorOutput();
+            if ($head === null || $attempt === 3 || hrtime(true) >= $deadline
+                || ! str_contains($error, "Unable to create '$path': File exists")) {
+                throw new \Exception('Failed to pull changes: '.$error);
+            }
+
+            usleep(100_000);
+            $path = $lock->ensureGitAvailable(max(0, ($deadline - hrtime(true)) / 1_000_000_000));
+            if ($this->getCurrentBranch() !== $currentBranch || $this->getHead() !== $head || $this->hasUncommittedChanges()) {
+                throw new \Exception("Failed to pull changes: $error\nRepository state changed or tracked files are dirty. Inspect git status before retrying.");
+            }
+
+            if (hrtime(true) >= $deadline) {
+                throw new \Exception('Failed to pull changes: '.$error);
+            }
+
+            $this->warn('  ⚠ Git index was locked during pull; retrying ('.($attempt + 1).'/3)...');
+        }
     }
 }
