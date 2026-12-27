@@ -38,6 +38,8 @@ class MovieServiceTest extends ImdbScraperTestCase
 {
     private const JUSTICE_LEAGUE_RELEASE = 'Zack.Snyders.Justice.League.2021.REPACK.UHD.BluRay.2160p.DDP.7.1.DV.HDR.x265-BHDStudio';
 
+    private const PIRATES_RELEASE = 'Return.of.the.Pirates.2006.720p.HVAULT.WEB-DL.AAC2.0.H.264-FUZEER';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -648,6 +650,7 @@ class MovieServiceTest extends ImdbScraperTestCase
     {
         return [
             'omitted apostrophe' => [self::JUSTICE_LEAGUE_RELEASE, 'Zack Snyders Justice League', '2021', []],
+            'same-year title prefix' => [self::PIRATES_RELEASE, 'Return of the Pirates', '2006', []],
             'year joined to resolution' => ['Extreme.Job.20191080p.BluRay.DD5.1.x264-BdC', 'Extreme Job', '2019', []],
             'year joined to source' => ['It.Crawl.Beneath.2022BluRay.1080p.REMUX.AVC.DTS-HD.MA.5.1-LEGi0N', 'It Crawl Beneath', '2022', []],
             'hyphenated year' => ['Angel.Baby-1961-WAC_morph_DVDRip_Guild55', 'Angel Baby', '1961', []],
@@ -852,15 +855,77 @@ class MovieServiceTest extends ImdbScraperTestCase
     }
 
     #[Test]
+    public function it_searches_imdb_instead_of_accepting_a_same_year_local_prefix(): void
+    {
+        MovieInfo::query()->insert([
+            ['imdbid' => '0348150', 'title' => 'Superman Returns', 'year' => '2006'],
+            ['imdbid' => '0433442', 'title' => 'The Return', 'year' => '2006'],
+            ['imdbid' => '0455596', 'title' => "The Librarian: Return to King Solomon's Mines", 'year' => '2006'],
+            ['imdbid' => '0816520', 'title' => 'Return to Halloweentown', 'year' => '2006'],
+            ['imdbid' => '0499586', 'title' => 'Brothers: The Return', 'year' => '2006'],
+        ]);
+        Release::query()->insert(['id' => 1, 'searchname' => self::PIRATES_RELEASE, 'categories_id' => 2080]);
+        Search::shouldReceive('updateRelease')->once()->with(1);
+        $scraper = Mockery::mock(ImdbScraper::class);
+        $scraper->shouldReceive('isScrapingEnabled')->andReturn(true);
+        $scraper->shouldReceive('search')->once()->with('Return of the Pirates')->andReturn([
+            ['imdbid' => '0433442', 'title' => 'The Return', 'year' => '2006', 'type' => 'movie', 'cover' => ''],
+            ['imdbid' => '0830614', 'title' => 'Return of the Pirates', 'year' => '2006', 'type' => 'tvMovie', 'cover' => ''],
+        ]);
+        $this->app->instance(ImdbScraper::class, $scraper);
+        $service = new class extends MovieService
+        {
+            public function updateMovieInfo(string $imdbId): bool
+            {
+                MovieInfo::query()->create(['imdbid' => $imdbId, 'title' => 'Return of the Pirates', 'year' => '2006']);
+
+                return true;
+            }
+        };
+        $service->echooutput = false;
+        $service->processMovieReleases();
+
+        $movie = MovieInfo::query()->where('imdbid', '0830614')->firstOrFail();
+        $this->assertDatabaseHas('releases', ['id' => 1, 'imdbid' => '0830614', 'movieinfo_id' => $movie->id]);
+    }
+
+    #[Test]
+    public function it_ignores_old_cached_prefixes_and_verifies_only_the_full_local_title(): void
+    {
+        $short = MovieInfo::query()->create(['imdbid' => '0433442', 'title' => 'The Return', 'year' => '2006']);
+        $full = MovieInfo::query()->create(['imdbid' => '0830614', 'title' => 'Return of the Pirates', 'year' => '2006']);
+        Cache::put('local_imdb_v3_'.md5('Return of the Pirates|2006'), $short->imdbid);
+        $service = new MovieService;
+
+        $this->invokeParse($service, self::PIRATES_RELEASE);
+        $this->assertSame($full->imdbid, $this->invokeLocalIMDBSearch($service));
+        $this->assertTrue($service->verifyReleaseMovieMatch(self::PIRATES_RELEASE, $full));
+
+        Release::query()->insert([
+            'id' => 1, 'searchname' => self::PIRATES_RELEASE, 'categories_id' => 2080,
+            'imdbid' => $short->imdbid, 'movieinfo_id' => $short->id,
+        ]);
+        $this->artisan('movie:reverify-matches', ['--release-id' => '1', '--dry-run' => true])
+            ->expectsOutputToContain('Unverifiable: release 1')
+            ->assertSuccessful();
+        $this->assertDatabaseHas('releases', ['id' => 1, 'imdbid' => $short->imdbid, 'movieinfo_id' => $short->id]);
+    }
+
+    #[Test]
     public function it_matches_a_local_title_that_starts_a_german_release_title_from_the_same_year(): void
     {
-        Cache::flush();
-
         $service = new MovieService;
-        $service->update(['imdbid' => '0986263', 'title' => 'Surrogates', 'year' => '2009']);
+        $movie = MovieInfo::query()->create(['imdbid' => '0986263', 'title' => 'Surrogates', 'year' => '2009']);
+        $german = 'Surrogates.Mein.zweites.Ich.2009.GERMAN.DL.1080p.WEB.H264.iNTERNAL-SunDry';
 
-        $this->invokeParse($service, 'Surrogates.Mein.zweites.Ich.2009.GERMAN.DL.1080p.WEB.H264.iNTERNAL-SunDry');
+        $this->invokeParse($service, $german);
+        $this->assertSame('0986263', $this->invokeLocalIMDBSearch($service));
+        $this->assertTrue($service->verifyReleaseMovieMatch($german, $movie));
 
+        $this->invokeParse($service, 'Surrogates.Mein.zweites.Ich.2009.1080p.WEB.H264');
+        $this->assertFalse($this->invokeLocalIMDBSearch($service));
+
+        $this->invokeParse($service, 'Surrogates.Mein.zweites.Ich.2009.Deutsch.1080p.WEB.H264');
         $this->assertSame('0986263', $this->invokeLocalIMDBSearch($service));
     }
 

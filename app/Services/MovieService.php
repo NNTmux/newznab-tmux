@@ -1723,7 +1723,7 @@ class MovieService
             return false;
         }
 
-        $cacheKey = 'local_imdb_v3_'.md5($this->currentTitle.'|'.$this->currentYear);
+        $cacheKey = 'local_imdb_v4_'.md5($this->currentTitle.'|'.$this->currentYear.'|'.(int) $this->currentIsGerman);
         $cached = Cache::get($cacheKey);
         if (is_string($cached) || $cached === false) {
             return $cached;
@@ -1804,7 +1804,7 @@ class MovieService
      */
     private function findLocalTitlePrefixMatch(): ?string
     {
-        if ($this->currentYear === '') {
+        if (! $this->currentIsGerman || $this->currentYear === '') {
             return null;
         }
 
@@ -2085,6 +2085,15 @@ class MovieService
         }
 
         $difference = $this->yearDifference($movie->year);
+        // Older local lookups accepted a prefix like "The Return" for "Return of the Pirates".
+        // The year alone cannot confirm that link, and a missing alias could still explain it.
+        if ($difference === 0 && ! $this->currentIsGerman && $similarity < self::MATCH_PERCENT_ALT_TITLE) {
+            $localTitle = $this->normalizeTitleForComparison($movie->title);
+            if (str_starts_with($this->normalizeTitleForComparison($this->currentTitle), $localTitle.' ')) {
+                return null;
+            }
+        }
+
         if ($difference === 0 || ($difference === 1 && $similarity >= 95)) {
             return true;
         }
