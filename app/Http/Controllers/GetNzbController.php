@@ -99,8 +99,8 @@ class GetNzbController extends BasePageController
             return $this->getUserDataFromResolvedUser($resolvedUser);
         }
 
-        // Try session authentication first
-        if ($request->user()) {
+        // An alternate download must use the same token owner as /failed, even with a session.
+        if ($request->user() && (! $request->has('r') || $this->isZipRequest($request))) {
             return $this->getUserDataFromSession();
         }
 
@@ -152,7 +152,7 @@ class GetNzbController extends BasePageController
             'uid' => $this->userdata->id,
             'userName' => $this->userdata->username,
             'maxDownloads' => $this->userdata->role->downloadrequests,
-            'rssToken' => $this->userdata->api_token,
+            'rssToken' => '',
         ];
     }
 
@@ -163,12 +163,13 @@ class GetNzbController extends BasePageController
      */
     private function getUserDataFromRssToken(Request $request): array|JsonResponse|Response
     {
-        if ($request->missing('r')) {
+        $token = $this->scalarInput($request, 'r');
+        if ($token === '') {
             return $this->apiError(200);
         }
 
         // Same cached lookup as API v1, so a download does not reload the user, role and roles.
-        $user = app(ApiUserResolver::class)->v1((string) $request->input('r'));
+        $user = app(ApiUserResolver::class)->v1($token);
         if (! $user) {
             return $this->apiError(100);
         }
@@ -314,7 +315,7 @@ class GetNzbController extends BasePageController
         $this->updateDownloadStatistics($request, $uid, $releaseId, $releaseData->id);
 
         // Build response headers
-        $headers = $this->buildNzbHeaders($request, $releaseId, $uid, $rssToken, $releaseData);
+        $headers = $this->buildNzbHeaders($releaseId, $uid, $rssToken, $releaseData);
 
         $cleanName = FilenameSanitizer::sanitize($releaseData->searchname, "release-{$releaseId}");
         $asciiFallbackName = FilenameSanitizer::asciiFallback($cleanName, "release-{$releaseId}");
@@ -365,20 +366,20 @@ class GetNzbController extends BasePageController
      *
      * @return array<string, string>
      */
-    private function buildNzbHeaders(Request $request, string $releaseId, int $uid, string $rssToken, Release $releaseData): array
+    private function buildNzbHeaders(string $releaseId, int $uid, string $rssToken, Release $releaseData): array
     {
         $failureParams = [
             'guid' => $releaseId,
             'userid' => $uid,
         ];
 
-        if (! $request->user() && $rssToken !== '') {
+        if ($rssToken !== '') {
             $failureParams['api_token'] = $rssToken;
         }
 
         $headers = [
             'Content-Type' => 'application/x-nzb',
-            'Expires' => now()->addYear()->toRfc7231String(),
+            'Cache-Control' => 'private, no-store',
             'X-DNZB-Failure' => url('/failed').'?'.http_build_query($failureParams, '', '&', PHP_QUERY_RFC3986),
             'X-DNZB-Category' => e($releaseData->category_name),
             'X-DNZB-Details' => url("/details/{$releaseId}"),

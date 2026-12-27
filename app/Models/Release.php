@@ -715,40 +715,6 @@ class Release extends Model
         return $failedList->paginate(config('nntmux.items_per_page'));
     }
 
-    /**
-     * @return Release|false|Builder|Model|\Illuminate\Database\Query\Builder|object|null
-     */
-    public static function getAlternate(string $guid, int $userid)
-    {
-        $rel = self::whereGuid($guid)->first(['id', 'searchname', 'categories_id']);
-
-        if ($rel === null) {
-            return false;
-        }
-        DnzbFailure::insertOrIgnore(['release_id' => $rel['id'], 'users_id' => $userid, 'failed' => 1]);
-
-        preg_match('/(^\w+[-_. ].+?\.(\d+p)).+/i', $rel['searchname'], $similar);
-
-        if (! empty($similar)) {
-            $searchResult = Search::searchReleases($similar[1], 10);
-
-            if (empty($searchResult)) {
-                return false;
-            }
-
-            return self::query()
-                ->leftJoin('dnzb_failures as df', 'df.release_id', '=', 'releases.id')
-                ->whereIn('releases.id', $searchResult)
-                ->whereNull('df.release_id')
-                ->where('releases.categories_id', $rel['categories_id'])
-                ->where('releases.id', '<>', $rel['id'])
-                ->orderByDesc('releases.postdate')
-                ->first(['releases.guid']);
-        }
-
-        return false;
-    }
-
     public static function checkGuidForApi(mixed $guid): bool
     {
         return self::whereGuid($guid)->exists();

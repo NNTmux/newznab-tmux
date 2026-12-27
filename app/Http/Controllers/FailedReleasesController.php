@@ -4,39 +4,47 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Models\Release;
 use App\Models\User;
-use Illuminate\Contracts\Routing\ResponseFactory;
-use Illuminate\Foundation\Application;
+use App\Services\Releases\AlternateReleaseService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
 class FailedReleasesController extends BasePageController
 {
-    public function failed(Request $request): Application|Response|\Illuminate\Contracts\Foundation\Application|ResponseFactory
+    public function failed(Request $request, AlternateReleaseService $alternates): Response|RedirectResponse
     {
-        if ($request->missing('guid')) {
-            return response('Bad request, please supply all parameters!', 400)->withHeaders(['X-DNZB-RCode' => 400, 'X-DNZB-RText' => 'Bad request, please supply all parameters!']);
+        $guid = $request->input('guid');
+        if (! is_string($guid) || trim($guid) === '') {
+            return $this->failureResponse(400, 'Bad request, please supply all parameters!');
         }
 
         $user = $this->resolveUser($request);
         if ($user === null) {
-            return response('Unauthorised, wrong rss key!', 401)->withHeaders(['X-DNZB-RCode' => 401, 'X-DNZB-RText' => 'Unauthorised, wrong rss key!']);
+            return $this->failureResponse(401, 'Unauthorised, wrong rss key!');
         }
 
-        $alt = Release::getAlternate($request->input('guid'), $user->id);
+        $alternateGuid = $alternates->reportAndFind($guid, $user->id);
 
-        if (empty($alt)) {
-            return response('No NZB found for alternate match!', 404)->withHeaders(['X-DNZB-RCode' => 404, 'X-DNZB-RText' => 'No NZB found for alternate match.']);
+        if ($alternateGuid === null) {
+            return $this->failureResponse(404, 'No NZB found for alternate match!', 'No NZB found for alternate match.');
         }
 
-        $locationParams = ['id' => $alt['guid']];
+        $locationParams = ['id' => $alternateGuid];
         if ($request->filled('api_token')) {
             $locationParams['r'] = $user->api_token;
         }
 
-        return response('Success')->withHeaders([
-            'Location' => url('/getnzb').'?'.http_build_query($locationParams, '', '&', PHP_QUERY_RFC3986),
+        // SABnzbd fetches this URL as an NZB. A 200 response would be parsed as the file.
+        return redirect()->route('getnzb', $locationParams, 303, ['Cache-Control' => 'private, no-store']);
+    }
+
+    private function failureResponse(int $status, string $message, ?string $header = null): Response
+    {
+        return response($message, $status, [
+            'Cache-Control' => 'private, no-store',
+            'X-DNZB-RCode' => (string) $status,
+            'X-DNZB-RText' => $header ?? $message,
         ]);
     }
 

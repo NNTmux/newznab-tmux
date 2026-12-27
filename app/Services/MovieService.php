@@ -1808,7 +1808,7 @@ class MovieService
             return null;
         }
 
-        $releaseTitle = $this->normalizeTitleForComparison($this->currentTitle);
+        $releaseTitle = self::normalizeTitleForComparison($this->currentTitle);
         $firstWord = strtok($releaseTitle, ' ');
         if ($firstWord === false || ! str_contains($releaseTitle, ' ')) {
             return null;
@@ -1823,7 +1823,7 @@ class MovieService
             ->get();
 
         foreach ($candidates as $movie) {
-            $localTitle = $this->normalizeTitleForComparison((string) $movie['title']);
+            $localTitle = self::normalizeTitleForComparison((string) $movie['title']);
             if (strlen($localTitle) < self::PREFIX_MATCH_MIN_LENGTH || ! str_starts_with($releaseTitle, $localTitle.' ')) {
                 continue;
             }
@@ -1858,7 +1858,7 @@ class MovieService
      * Replaces dots and underscores with spaces so patterns like "Title_2024" or "Title.Year.2024"
      * can be matched by the name+year regex (which expects a non-word character before the year).
      */
-    protected function cleanReleaseNameForMovieLookup(string $searchname): string
+    protected static function cleanReleaseNameForMovieLookup(string $searchname): string
     {
         $s = str_replace(['.', '_'], ' ', mb_scrub($searchname, 'UTF-8'));
 
@@ -1869,7 +1869,7 @@ class MovieService
      * Fold a title to a comparable form: lowercase ASCII, German umlauts spelled out
      * ("trägt" = "traegt"), "&" = "and", no punctuation, no leading English article.
      */
-    protected function normalizeTitleForComparison(string $title): string
+    protected static function normalizeTitleForComparison(string $title): string
     {
         $title = mb_strtolower($title, 'UTF-8');
         $title = strtr($title, ['ä' => 'ae', 'ö' => 'oe', 'ü' => 'ue', 'ß' => 'ss']);
@@ -1916,12 +1916,12 @@ class MovieService
      */
     private function bestTitleSimilarity(array $titles): ?float
     {
-        $releaseTitle = $this->normalizeTitleForComparison($this->currentTitle);
+        $releaseTitle = self::normalizeTitleForComparison($this->currentTitle);
         $candidateIsMakingOf = false;
         $best = 0.0;
         foreach ($titles as $title) {
             if (is_scalar($title) && (string) $title !== '') {
-                $normalized = $this->normalizeTitleForComparison((string) $title);
+                $normalized = self::normalizeTitleForComparison((string) $title);
                 $candidateIsMakingOf = $candidateIsMakingOf || $this->isMakingOfTitle($normalized);
                 $best = max($best, $this->titleSimilarity($releaseTitle, $normalized));
             }
@@ -2076,7 +2076,7 @@ class MovieService
         if ($similarity === null) {
             // A documentary's translated or shortened title can omit a descriptive
             // subtitle. Keep explicit extra prefixes and standalone suffixes distinct.
-            $releaseTitle = $this->normalizeTitleForComparison($this->currentTitle);
+            $releaseTitle = self::normalizeTitleForComparison($this->currentTitle);
             if (preg_match('/ '.self::MAKING_OF_PATTERN.' /', $releaseTitle)) {
                 return null;
             }
@@ -2088,8 +2088,8 @@ class MovieService
         // Older local lookups accepted a prefix like "The Return" for "Return of the Pirates".
         // The year alone cannot confirm that link, and a missing alias could still explain it.
         if ($difference === 0 && ! $this->currentIsGerman && $similarity < self::MATCH_PERCENT_ALT_TITLE) {
-            $localTitle = $this->normalizeTitleForComparison($movie->title);
-            if (str_starts_with($this->normalizeTitleForComparison($this->currentTitle), $localTitle.' ')) {
+            $localTitle = self::normalizeTitleForComparison($movie->title);
+            if (str_starts_with(self::normalizeTitleForComparison($this->currentTitle), $localTitle.' ')) {
                 return null;
             }
         }
@@ -2121,12 +2121,12 @@ class MovieService
         // A compilation or reissue can contain the linked movie's year before
         // the last year chosen by the parser. That conflict alone is inconclusive.
         $storedYear = preg_quote((string) $movie->year, '/');
-        if (preg_match('/[\s(\[-]'.$storedYear.'(?=[\s)\]-]).*?\b'.$this->currentYear.'\b/', $this->cleanReleaseNameForMovieLookup($searchname))) {
+        if (preg_match('/[\s(\[-]'.$storedYear.'(?=[\s)\]-]).*?\b'.$this->currentYear.'\b/', self::cleanReleaseNameForMovieLookup($searchname))) {
             return true;
         }
 
-        $localTitle = $this->normalizeTitleForComparison($movie->title);
-        $releaseTitle = $this->normalizeTitleForComparison($this->currentTitle);
+        $localTitle = self::normalizeTitleForComparison($movie->title);
+        $releaseTitle = self::normalizeTitleForComparison($this->currentTitle);
 
         // A dated release can mention another year later in its description.
         $datedTitle = $localTitle.' '.$movie->year;
@@ -2145,7 +2145,7 @@ class MovieService
 
         // A number like "2012" can also be the last word of the title.
         foreach ([$this->currentTitle.' '.$this->currentYear, ...$this->alternateTitles] as $alternate) {
-            if ($this->normalizeTitleForComparison($alternate) === $localTitle) {
+            if (self::normalizeTitleForComparison($alternate) === $localTitle) {
                 return true;
             }
         }
@@ -2166,7 +2166,7 @@ class MovieService
         $this->alternateTitles = [];
         $this->currentIsGerman = false;
 
-        $releaseName = $this->cleanReleaseNameForMovieLookup($releaseName);
+        $releaseName = self::cleanReleaseNameForMovieLookup($releaseName);
         if ($releaseName === '') {
             return false;
         }
@@ -2183,8 +2183,8 @@ class MovieService
             return false;
         }
 
-        [$title, $year] = $this->splitTitleAndYear($releaseName);
-        [$title, $alternates] = $this->cleanParsedTitle($title);
+        [$title, $year] = self::splitTitleAndYear($releaseName);
+        [$title, $alternates] = self::cleanParsedTitle($title);
 
         if ($this->isUsableTitle($title, $year)) {
             $this->currentTitle = $title;
@@ -2198,6 +2198,19 @@ class MovieService
     }
 
     /**
+     * Parse locally without constructing the metadata clients or changing lookup state.
+     *
+     * @return array{string, string}
+     */
+    public static function comparableReleaseTitleAndYear(string $searchName): array
+    {
+        [$title, $year] = self::splitTitleAndYear(self::cleanReleaseNameForMovieLookup($searchName));
+        [$title] = self::cleanParsedTitle($title);
+
+        return [self::normalizeTitleForComparison($title), $year];
+    }
+
+    /**
      * Split a cleaned release name into the raw title part and the release year.
      *
      * The year is the last plausible year before the first source tag, so titles
@@ -2206,14 +2219,14 @@ class MovieService
      *
      * @return array{0: string, 1: string}
      */
-    private function splitTitleAndYear(string $name): array
+    private static function splitTitleAndYear(string $name): array
     {
         // Some Usenet subjects put a codec before the quoted filename.
         if (preg_match('/ - "([^"]+\((?:19|20)\d{2}\)[^"]*)"/u', $name, $quoted)) {
             $name = $quoted[1];
         }
 
-        $sourceTagOffset = $this->firstTagOffset($name, self::SOURCE_TAG_PATTERN);
+        $sourceTagOffset = self::firstTagOffset($name, self::SOURCE_TAG_PATTERN);
         $latestYear = (int) now()->year + 1;
         $year = '';
         $yearOffset = null;
@@ -2250,12 +2263,12 @@ class MovieService
 
         // Cut at the first tag that leaves a real title; an edition word may be part of the
         // title ("The German 1080p" must not become "The").
-        $editionTagOffset = $this->firstTagOffset($name, self::EDITION_TAG_PATTERN);
+        $editionTagOffset = self::firstTagOffset($name, self::EDITION_TAG_PATTERN);
         $tagOffsets = array_filter([$sourceTagOffset, $editionTagOffset], static fn (?int $offset): bool => $offset !== null);
         sort($tagOffsets);
         foreach ($tagOffsets as $tagOffset) {
             $title = substr($name, 0, $tagOffset);
-            if ($this->hasTitleWords($title)) {
+            if (self::hasTitleWords($title)) {
                 return [$title, ''];
             }
         }
@@ -2271,7 +2284,7 @@ class MovieService
     /**
      * Byte offset of the first whole-word tag matching the pattern, never at the start of the name.
      */
-    private function firstTagOffset(string $name, string $pattern): ?int
+    private static function firstTagOffset(string $name, string $pattern): ?int
     {
         if (preg_match('/(?<=\s)'.$pattern.'(?![^\s)\]-])/iu', $name, $hit, PREG_OFFSET_CAPTURE)) {
             return $hit[0][1];
@@ -2285,7 +2298,7 @@ class MovieService
      *
      * @return array{0: string, 1: list<string>}
      */
-    private function cleanParsedTitle(string $title): array
+    private static function cleanParsedTitle(string $title): array
     {
         $alternates = [];
 
@@ -2299,13 +2312,13 @@ class MovieService
             return ' ';
         }, $title);
 
-        $title = $this->trimTitle((string) preg_replace("/[^\p{L}\p{N}\s'&!,:+\-]/u", ' ', $title));
+        $title = self::trimTitle((string) preg_replace("/[^\p{L}\p{N}\s'&!,:+\-]/u", ' ', $title));
 
         // Tag words can also be the title ("The German" (2008), "French" (2024)): stop
         // stripping before only an article or nothing is left.
         while (true) {
-            $stripped = $this->trimTitle((string) preg_replace('/(?<![^\s-])'.self::TRAILING_TAG_PATTERN.'$/iu', '', $title));
-            if ($stripped === $title || ! $this->hasTitleWords($stripped)) {
+            $stripped = self::trimTitle((string) preg_replace('/(?<![^\s-])'.self::TRAILING_TAG_PATTERN.'$/iu', '', $title));
+            if ($stripped === $title || ! self::hasTitleWords($stripped)) {
                 break;
             }
             $title = $stripped;
@@ -2314,14 +2327,14 @@ class MovieService
         $parts = preg_split('/\s+-\s+/u', $title) ?: [];
         if (count($parts) > 1) {
             foreach ($parts as $part) {
-                $alternates[] = $this->trimTitle($part);
+                $alternates[] = self::trimTitle($part);
             }
         }
 
         return [$title, $alternates];
     }
 
-    private function trimTitle(string $title): string
+    private static function trimTitle(string $title): string
     {
         return trim((string) preg_replace('/\s+/u', ' ', $title), " -:,\t");
     }
@@ -2329,7 +2342,7 @@ class MovieService
     /**
      * Whether a title has more than a leading article ("The", "Der", "La", ...).
      */
-    private function hasTitleWords(string $title): bool
+    private static function hasTitleWords(string $title): bool
     {
         $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($title, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
@@ -2338,7 +2351,7 @@ class MovieService
 
     private function isUsableTitle(string $title, string $year): bool
     {
-        $normalized = $this->normalizeTitleForComparison($title);
+        $normalized = self::normalizeTitleForComparison($title);
         if ($normalized === '') {
             return false;
         }
@@ -2357,13 +2370,13 @@ class MovieService
      */
     private function filterAlternateTitles(string $title, array $alternates): array
     {
-        $normalizedTitle = $this->normalizeTitleForComparison($title);
+        $normalizedTitle = self::normalizeTitleForComparison($title);
         $isMakingOf = $this->isMakingOfTitle($normalizedTitle);
         $seen = [$normalizedTitle => true];
         $filtered = [];
 
         foreach ($alternates as $alternate) {
-            $normalized = $this->normalizeTitleForComparison($alternate);
+            $normalized = self::normalizeTitleForComparison($alternate);
             if (strlen($normalized) < 3 || preg_match('/^\d+$/', $normalized) || isset($seen[$normalized])) {
                 continue;
             }

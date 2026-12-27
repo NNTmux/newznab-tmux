@@ -1454,6 +1454,64 @@ class ApiRequestMatrixTest extends TestCase
         $this->assertSame(3, (int) DB::table('releases')->where('id', 1)->value('grabs'));
     }
 
+    public function test_failure_chain_redirects_to_real_nzbs_and_charges_only_the_token_owner(): void
+    {
+        Schema::create('dnzb_failures', static function (Blueprint $table): void {
+            $table->unsignedInteger('release_id');
+            $table->unsignedInteger('users_id');
+            $table->integer('failed');
+            $table->primary(['release_id', 'users_id']);
+        });
+        Schema::table('releases', static function (Blueprint $table): void {
+            $table->integer('nzbstatus')->default(1);
+            $table->integer('predb_id')->default(0);
+            $table->integer('completion')->default(0);
+        });
+        $token = $this->apiToken();
+        Cache::put(User::categoryExclusionCacheKey(1), []);
+        DB::table('roles')->where('id', 1)->update(['downloadrequests' => 3]);
+        DB::table('users')->insert(['username' => 'session', 'email' => 'session@example.test', 'password' => 'unused', 'api_token' => 'session-token']);
+        DB::table('releases')->where('id', 1)->update(['searchname' => 'Series.S01E02.480p.WEB-DL-A', 'tv_episodes_id' => 23]);
+        $original = (array) DB::table('releases')->first();
+        $folder = $this->writeReleaseNzb();
+        Search::shouldReceive('updateRelease')->times(3);
+        Search::shouldReceive('searchReleasesFiltered')->times(3)->andReturn(['ids' => [], 'available' => false]);
+
+        try {
+            foreach ([2 => 'repack-guid', 3 => 'other-guid'] as $id => $guid) {
+                DB::table('releases')->insert(array_replace($original, [
+                    'id' => $id, 'guid' => $guid, 'grabs' => 0,
+                    'searchname' => 'Series.S01E02.480p.WEB-DL.'.($id === 2 ? 'REPACK-B' : 'C'),
+                ]));
+                $path = app(NzbService::class)->getNzbPath($guid, 0, true);
+                file_put_contents($path, gzencode(str_replace('Release.mkv', $guid.'.mkv', NzbUpload::XML)));
+            }
+
+            $download = $this->get('/getnzb?id=release-guid&r='.$token)->assertOk();
+            $this->actingAs(User::findOrFail(2));
+            foreach ([2 => 'repack-guid', 3 => 'other-guid'] as $id => $guid) {
+                $callback = $this->get($download->headers->get('X-DNZB-Failure'))->assertStatus(303);
+                $callback->assertRedirect(url('/getnzb?id='.$guid.'&r='.$token));
+                $this->assertDatabaseCount('user_downloads', $id - 1);
+                $download = $this->get($callback->headers->get('Location'))->assertOk()
+                    ->assertHeader('Content-Type', 'application/x-nzb')
+                    ->assertHeader('X-DNZB-Failure', url('/failed?guid='.$guid.'&userid=1&api_token='.$token));
+                self::assertTrue($download->headers->hasCacheControlDirective('no-store'));
+                self::assertStringContainsString($guid.'.mkv', $download->streamedContent());
+                $this->assertDatabaseHas('user_downloads', ['releases_id' => $id, 'users_id' => 1]);
+                $this->assertDatabaseHas('releases', ['id' => $id, 'grabs' => 1]);
+            }
+            $this->get($download->headers->get('X-DNZB-Failure'))->assertNotFound()->assertHeader('X-DNZB-RCode', '404');
+            $this->get($callback->headers->get('Location'))->assertTooManyRequests();
+            $this->assertDatabaseCount('dnzb_failures', 3);
+            $this->assertDatabaseCount('user_downloads', 3);
+            $this->assertDatabaseHas('users', ['id' => 1, 'grabs' => 3]);
+            $this->assertDatabaseHas('users', ['id' => 2, 'grabs' => 0]);
+        } finally {
+            (new Filesystem)->deleteDirectory($folder);
+        }
+    }
+
     public function test_token_download_reuses_the_cached_api_user(): void
     {
         $token = $this->apiToken();
