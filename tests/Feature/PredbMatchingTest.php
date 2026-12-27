@@ -77,7 +77,7 @@ final class PredbMatchingTest extends TestCase
         Cache::flush();
         DB::statement('CREATE TABLE predb (id INTEGER PRIMARY KEY, title TEXT, filename TEXT, source TEXT, size TEXT, category TEXT, nuked INTEGER DEFAULT 0)');
         DB::table('predb')->insert(['id' => 7, 'title' => 'Canonical.Scene-GROUP', 'filename' => 'File.Name-GROUP', 'source' => 'srrdb']);
-        DB::statement('CREATE TABLE releases (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, searchname TEXT, totalpart INTEGER, groups_id INTEGER, adddate TEXT, guid TEXT, leftguid TEXT, postdate TEXT, fromname TEXT, size INTEGER, passwordstatus INTEGER, haspreview INTEGER, categories_id INTEGER, nfostatus INTEGER, nzbstatus INTEGER, isrenamed INTEGER, iscategorized INTEGER, predb_id INTEGER, source INTEGER)');
+        DB::statement('CREATE TABLE releases (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, searchname TEXT, totalpart INTEGER, groups_id INTEGER, adddate TEXT, guid TEXT, leftguid TEXT, postdate TEXT, fromname TEXT, size INTEGER, passwordstatus INTEGER, haspreview INTEGER, categories_id INTEGER, nfostatus INTEGER, nzbstatus INTEGER, isrenamed INTEGER, iscategorized INTEGER, proc_files INTEGER DEFAULT 0, predb_id INTEGER, source INTEGER)');
         DB::statement('CREATE TABLE usenet_groups (id INTEGER PRIMARY KEY, name TEXT)');
         DB::table('usenet_groups')->insert(['id' => 1, 'name' => 'alt.binaries.test']);
         // Commands under test read the typed site configuration.
@@ -215,6 +215,7 @@ final class PredbMatchingTest extends TestCase
 
         self::assertSame(1, (new NameFixingService)->matchPreDbFiles($release, true, true, false));
         self::assertSame(7, DB::table('releases')->value('predb_id'));
+        self::assertSame((int) $rename, DB::table('releases')->value('proc_files'));
         self::assertSame('Canonical.Scene-GROUP', DB::table('releases')->value('searchname'));
     }
 
@@ -248,6 +249,29 @@ final class PredbMatchingTest extends TestCase
         $updates->expects(self::never())->method('attachPredbId');
         Search::shouldReceive('searchPredb')->once()->andReturn([array_replace($this->hit(), ['id' => 0])]);
         self::assertSame(0, (new NameFixingService(updateService: $updates))->matchPreDbFiles((object) ['releases_id' => 42, 'filename' => 'File.Name-GROUP.mkv', 'searchname' => 'Old.Title'], false, true, false));
+    }
+
+    public function test_same_search_hits_are_rechecked_for_a_movie_and_a_disc(): void
+    {
+        $hit = ['id' => 7, 'title' => 'Resident.Evil.7.Biohazard-CPY', 'filename' => 'Resident Evil 7', 'source' => 'srrdb'];
+        Search::shouldReceive('searchPredb')->once()->with('Resident Evil 7')->andReturn([$hit]);
+        $service = new NameFixingService;
+        $release = (object) ['releases_id' => 42, 'name' => 'Resident Evil Welcome to Raccoon City 2021 1080p', 'filename' => 'Resident Evil 7.mp4', 'searchname' => 'Old.Title'];
+        self::assertSame(0, $service->matchPreDbFiles($release, true, true, false));
+        $release->name = 'Unidentified';
+        $release->filename = 'Resident Evil 7.iso';
+        self::assertSame(1, $service->matchPreDbFiles($release, false, true, false));
+        $release->filename = 'Resident Evil 7.mp4';
+        self::assertSame(0, $service->matchPreDbFiles($release, false, true, false));
+    }
+
+    public function test_creation_requires_game_evidence_for_a_filename_only_hit(): void
+    {
+        $hit = ['id' => 7, 'title' => 'Parasite-TENOKE', 'filename' => 'Parasite', 'source' => 'srrdb'];
+        DB::table('predb')->where('id', 7)->update($hit);
+        Search::shouldReceive('matchPredbExact')->twice()->andReturn($hit);
+        self::assertFalse(Predb::matchPre('Parasite', 'Rachel Chinouriri 2026 CD FLAC'));
+        self::assertSame(['title' => 'Parasite-TENOKE', 'predb_id' => 7], Predb::matchPre('Parasite-TENOKE'));
     }
 
     public function test_match_pre_ignores_filenames_from_untrusted_sources(): void

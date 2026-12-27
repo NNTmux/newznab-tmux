@@ -143,7 +143,7 @@ class ReleaseCreationService
             }
 
             if ($preID === 0 && $cleanedName !== '') {
-                $preMatch = Predb::matchPre($cleanedName);
+                $preMatch = Predb::matchPre($cleanedName, (string) $collection->subject);
                 if ($preMatch !== false) {
                     $cleanedName = $preMatch['title'];
                     $preID = $preMatch['predb_id'];

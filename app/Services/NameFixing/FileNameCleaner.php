@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\NameFixing;
 
 use App\Services\NameFixing\Data\NzbSplitSubject;
+use App\Services\NameFixing\Patterns\GamePatterns;
 use App\Traits\DetectsHashedNames;
 
 /**
@@ -231,6 +232,10 @@ class FileNameCleaner
             return $normalizedFallback ?? $this->normalizeCandidateTitle($title);
         }
 
+        if (GamePatterns::isPcGame($formatted) && preg_match(GamePatterns::PC_SUFFIX, $formatted)) {
+            return $formatted;
+        }
+
         if (! $this->looksLikeSceneRelease($formatted)) {
             return $normalizedFallback ?? $this->normalizeCandidateTitle($title);
         }
@@ -279,7 +284,7 @@ class FileNameCleaner
         }
 
         // Group suffix must be preceded by dash and not be a file extension.
-        $hasGroupSuffix = (bool) preg_match('/-[A-Za-z0-9]{2,15}$/', $t)
+        $hasGroupSuffix = (preg_match('/-[A-Za-z0-9]{2,15}$/', $t) || preg_match(GamePatterns::PC_SUFFIX, $t))
             && ! preg_match('/\.(exe|mp4|avi|mkv|rar|zip|nfo|sfv|par2?|jpg|png|gif|iso|mp3|flac|wav)$/i', $t);
         // Accept compact YYYYMMDD dates (e.g. sports releases like NBA.20260419....)
         $hasYear = (bool) preg_match('/\b(19|20)\d{2}\b/', $t)

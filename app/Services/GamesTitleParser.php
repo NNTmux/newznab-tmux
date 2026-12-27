@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Services\NameFixing\Patterns\GamePatterns;
+
 /**
  * GamesTitleParser - Parse and clean game release titles.
  *
@@ -12,15 +14,8 @@ namespace App\Services;
  */
 class GamesTitleParser
 {
-    // Scene/release group patterns
-    protected const array SCENE_GROUPS = [
-        'CODEX', 'PLAZA', 'GOG', 'CPY', 'HOODLUM', 'EMPRESS', 'RUNE', 'TENOKE', 'FLT',
-        'RELOADED', 'SKIDROW', 'PROPHET', 'RAZOR1911', 'CORE', 'REFLEX', 'P2P', 'GOLDBERG',
-        'DARKSIDERS', 'TINYISO', 'DOGE', 'ANOMALY', 'ELAMIGOS', 'FITGIRL', 'DODI', 'XATAB',
-        'GOG-GAMES', 'BLG', 'RARGB', 'CHRONOS', 'FCKDRM', 'I_KnoW', 'STEAM', 'PLAZA',
-        'SPTGAMES', 'DARKSiDERS', 'TiNYiSO', 'KaOs', 'SiMPLEX', 'ElAmigos', 'FitGirl',
-        'PROPHET', 'ALI213', 'FLTDOX', '3DMGAME', 'POSTMORTEM', 'VACE', 'ROGUE', 'OUTLAWS',
-    ];
+    // Metadata lookup also strips generic groups that cannot identify a PC game by themselves.
+    private const string GROUP_SUFFIX = '/\s*-\s*(?:'.GamePatterns::PC_GROUPS.'|[A-Z0-9]{2,})\s*$/i';
 
     // Legacy regex pattern for fallback
     protected const string LEGACY_TITLE_REGEX =
@@ -87,8 +82,7 @@ class GamesTitleParser
         $name = (string) preg_replace('/\b(Update|Patch|Hotfix)\b/i', ' ', $name);
 
         // Remove scene group suffix
-        $groupAlternation = implode('|', array_map('preg_quote', self::SCENE_GROUPS));
-        $name = (string) preg_replace('/\s*-\s*(?:'.$groupAlternation.'|[A-Z0-9]{2,})\s*$/i', '', $name);
+        $name = (string) preg_replace(self::GROUP_SUFFIX, '', $name);
 
         // Replace separators with spaces
         $name = (string) preg_replace('/[._+]+/', ' ', $name);
@@ -202,8 +196,7 @@ class GamesTitleParser
         $t = mb_strtolower($title);
 
         // Strip scene groups at end
-        $groupAlternation = implode('|', array_map('preg_quote', self::SCENE_GROUPS));
-        $t = (string) preg_replace('/\s*-\s*(?:'.$groupAlternation.'|[A-Z0-9]{2,})\s*$/i', '', $t);
+        $t = (string) preg_replace(self::GROUP_SUFFIX, '', $t);
 
         // Remove edition tokens and common noise
         $t = (string) preg_replace('/\b(game of the year|goty|definitive edition|deluxe edition|ultimate edition|complete edition|remastered|hd remaster|directors? cut|anniversary edition|update|patch|hotfix|incl(?:uding)? dlcs?|dlcs?|repack|rip|iso|crack(?:fix)?|beta|alpha)\b/i', ' ', $t);

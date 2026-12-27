@@ -14,7 +14,9 @@ use App\Services\AdditionalProcessing\State\PersistenceMetricsCollector;
 use App\Services\Categorization\CategorizationService;
 use App\Services\Categorization\SecondaryCategories;
 use App\Services\NameFixing\Data\ReleaseIdentity;
+use App\Services\NameFixing\Patterns\GamePatterns;
 use App\Services\ReleaseCleaningService;
+use App\Services\Releases\ReleaseBrowseService;
 use App\Services\TvProcessing\TvProcessingCandidateQuery;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -203,7 +205,7 @@ class ReleaseUpdateService
             }
 
             if (strtolower($newName) !== strtolower($release->searchname)) {
-                if ($type === 'PAR2, ') {
+                if ($type === 'PAR2, ' && ! GamePatterns::isPcGame($newName)) {
                     $newName = ucwords($newName);
                     if (preg_match('/(.+?)\.[a-z0-9]{2,3}(PAR2)?$/i', $name, $hit)) {
                         $newName = $hit[1];
@@ -571,6 +573,46 @@ class ReleaseUpdateService
         }
 
         return $this->lastResult = $result;
+    }
+
+    /** Only an evidence-backed correction may detach a stale game link. */
+    public function applyPcGameReview(object $release, PcGameReview $review): RenameApplyResult
+    {
+        if ($review->status !== 'repair' || $review->title === null || $review->category === null) {
+            return RenameApplyResult::Unchanged;
+        }
+        $identity = ReleaseIdentity::fromRelease($release);
+        $columns = [
+            'searchname' => $review->title, 'categories_id' => $review->category, 'iscategorized' => 1,
+            'isrenamed' => 1, 'predb_id' => 0, 'gamesinfo_id' => 0,
+        ];
+        if (in_array($review->category, [Category::BOOKS_EBOOK, Category::BOOKS_MAGAZINES], true)) {
+            $columns += ['book_lookup_attempts' => 0, 'book_lookup_retry_at' => null, 'book_name_normalized_at' => null];
+        }
+
+        [$result] = $this->guardedWrite($identity->id, $identity, $columns, function (object $stored) use ($release): ?RenameApplyResult {
+            if ((int) $stored->categories_id !== Category::PC_GAMES
+                || (int) $stored->groups_id !== (int) $release->groups_id
+                || (int) $stored->gamesinfo_id !== (int) $release->gamesinfo_id
+                || (int) $stored->isrenamed !== (int) $release->isrenamed
+                || $stored->additional_pp_claim_token !== null) {
+                return RenameApplyResult::StaleIdentity;
+            }
+
+            if ((int) $stored->predb_id > 0) {
+                return $this->lockedPredbProblem($stored, (int) $stored->predb_id, $release->predb_title);
+            }
+
+            return null;
+        });
+        if ($result->written()) {
+            DB::afterCommit(function () use ($identity): void {
+                ReleaseBrowseService::bumpCacheVersion(60);
+                $this->searchSyncCoordinator->request($identity->id);
+            });
+        }
+
+        return $result;
     }
 
     /**

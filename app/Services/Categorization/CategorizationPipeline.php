@@ -115,6 +115,7 @@ class CategorizationPipeline
             catWebDL: $this->catWebDL,
             sourceTag: $split?->tag,
             contentExtension: $contentExtension,
+            sourceName: $sourceName ?? '',
         );
 
         $passable = new CategorizationPassable($context, $debug);
@@ -172,6 +173,7 @@ class CategorizationPipeline
             new Pipes\MiscPipe,
             new Pipes\GroupNamePipe,
             new Pipes\XxxPipe,
+            new Pipes\PublicationPipe,
             new Pipes\TvPipe,
             new Pipes\MoviePipe,
             new Pipes\BookPipe,

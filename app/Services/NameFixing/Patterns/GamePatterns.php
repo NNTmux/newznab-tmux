@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\NameFixing\Patterns;
 
+use App\Services\Categorization\ReleaseContent;
+
 /**
  * Regex patterns for Game release name matching.
  *
@@ -37,77 +39,40 @@ final class GamePatterns
     // PC GAME PATTERNS
     // ========================================================================
 
-    /**
-     * PC Games with scene groups.
-     * Example: Game.Name-CODEX
-     */
-    public const PC_SCENE_GROUP = '/\w[\-\w.\',;& ]+(PC|WIN(32|64)?|MAC(OSX?)?|LINUX)[._ -]?(CODEX|SKIDROW|RELOADED|CPY|EMPRESS|RAZOR1911|HOODLUM|DARKSiDERS|FLT|GOG|PROPHET|TiNYiSO|PLAZA|P2P|SiMPLEX|rG)[\-\w.\',;& ]+\w/i';
+    public const string PC_GROUPS = '0x0007|ALiAS|ANOMALY|BACKLASH|BAT|BLASTCiTY|CHRONOS|CODEX|CONSPIRACY|CPY|CROSSFiRE|DARKSiDERS|DELiGHT|DEViANCE|DINOByTES|DOGE|DODI|DVN|ELAMIGOS|EMPRESS|ENiGMA|FANiSO|FAS(?:DOX|iSO)|FCKDRM|FITGIRL|FLT|FLTDOX|GGS|GOG(?:-?GAMES)?|GOLDBERG|HATRED|HI2U|HOODLUM|I[ ._]KnoW|iNLAWS|JAGUAR|KACZKRULL|KAOS|KaOsKrew|LAZARUS|LiGHTFORCE|MEPHISTO|OUTLAWS|PARADOX|PHOENIX|PLAZA|POSTMORTEM|PROPHET|PROVOKED|RADIUM|RAZOR(?:1911|DOX)|RELOADED|REVOLUTiON|RUNE|SAFARi|SCRUBS|SiLENTGATE|SiMPLEX|SKIDROW|SPLiNTERCELL|STEAMPUNKS|SUXXORS|TENOKE|TiNYiSO|UNLEASHED|VENGEANCE|ViTALiTY|VENOM|VACE|ZEKE|XATAB|ALI213|3DMGAME';
 
-    /**
-     * DLC and Update releases.
-     * Example: Game.Name.DLC-CODEX or Game.Name.Update.v1.2-PLAZA
-     */
-    public const DLC_UPDATE = '/\w[\-\w.\',;& ]+(DLC|Update|Patch|Hotfix)[._ -](v?\d+[\.\d]*)?[._ -]?(CODEX|SKIDROW|RELOADED|PLAZA|EMPRESS|FLT|GOG|P2P|TiNYiSO)[\-\w.\',;& ]+\w/i';
+    public const string PC_SUFFIX = '/-(?:'.self::PC_GROUPS.')$/i';
 
-    /**
-     * OUTLAWS group releases.
-     * Example: Game.Name-OUTLAWS
-     */
-    public const OUTLAWS = '/\w[\w.\',;-].+-OUTLAWS/i';
+    private const string PC_KEYWORDS = '/(?:\bPC[ ._-]?GAMES?\b|\[PC\]|\(PC\)|\b(?:Steam[ ._-]?(?:Rip|Unlocked)|Retail[ ._-]*PC|DRM[ ._-]?Free|GOG[ ._-]?(?:Games|Galaxy|Classic)|FitGirl[ ._-]?Repack|DODI[ ._-]?Repack)\b)/i';
 
-    /**
-     * ALiAS group releases.
-     * Example: Game.Name-ALiAS
-     */
-    public const ALIAS = '/\w[\w.\',;-].+\-ALiAS/i';
+    public const string PC_SCENE_GROUP = '/^[\pL\pN][\w.\x27,&+(): -]*-(?:'.self::PC_GROUPS.')$/iu';
 
-    /**
-     * GOG releases (DRM-free).
-     * Example: Game.Name.GOG.Classic-GROUP
-     */
-    public const GOG = '/\w[\-\w.\',;& ]+[._ -]GOG[._ -]?(Classic|Galaxy)?[\-\w.\',;& ]+\w/i';
+    public static function sceneTitle(string $text): ?string
+    {
+        foreach (preg_split('/\R/', $text) ?: [] as $line) {
+            $candidate = trim($line, " \t|\"[]");
+            if (mb_strlen($candidate) <= 255 && preg_match(self::PC_SCENE_GROUP, $candidate) && self::isPcGame($candidate)) {
+                return $candidate;
+            }
+        }
 
-    /**
-     * REPACK releases.
-     * Example: Game.Name.REPACK-FitGirl
-     */
-    public const REPACK = '/\w[\-\w.\',;& ]+[._ -](REPACK|RIP)[._ -](FitGirl|DODI|xatab|R\.G\.|Mechanics)[\-\w.\',;& ]+\w/i';
+        return null;
+    }
 
-    // ========================================================================
-    // SCENE GROUP LIST
-    // ========================================================================
+    public static function isConsole(string $name): bool
+    {
+        return (bool) preg_match('/\b(?:PS[2345P]|PlayStation|PSV(?:ita)?|Xbox\s?(?:Series|One|360|SX|SS)?|XSX|XSS|XBSX|NSW|Switch|WiiU?|3DS|NDS|GameCube|NGC|CUSA\d{5}|PPSA\d{4,6}|XCI|NSP|PKG)\b/i', str_replace('_', ' ', $name));
+    }
 
-    /**
-     * Known PC game scene groups.
-     */
-    public const SCENE_GROUPS = [
-        'CODEX',
-        'SKIDROW',
-        'RELOADED',
-        'CPY',
-        'EMPRESS',
-        'RAZOR1911',
-        'HOODLUM',
-        'DARKSiDERS',
-        'FLT',
-        'GOG',
-        'PROPHET',
-        'TiNYiSO',
-        'PLAZA',
-        'P2P',
-        'SiMPLEX',
-        'rG',
-        'ANOMALY',
-        'iNSOMNi',
-        'OneUp',
-        'STRANGE',
-        'SWAG',
-        'SKY',
-        'SUXXORS',
-        'DOGE',
-        'TENOKE',
-        'RUNE',
-    ];
+    public static function isPcGame(string $name): bool
+    {
+        if (! preg_match(self::PC_SUFFIX, $name) && ! preg_match(self::PC_KEYWORDS, $name)) {
+            return false;
+        }
+
+        return ! self::isConsole($name) && ! preg_match('/\bMac[ ._-]?OS[ ._-]?X?\b/i', $name)
+            && ! ReleaseContent::hasMediaMarkers($name) && ReleaseContent::publication($name) === null;
+    }
 
     /**
      * Modern platforms.
@@ -144,17 +109,7 @@ final class GamePatterns
      */
     public static function getAllPatterns(): array
     {
-        return [
-            'MODERN_CONSOLE' => self::MODERN_CONSOLE,
-            'REGION_CONSOLE' => self::REGION_CONSOLE,
-            'CONSOLE_SCENE_GROUP' => self::CONSOLE_SCENE_GROUP,
-            'PC_SCENE_GROUP' => self::PC_SCENE_GROUP,
-            'DLC_UPDATE' => self::DLC_UPDATE,
-            'OUTLAWS' => self::OUTLAWS,
-            'ALIAS' => self::ALIAS,
-            'GOG' => self::GOG,
-            'REPACK' => self::REPACK,
-        ];
+        return [...self::getConsolePatterns(), ...self::getPCPatterns()];
     }
 
     /**
@@ -180,11 +135,6 @@ final class GamePatterns
     {
         return [
             'PC_SCENE_GROUP' => self::PC_SCENE_GROUP,
-            'DLC_UPDATE' => self::DLC_UPDATE,
-            'OUTLAWS' => self::OUTLAWS,
-            'ALIAS' => self::ALIAS,
-            'GOG' => self::GOG,
-            'REPACK' => self::REPACK,
         ];
     }
 }

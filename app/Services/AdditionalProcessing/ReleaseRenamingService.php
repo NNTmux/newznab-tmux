@@ -5,9 +5,11 @@ namespace App\Services\AdditionalProcessing;
 use App\Models\Predb;
 use App\Services\AdditionalProcessing\Config\ProcessingConfiguration;
 use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
+use App\Services\Categorization\ReleaseContent;
 use App\Services\NameFixing\Extractors\FileNameExtractor;
 use App\Services\NameFixing\FileNameCleaner;
 use App\Services\NameFixing\NameFixingService;
+use App\Services\NameFixing\Patterns\GamePatterns;
 use App\Services\NameFixing\ReleaseUpdateService;
 use App\Services\NameFixing\SeasonPackDetector;
 use Illuminate\Support\Arr;
@@ -91,9 +93,16 @@ class ReleaseRenamingService
             }
         }
 
+        if (GamePatterns::isPcGame((string) $context->release->searchname)) {
+            return false;
+        }
+
+        $hasInstaller = (bool) preg_grep(ReleaseContent::INSTALLER, $names);
+
         // Check inner file names from archive
         if (! empty($rarFileName) && isset($rarFileName[0])
             && ! ($seasonPack && $this->isEpisodeOnlyName($rarFileName[0]))
+            && ! $this->deferGameFile($rarFileName[0], $hasInstaller)
             && preg_match(ReleaseUpdateService::PREDB_REGEX, $rarFileName[0], $hit)
         ) {
             $preCheck = Predb::findByTitle($hit[0]);
@@ -131,6 +140,7 @@ class ReleaseRenamingService
 
             if (! empty($archiveFileName) && isset($archiveFileName[0])
                 && ! ($seasonPack && $this->isEpisodeOnlyName($archiveFileName[0]))
+                && ! $this->deferGameFile($archiveFileName[0], $hasInstaller)
                 && preg_match(ReleaseUpdateService::PREDB_REGEX, $archiveFileName[0], $match2)
             ) {
                 $preCheck = Predb::findByTitle($match2[0]);
@@ -161,6 +171,13 @@ class ReleaseRenamingService
         }
 
         return false;
+    }
+
+    /** Let the complete listing resolve game installers. Bundled media cannot name them. */
+    private function deferGameFile(string $file, bool $hasInstaller): bool
+    {
+        return ($hasInstaller && ReleaseContent::isMediaOrDocument($file))
+            || GamePatterns::isPcGame(pathinfo(str_replace('\\', '/', $file), PATHINFO_FILENAME));
     }
 
     /**
@@ -211,7 +228,7 @@ class ReleaseRenamingService
 
             $cleanName = $subjectExtractor($title, $extension);
 
-            if ($cleanName === '' || $cleanName === 'unknown.'.$extension) {
+            if ($cleanName === '' || $cleanName === 'unknown.'.$extension || $this->deferGameFile($cleanName, false)) {
                 continue;
             }
 

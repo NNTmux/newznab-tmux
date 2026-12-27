@@ -39,7 +39,7 @@ enum NameFixSource: string
     {
         return match ($type) {
             'NFO, ' => self::Nfo,
-            'Filenames, ', 'file matched source: ' => self::Files,
+            'Filenames, ', 'PreDB file match, ', 'file matched source: ' => self::Files,
             'SRR, ' => self::Srr,
             'CRC32, ', 'CRC/OSO, ', 'CRC/Size, ' => self::Crc,
             'UID, ' => self::Uid,

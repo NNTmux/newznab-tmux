@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Services\NameFixing;
 
 use App\Facades\Search;
+use App\Services\Categorization\ReleaseContent;
 use App\Services\Crc\CrcCandidateSelector;
 use App\Services\Crc\CrcEvidence;
 use App\Services\NameFixing\Data\ReleaseIdentity;
 use App\Services\NameFixing\Extractors\FileNameExtractor;
 use App\Services\NameFixing\Extractors\NfoNameExtractor;
+use App\Services\NameFixing\Patterns\GamePatterns;
 use App\Services\NNTP\NNTPService;
 use App\Services\Nzb\NzbContentsService;
 use Illuminate\Support\Facades\Log;
@@ -80,7 +82,7 @@ class NameFixingService
     protected PredbMatchGuard $predbMatchGuard;
 
     /**
-     * @var array<string, array<string, mixed>|null>
+     * @var array<string, array<int, array<string, mixed>|object>>
      */
     protected array $predbMatchCache = [];
 
@@ -404,8 +406,8 @@ class NameFixingService
             return false;
         }
 
-        $bestMatch = $this->findBestPredbMatch($fileName);
-        if ($bestMatch !== null && ! $this->exceedsPredbFanout($bestMatch)) {
+        $bestMatch = $this->findBestPredbMatch($fileName, $release->textstring, $release);
+        if ($bestMatch !== null) {
             if (strcasecmp((string) ($bestMatch['title'] ?? ''), (string) $release->searchname) === 0) {
                 if (! $persist) {
                     $this->updateService->matched = true;
@@ -444,19 +446,24 @@ class NameFixingService
     /**
      * @return array<string, mixed>|null
      */
-    protected function findBestPredbMatch(string $fileName): ?array
+    protected function findBestPredbMatch(string $fileName, string $original, object $release): ?array
     {
-        if (array_key_exists($fileName, $this->predbMatchCache)) {
-            return $this->predbMatchCache[$fileName];
-        }
-
-        if (count($this->predbMatchCache) >= 5000) {
+        // Only cache backend hits. The same stem can name both a movie and a game.
+        if (count($this->predbMatchCache) >= 500) {
             $this->predbMatchCache = [];
         }
 
-        $results = Search::searchPredb($fileName);
+        $hits = $this->predbMatchCache[$fileName] ??= array_slice(Search::searchPredb($fileName), 0, 50);
 
-        return $this->predbMatchCache[$fileName] = $this->predbMatchSelector->selectBestMatch($fileName, $results);
+        $current = (string) $release->searchname;
+        $preserveScene = GamePatterns::isPcGame($current) && preg_match(GamePatterns::PC_SUFFIX, $current);
+
+        return $this->predbMatchSelector->selectBestMatch(
+            $fileName, $hits, $original, (string) ($release->name ?? ''),
+            fn (array $hit): bool => (int) ($hit['id'] ?? 0) > 0
+                && (! $preserveScene || strcasecmp((string) $hit['title'], $current) === 0)
+                && ! $this->exceedsPredbFanout($hit),
+        );
     }
 
     /**
@@ -664,7 +671,7 @@ class NameFixingService
             static fn (object $file): string => (string) $file->textstring,
             $files
         )));
-        $prioritized = $this->filePrioritizer->prioritizeForMatching($filenames);
+        $prioritized = $this->filePrioritizer->prioritizeForMatching(ReleaseContent::identityFiles($filenames));
 
         foreach ($prioritized as $filename) {
             $candidate = clone $release;
@@ -1199,7 +1206,7 @@ class NameFixingService
     private function matchPrioritizedFiles(object $release, array $files, bool $persist, bool $nameStatus, bool $show): int
     {
         $this->updateService->reset();
-        $prioritizedFiles = $this->filePrioritizer->prioritizeForPreDb($files);
+        $prioritizedFiles = $this->filePrioritizer->prioritizeForPreDb(ReleaseContent::identityFiles($files));
 
         foreach ($prioritizedFiles as $fileName) {
             $cleanedFileName = $this->fileNameCleaner->cleanForMatching($fileName);
@@ -1208,16 +1215,18 @@ class NameFixingService
                 continue;
             }
 
-            $bestMatch = $this->findBestPredbMatch($cleanedFileName);
+            $bestMatch = $this->findBestPredbMatch($cleanedFileName, $fileName, $release);
 
-            if ($bestMatch !== null && (int) ($bestMatch['id'] ?? 0) > 0 && ! $this->exceedsPredbFanout($bestMatch)) {
+            if ($bestMatch !== null) {
                 if (strcasecmp((string) $bestMatch['title'], (string) $release->searchname) !== 0) {
                     $this->updateService->updateRelease($release, $bestMatch['title'], 'file matched source: '.($bestMatch['source'] ?? ''), $persist, 'PreDB file match, ', $nameStatus, $show, (int) $bestMatch['id'], canonicalTitle: (string) $bestMatch['title']);
                 } elseif ($persist) {
                     $this->updateService->attachPredbId((int) $release->releases_id, (int) $bestMatch['id'], ReleaseIdentity::fromRelease($release), (string) $bestMatch['title']);
                 }
 
-                return (int) (! $persist || $this->updateService->matched);
+                if ($this->updateService->matched || (! $persist && strcasecmp((string) $bestMatch['title'], (string) $release->searchname) === 0)) {
+                    return 1;
+                }
             }
         }
 

@@ -12,8 +12,13 @@ use App\Models\ReleaseFile;
 use App\Services\AdditionalProcessing\Config\ProcessingConfiguration;
 use App\Services\AdditionalProcessing\State\PersistenceMetricsCollector;
 use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
+use App\Services\Categorization\ReleaseContent;
+use App\Services\Configuration\ConfigurationProvider;
+use App\Services\NameFixing\Data\ReleaseIdentity;
 use App\Services\NameFixing\FileNameCleaner;
 use App\Services\NameFixing\NameFixingService;
+use App\Services\NameFixing\Patterns\GamePatterns;
+use App\Services\NameFixing\PcGameReview;
 use App\Services\NameFixing\ReleaseUpdateService;
 use App\Services\NfoService;
 use App\Services\NNTP\NNTPService;
@@ -148,11 +153,6 @@ class ReleaseFileManager
                 }
                 $context->releaseHasPassword = true;
                 $context->passwordStatus = ReleaseBrowseService::PASSWD_RAR;
-            } elseif ($file['name'] !== '' && ! str_starts_with($file['name'], '.') && ! $context->protectsReleaseNameFromFileNames()) {
-                // Run PreDB filename check
-                $context->release['filename'] = $file['name'];
-                $context->release['releases_id'] = $context->release->id;
-                $this->nameFixingService->matchPreDbFiles($context->release, true, true, true);
             }
 
             return true;
@@ -186,7 +186,7 @@ class ReleaseFileManager
         $context->totalFileInfo++;
 
         // Queued like archive files: written in one insert when the release is finalized.
-        $queued = $this->queueReleaseFile(
+        return $this->queueReleaseFile(
             $context,
             $context->release->id,
             $file['name'],
@@ -196,19 +196,6 @@ class ReleaseFileManager
             '',
             (string) ($file['crc32'] ?? ''),
         );
-
-        if ($queued) {
-            // Run PreDB filename check
-            if (! str_starts_with($file['name'], '.') && ! $context->protectsReleaseNameFromFileNames()) {
-                $context->release['filename'] = $file['name'];
-                $context->release['releases_id'] = $context->release->id;
-                $this->nameFixingService->matchPreDbFiles($context->release, true, true, true);
-            }
-
-            return true;
-        }
-
-        return false;
     }
 
     /**
@@ -271,6 +258,10 @@ class ReleaseFileManager
      */
     public function finalizeRelease(ReleaseProcessingContext $context, bool $processPasswords): void
     {
+        if ($context->pendingReleaseFiles !== [] && ! $context->releaseHasPassword && ! $context->protectsReleaseNameFromFileNames()) {
+            $this->matchFileNamesToPreDb(array_values($context->pendingReleaseFiles), $context);
+        }
+
         $updateRows = ['haspreview' => 0];
 
         // Check for existing samples
@@ -652,32 +643,87 @@ class ReleaseFileManager
         return mb_convert_encoding($data, 'UTF-8', 'UTF-8');
     }
 
-    /**
-     * Match listed file names to PreDB, as addFileInfo() does per file, for names that
-     * were held back while the release might still turn out to be a season pack.
-     *
-     * @param  array<int, array<string, mixed>>  $files
-     */
+    /** @param array<int, array<string, mixed>> $files */
     public function matchFileNamesToPreDb(array $files, ReleaseProcessingContext $context): void
     {
-        if ($context->protectsReleaseNameFromFileNames()) {
+        $release = $context->release;
+        if ($context->protectsReleaseNameFromFileNames() || (int) $release->predb_id > 0) {
             return;
         }
 
+        $names = [];
         foreach (array_slice($files, 0, self::DEFAULT_RELEASE_FILE_LIMIT) as $file) {
             $name = (string) ($file['name'] ?? '');
-            if ($name === '' || str_starts_with($name, '.')
-                || preg_match('/'.$this->config->supportFileRegex.'$/i', $name) === 1
-            ) {
-                continue;
-            }
-
-            $context->release['filename'] = $name;
-            $context->release['releases_id'] = $context->release->id;
-            if ($this->nameFixingService->matchPreDbFiles($context->release, true, true, true) > 0) {
-                return;
+            if ($name !== '' && ! str_starts_with($name, '.') && ! preg_match('/'.$this->config->supportFileRegex.'$/i', $name)) {
+                $names[] = $name;
             }
         }
+        if ($names === []) {
+            return;
+        }
+
+        // Include the wider archive listing even if only a few entries were persisted.
+        $listing = array_values(array_unique([...$context->archiveFileNames, ...$names]));
+        if (preg_grep(ReleaseContent::INSTALLER, $listing)) {
+            $names = array_filter($names, static fn (string $file): bool => ! ReleaseContent::isMediaOrDocument($file));
+        } elseif (! $context->archiveListingIncomplete && $this->recoverPayloadTitle($release, $listing)) {
+            return;
+        }
+
+        if (GamePatterns::isPcGame((string) $release->searchname) && preg_match(GamePatterns::PC_SUFFIX, (string) $release->searchname)) {
+            // An established scene title can gain its exact link, but not a different game's name.
+            $names = [(string) $release->searchname];
+        }
+        if ($names !== []) {
+            $release['filename'] = implode('||', $names);
+            $release['releases_id'] = $release->id;
+            if ($this->nameFixingService->matchPreDbFiles($release, true, true, true) === 0
+                && (int) $release->isrenamed === 0 && ! $context->archiveListingIncomplete) {
+                $this->recoverSceneTitle($release, $names);
+            }
+        }
+    }
+
+    /** @param array<int, string> $names */
+    private function recoverSceneTitle(Release $release, array $names): void
+    {
+        $titles = [];
+        foreach (preg_grep(ReleaseContent::INSTALLER, $names) ?: [] as $file) {
+            $title = pathinfo(str_replace('\\', '/', $file), PATHINFO_FILENAME);
+            if (preg_match(GamePatterns::PC_SCENE_GROUP, $title) && GamePatterns::isPcGame($title)) {
+                $titles[$title] = $title;
+            }
+        }
+        if (count($titles) === 1 && ! ReleaseContent::hasMediaMarkers((string) $release->name)
+            && ReleaseContent::publication((string) $release->name) === null) {
+            $this->releaseUpdateService->updateRelease($release, reset($titles), 'PC game installer', true, 'Filenames, ', true, false);
+        }
+    }
+
+    /** @param list<string> $listing */
+    private function recoverPayloadTitle(Release $release, array $listing): bool
+    {
+        $subject = (string) $release->name;
+        $pcGame = (int) $release->categories_id === Category::PC_GAMES;
+        $movieSubject = in_array((int) $release->categories_id, [Category::PC_GAMES, Category::TV_OTHER, Category::OTHER_MISC, Category::MOVIE_OTHER], true)
+            && preg_match('/\((?:19|20)\d{2}\)[^"]*"[^"]+\.par2"/i', $subject)
+            && preg_grep(ReleaseContent::VIDEO, $listing);
+        if (! $pcGame && ! $movieSubject && ! preg_grep('/\.(?:cbz|cbr|epub|pdf)$/i', $listing)
+            && ReleaseContent::publication($subject) === null) {
+            return false;
+        }
+
+        $video = $movieSubject ? DB::table('video_data')->where('releases_id', $release->id)->first(['videoheight']) : null;
+        $review = PcGameReview::inspect($release, $listing, app(ConfigurationProvider::class)->ingestion()->categorizeForeign, $video);
+        if ($review->title === null || $review->category === null) {
+            return false;
+        }
+
+        $this->releaseUpdateService->applyRename(ReleaseIdentity::fromRelease($release), $review->title, [
+            'categories_id' => $review->category, 'iscategorized' => 1, 'isrenamed' => 1, 'gamesinfo_id' => 0,
+        ], release: $release);
+
+        return true;
     }
 
     /**
@@ -699,7 +745,7 @@ class ReleaseFileManager
             return;
         }
 
-        $rarFileName = array_column($fileData, 'name');
+        $rarFileName = ReleaseContent::identityFiles(array_column($fileData, 'name'));
         if (empty($rarFileName[0])) {
             return;
         }
@@ -729,7 +775,7 @@ class ReleaseFileManager
         } elseif (! empty($dataSummary['archives'][$rarFileName[0]]['file_list'])) {
             // Try nested archive
             $archiveData = $dataSummary['archives'][$rarFileName[0]]['file_list'];
-            $archiveFileName = array_column($archiveData, 'name');
+            $archiveFileName = ReleaseContent::identityFiles(array_column($archiveData, 'name'));
             $extractedName = $this->extractReleaseNameFromFile($archiveFileName[0] ?? '');
 
             if ($extractedName !== null) {
@@ -759,7 +805,11 @@ class ReleaseFileManager
      */
     private function extractReleaseNameFromFile(string $filename): ?string
     {
-        $basename = basename($filename);
+        $basename = basename(str_replace('\\', '/', $filename));
+        $stem = pathinfo($basename, PATHINFO_FILENAME);
+        if (GamePatterns::isPcGame($stem)) {
+            return ReleaseContent::isMediaOrDocument($filename) ? null : $stem;
+        }
 
         $unwrapped = $this->fileNameCleaner->extractNzbSplitName($basename);
         if ($unwrapped !== null) {
@@ -794,7 +844,7 @@ class ReleaseFileManager
      */
     private function normalizeCandidateTitle(string $title): string
     {
-        return $this->fileNameCleaner->normalizeCandidateTitle($title);
+        return GamePatterns::isPcGame($title) ? $title : $this->fileNameCleaner->normalizeCandidateTitle($title);
     }
 
     private function queueReleaseFile(

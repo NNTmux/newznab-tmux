@@ -559,7 +559,7 @@ class NzbImportService
 
         $predbIdInt = $preIdFromCleaner;
         if ($predbIdInt === 0 && $cleanName !== '') {
-            $preMatch = Predb::matchPre($cleanName);
+            $preMatch = Predb::matchPre($cleanName, $subject);
             if ($preMatch !== false) {
                 $cleanName = $preMatch['title'];
                 $predbIdInt = (int) $preMatch['predb_id'];

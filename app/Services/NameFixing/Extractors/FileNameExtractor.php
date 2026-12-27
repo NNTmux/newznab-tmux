@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\NameFixing\Extractors;
 
+use App\Services\Categorization\ReleaseContent;
 use App\Services\NameFixing\Data\NameFixResult;
 use App\Services\NameFixing\FileNameCleaner;
+use App\Services\NameFixing\Patterns\GamePatterns;
 
 /**
  * Extracts release names from file names and paths.
@@ -37,6 +39,16 @@ class FileNameExtractor
      */
     public function extractFromFile(string $filename): ?NameFixResult
     {
+        $base = pathinfo(str_replace('\\', '/', $filename), PATHINFO_FILENAME);
+        if (GamePatterns::isPcGame($base)) {
+            if (ReleaseContent::isMediaOrDocument($filename)) {
+                return null;
+            }
+            if (preg_match(GamePatterns::PC_SCENE_GROUP, $base)) {
+                return NameFixResult::fromMatch($base, 'PC game scene release', 'File');
+            }
+        }
+
         $result = [];
         $cleanedFilename = $this->cleaner->cleanForTitleMatch($filename);
 

@@ -30,6 +30,7 @@ class ReleaseContext
         public readonly bool $catWebDL = true,
         public readonly ?string $sourceTag = null,
         public readonly ?string $contentExtension = null,
+        public readonly string $sourceName = '',
     ) {}
 
     public function hasSportSourceTag(): bool

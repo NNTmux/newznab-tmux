@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\NameFixing\Extractors;
 
 use App\Services\NameFixing\Data\NameFixResult;
+use App\Services\NameFixing\Patterns\GamePatterns;
 
 /**
  * Extracts release names from NFO content.
@@ -122,6 +123,11 @@ class NfoNameExtractor
     public function checkForGame(string $nfoContent): ?NameFixResult
     {
         $result = [];
+
+        $scene = GamePatterns::sceneTitle($nfoContent);
+        if ($scene !== null) {
+            return NameFixResult::fromMatch($scene, 'PC game scene release', 'NFO');
+        }
 
         // Check for known game groups
         if (! preg_match('/ALiAS|BAT-TEAM|FAiRLiGHT|Game Type|Glamoury|HI2U|iTWINS|JAGUAR|(LARGE|MEDIUM)ISO|MAZE|nERv|PROPHET|PROFiT|PROCYON|RELOADED|REVOLVER|ROGUE|ViTALiTY/i', $nfoContent)) {

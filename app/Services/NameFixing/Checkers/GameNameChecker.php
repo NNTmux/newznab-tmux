@@ -37,21 +37,11 @@ class GameNameChecker extends AbstractNameChecker
             'REGION_CONSOLE' => 'Videogames with region',
             'CONSOLE_SCENE_GROUP' => 'Console with scene group',
             'PC_SCENE_GROUP' => 'PC game with scene group',
-            'DLC_UPDATE' => 'DLC/Update',
-            'OUTLAWS' => 'PC Games -OUTLAWS',
-            'ALIAS' => 'PC Games -ALiAS',
-            'GOG' => 'GOG release',
-            'REPACK' => 'Game REPACK',
         ];
 
         return $methodMap[$patternName] ?? $this->patternNameToMethod($patternName);
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * Override to handle special cases like OUTLAWS group naming.
-     */
     public function check(object $release, string $textstring): ?NameFixResult
     {
         // Try console patterns first
@@ -66,30 +56,10 @@ class GameNameChecker extends AbstractNameChecker
             }
         }
 
-        // Then try PC patterns with special handling
-        foreach (GamePatterns::getPCPatterns() as $patternName => $pattern) {
-            if (preg_match($pattern, $textstring, $matches)) {
-                $newName = $matches[0];
+        $candidate = GamePatterns::sceneTitle($textstring);
 
-                // Handle OUTLAWS group (add PC GAME tag)
-                if ($patternName === 'OUTLAWS') {
-                    $newName = str_replace('OUTLAWS', 'PC GAME OUTLAWS', $newName);
-                }
-
-                // Handle ALiAS group (add PC GAME tag)
-                if ($patternName === 'ALIAS') {
-                    $newName = str_replace('-ALiAS', ' PC GAME ALiAS', $newName);
-                }
-
-                return NameFixResult::fromMatch(
-                    newName: $newName,
-                    method: $this->formatMethod($patternName),
-                    checkerName: $this->getName(),
-                    confidence: 0.85,
-                );
-            }
-        }
-
-        return null;
+        return $candidate === null ? null : NameFixResult::fromMatch(
+            $candidate, $this->formatMethod('PC_SCENE_GROUP'), $this->getName(), confidence: 0.85,
+        );
     }
 }

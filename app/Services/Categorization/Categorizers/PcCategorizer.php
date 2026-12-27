@@ -6,7 +6,9 @@ namespace App\Services\Categorization\Categorizers;
 
 use App\Models\Category;
 use App\Services\Categorization\CategorizationResult;
+use App\Services\Categorization\ReleaseContent;
 use App\Services\Categorization\ReleaseContext;
+use App\Services\NameFixing\Patterns\GamePatterns;
 
 /**
  * Categorizer for PC content (Games, Software, ISO, 0day, Mac, Phone apps).
@@ -14,12 +16,6 @@ use App\Services\Categorization\ReleaseContext;
 class PcCategorizer extends AbstractCategorizer
 {
     protected int $priority = 30;
-
-    // Common PC game release groups (matched at end of release name only)
-    protected const PC_GROUPS = '0x0007|ALiAS|ANOMALY|BACKLASH|BAT|BLASTCiTY|CHRONOS|CODEX|CONSPIRACY|CPY|CROSSFiRE|DARKS(?:iDERS|IDERS)|DELiGHT|DEViANCE|DINOByTES|DOGE|DODI|DVN|ELAMIGOS|EMPRESS|ENiGMA|FANiSO|FAS(?:DOX|iSO)|FCKDRM|FITGIRL|FLT|FLTDOX|GGS|GOG(?:-?GAMES)?|GOLDBERG|HATRED|HI2U|HOODLUM|I_KnoW|iNLAWS|iNTERNAL|JAGUAR|KACZKRULL|KAOS|KaOsKrew|LAZARUS|LiGHTFORCE|MEPHISTO|OUTLAWS|PARADOX|PHOENIX|PLAZA|POSTMORTEM|PROPHET|PROVOKED|RADIUM|RAZOR(?:1911|DOX)|RELOADED|REVOLUTiON|RUNE|SAFARi|SCRUBS|SiLENTGATE|SiMPLEX|SKIDROW|SPLiNTERCELL|STEAMPUNKS|SUXXORS|TENOKE|TiNYiSO|UNLEASHED|VENGEANCE|ViTALiTY|VENOM|VACE|ZEKE|P2P';
-
-    // PC-only keywords (can appear anywhere) - triggers PC_GAMES category
-    protected const PC_KEYWORDS = 'PC[ _.-]?GAMES?|\[PC\]|\(PC\)|Steam[._-]?Rip|Retail\s*PC|DRM-?Free';
 
     // PC/Warez usenet groups
     protected const WAREZ_GROUPS = [
@@ -84,6 +80,12 @@ class PcCategorizer extends AbstractCategorizer
         $isFromWarezGroup = $this->isWarezGroup($groupName);
         $isFromPCGamesGroup = $this->isPCGamesGroup($groupName);
 
+        if (($context->contentExtension !== null && ReleaseContent::isMediaOrDocument('file.'.$context->contentExtension))
+            || ReleaseContent::publication($name, $groupName) !== null
+            || ReleaseContent::hasMediaMarkers($name) || GamePatterns::isConsole($name)) {
+            return $this->noMatch();
+        }
+
         // Try each PC category
         if ($result = $this->checkPhone($name)) {
             return $result;
@@ -129,7 +131,7 @@ class PcCategorizer extends AbstractCategorizer
         }
 
         // Check for game indicators
-        if (preg_match('/\b(Game|Trainer|Crack|Keygen)\b/i', $name)) {
+        if (preg_match('/\b(?:Game[ ._-]+Trainer|DLC[ ._-]+Unlocker)\b/i', $name)) {
             return $this->matched(Category::PC_GAMES, 0.65, 'fallback_game');
         }
 
@@ -186,25 +188,7 @@ class PcCategorizer extends AbstractCategorizer
 
     protected function checkPCGame(string $name, string $poster): ?CategorizationResult
     {
-        // Exclude console releases
-        $consoleOrMac = '/\b(PS5|PS4|PS3|PlayStation|PS(Vita|V)\b|Xbox\s?(Series|One|360)|XBOX(ONE|360|SERIES|SX|SS)?|XSX|XSS|XBSX|NSW|Switch|WiiU|Wii|3DS|NDS|PSP|PSV(ita)?|GameCube|NGC|CUSA\d{5}|XCI|NSP|PKG)\b/i';
-        if (preg_match($consoleOrMac, $name) || preg_match('/\b(Mac\s?OS\s?X|macOS)\b/i', $name)) {
-            return null;
-        }
-
-        // Exclude TV shows
-        $tvPatterns = '/\b(S\d{1,4}[._ -]?E\d{1,4}|S\d{1,4}[._ -]?D\d{1,4}|\d{1,2}x\d{2,3}|Season[._ -]?\d{1,3}|Episode[._ -]?\d{1,4}|HDTV|PDTV|DSR|WEB[._ -]?DL|WEB[._ -]?RIP|TVRip)\b/i';
-        if (preg_match($tvPatterns, $name)) {
-            return null;
-        }
-
-        // Check for PC game patterns
-        // PC_GROUPS must be at the END of the release name (scene naming: Game.Name-GROUP)
-        // PC_KEYWORDS can appear anywhere
-        $groupPattern = '/[-.]('.self::PC_GROUPS.')$/i';
-        $keywordPattern = '/'.self::PC_KEYWORDS.'/i';
-
-        if (preg_match($groupPattern, $name) || preg_match($keywordPattern, $name)) {
+        if (GamePatterns::isPcGame($name)) {
             return $this->matched(Category::PC_GAMES, 0.9, 'pc_game');
         }
 

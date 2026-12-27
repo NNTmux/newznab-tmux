@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\NameFixing;
 
+use App\Services\Categorization\ReleaseContent;
+use App\Services\NameFixing\Patterns\GamePatterns;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 
@@ -49,6 +51,29 @@ class PredbMatchGuard
     public function allowsFilenameMatch(?string $source): bool
     {
         return ! in_array(strtolower(trim((string) $source)), $this->untrustedFilenameSources, true);
+    }
+
+    /** A stripped basename cannot tell a track, manual or film from an identically named game. */
+    public static function permitsGameTitle(string $title, string $file, string $subject, bool $exactTitle): bool
+    {
+        if (! GamePatterns::isPcGame($title)) {
+            return true;
+        }
+
+        if (ReleaseContent::isMediaOrDocument($file) || ReleaseContent::publication($subject) !== null
+            || ReleaseContent::hasMediaMarkers($subject)) {
+            return false;
+        }
+
+        if ($exactTitle || GamePatterns::isPcGame($subject) || GamePatterns::isPcGame($file)) {
+            return true;
+        }
+
+        // A distinctive disc/installer name is independent evidence. Setup.exe and Patch.bin are not.
+        $base = pathinfo(str_replace('\\', '/', $file), PATHINFO_FILENAME);
+
+        return mb_strlen($base) >= 8 && (bool) preg_match(ReleaseContent::INSTALLER, $file)
+            && ! preg_match('/^(?:setup|install(?:er)?|patch|update|data|game|disc|disk|crack)(?:[ ._-]*\d+)*$/i', $base);
     }
 
     /**

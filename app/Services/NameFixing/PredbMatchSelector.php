@@ -66,9 +66,10 @@ class PredbMatchSelector
 
     /**
      * @param  array<int, array<string, mixed>|object>  $hits
+     * @param  (callable(array<string,mixed>): bool)|null  $eligible
      * @return array<string, mixed>|null
      */
-    public function selectBestMatch(string $query, array $hits): ?array
+    public function selectBestMatch(string $query, array $hits, ?string $file = null, string $subject = '', ?callable $eligible = null): ?array
     {
         $normalizedQuery = $this->normalizeForComparison($query);
         if (! $this->isSearchableQuery($normalizedQuery)) {
@@ -80,34 +81,38 @@ class PredbMatchSelector
             return null;
         }
 
-        $bestMatch = null;
-        $bestScore = 0.0;
+        $ranked = [];
 
         foreach (array_slice($hits, 0, self::MAX_RESULTS_TO_SCORE) as $hit) {
             $hitData = is_array($hit) ? $hit : (array) $hit;
-            $score = $this->scoreHit($normalizedQuery, $queryTokens, $hitData);
+            $title = (string) ($hitData['title'] ?? '');
+            $normalizedTitle = $this->normalizeForComparison($title);
+            if ($normalizedTitle === '' || ! PredbMatchGuard::permitsGameTitle($title, $file ?? $query, $subject, $normalizedQuery === $normalizedTitle)) {
+                continue;
+            }
 
-            if ($score > $bestScore) {
-                $bestScore = $score;
-                $bestMatch = $hitData;
+            $score = $this->scoreHit($normalizedQuery, $queryTokens, $hitData, $normalizedTitle);
+            if ($score >= self::MIN_ACCEPTABLE_SCORE) {
+                $ranked[] = [$score, $hitData];
             }
         }
 
-        if ($bestScore < self::MIN_ACCEPTABLE_SCORE) {
-            return null;
+        usort($ranked, static fn (array $a, array $b): int => $b[0] <=> $a[0]);
+        foreach ($ranked as [, $hit]) {
+            if ($eligible === null || $eligible($hit)) {
+                return $hit;
+            }
         }
 
-        return $bestMatch;
+        return null;
     }
 
     /**
      * @param  list<string>  $queryTokens
      * @param  array<string, mixed>  $hit
      */
-    protected function scoreHit(string $normalizedQuery, array $queryTokens, array $hit): float
+    protected function scoreHit(string $normalizedQuery, array $queryTokens, array $hit, string $title): float
     {
-        $title = $this->normalizeForComparison((string) ($hit['title'] ?? ''));
-
         // Untrusted sources (xrel) hold loosely named P2P releases: only an identical title counts.
         if (! $this->guard->allowsFilenameMatch((string) ($hit['source'] ?? '')) && $title !== $normalizedQuery) {
             return 0.0;
@@ -119,10 +124,6 @@ class PredbMatchSelector
         }
 
         if ($this->hasConflictingTraits($normalizedQuery, $title)) {
-            $title = '';
-        }
-
-        if ($title === '' && $filename === '') {
             return 0.0;
         }
 
@@ -151,12 +152,21 @@ class PredbMatchSelector
             return 0.0;
         }
 
-        $similarity = $this->similarityPercent($query, $field);
         $sharedTokens = array_values(array_intersect($queryTokens, $fieldTokens));
         $sharedTokenCount = count($sharedTokens);
         $overlapRatio = $this->tokenOverlapRatio($queryTokens, $fieldTokens);
 
-        $score = ($similarity * 0.6) + ($overlapRatio * 45.0) + ($sharedTokenCount * 6.0);
+        // Compare both directions, ignoring technical tags in the candidate's title.
+        // "Fisher King" covers the film title, "Marry Christmas" only a subtitle of Borderlands.
+        $identity = array_filter($fieldTokens, static fn (string $token): bool => ! preg_match(
+            '/^(?:(?:19|20)\d{2}|\d{3,4}p|[xh]26[45]|avc|hevc|bluray|web|dl|webrip|bdrip|multi\d+|german|english|dts|aac|ac3)$/', $token
+        ));
+        if ($field !== $query && ($overlapRatio < 0.5 || ($identity !== []
+            && count(array_intersect($identity, $queryTokens)) * 2 < count($identity)))) {
+            return 0.0;
+        }
+
+        $score = ($this->similarityPercent($query, $field) * 0.6) + ($overlapRatio * 45.0) + ($sharedTokenCount * 6.0);
 
         if ($field === $query) {
             $score += 80.0;

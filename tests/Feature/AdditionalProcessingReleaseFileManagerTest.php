@@ -17,6 +17,7 @@ use App\Services\AdditionalProcessing\NzbContentParser;
 use App\Services\AdditionalProcessing\ReleaseFileManager;
 use App\Services\AdditionalProcessing\ReleaseFilesArchiveFallback;
 use App\Services\AdditionalProcessing\ReleaseProcessor;
+use App\Services\AdditionalProcessing\ReleaseRenamingService;
 use App\Services\AdditionalProcessing\State\PersistenceMetricsCollector;
 use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
 use App\Services\AdditionalProcessing\UsenetDownloadService;
@@ -111,6 +112,22 @@ class AdditionalProcessingReleaseFileManagerTest extends TestCase
         }
     }
 
+    public function test_a_game_like_video_name_cannot_rename_a_raw_or_nested_release(): void
+    {
+        DB::table('releases')->insert($this->releaseRow());
+        $context = new ReleaseProcessingContext(Release::query()->findOrFail(1));
+        $updates = Mockery::mock(ReleaseUpdateService::class);
+        $updates->shouldNotReceive('updateRelease');
+        $service = new ReleaseRenamingService($this->makeConfig(), new CountingNameFixingService, $updates);
+        $video = 'Resident.Evil.7.Biohazard-CPY.mp4';
+        $this->assertFalse($service->fileNameChecks([['name' => $video]], $context));
+        $this->assertFalse($service->fileNameChecks([['name' => 'inner.rar']], $context, [
+            'archives' => ['inner.rar' => ['file_list' => [['name' => $video]]]],
+        ]));
+        $context->rawMediaFileEntries = [['title' => $video, 'extension' => 'mp4', 'size' => 1024, 'segments' => []]];
+        $this->assertFalse($service->rawFileNameChecks($context, static fn (string $name): string => $name));
+    }
+
     public function test_release_file_rows_are_deduped_and_flushed_once_at_finalize(): void
     {
         DB::table('releases')->insert($this->releaseRow());
@@ -172,7 +189,55 @@ class AdditionalProcessingReleaseFileManagerTest extends TestCase
             DB::table('release_files')->where('releases_id', 1)->orderBy('name')->pluck('name')->all(),
         );
         $this->assertSame(2, DB::table('releases')->where('id', 1)->value('rarinnerfilecount'));
-        $this->assertSame(2, $nameFixing->matchPreDbFilesCalls);
+        $this->assertSame(1, $nameFixing->matchPreDbFilesCalls);
+        $this->assertSame('Example.Movie.2026.mkv||Example.Movie.2026.sample.mkv', $context->release->filename);
+    }
+
+    public function test_an_archive_is_considered_as_a_whole_before_matching_a_game(): void
+    {
+        DB::table('releases')->insert(['isrenamed' => 1] + $this->releaseRow());
+        Search::shouldReceive('updateRelease')->once()->with(1);
+        $fixer = new CountingNameFixingService;
+        $manager = $this->makeManager($fixer);
+        $context = new ReleaseProcessingContext(Release::query()->findOrFail(1));
+        foreach (['Trailer.mp4', 'Game Guide.pdf', 'Soundtrack.flac', 'Starfield-RUNE.iso'] as $file) {
+            $manager->addFileInfo(['name' => $file, 'size' => 1024], $context, '\\.sfv');
+        }
+        self::assertSame(0, $fixer->matchPreDbFilesCalls);
+        $manager->finalizeRelease($context, false);
+        self::assertSame('Starfield-RUNE.iso', $context->release->filename);
+        self::assertSame(1, $fixer->matchPreDbFilesCalls);
+        $this->assertDatabaseCount('release_files', 4);
+    }
+
+    public function test_movie_subject_and_video_win_before_a_fuzzy_game_search(): void
+    {
+        $this->createReleaseCategoriesTable();
+        DB::statement('CREATE TABLE video_data (releases_id INTEGER, videoheight INTEGER)');
+        DB::table('video_data')->insert(['releases_id' => 1, 'videoheight' => 1080]);
+        DB::table('releases')->insert(['categories_id' => 5999, 'name' => 'Joey & Matthew Lawrence, Brooke Anne Smith - Marry Christmas (2024) german"Marry Christmas.par2" yEnc'] + $this->releaseRow());
+        Search::shouldReceive('updateRelease')->with(1);
+        $fixer = new CountingNameFixingService;
+        $manager = $this->makeManager($fixer);
+        $context = new ReleaseProcessingContext(Release::query()->findOrFail(1));
+        $manager->addFileInfo(['name' => 'Marry Christmas.avi', 'size' => 864833838], $context, '\\.sfv');
+        $manager->finalizeRelease($context, false);
+        self::assertSame(0, $fixer->matchPreDbFilesCalls);
+        $this->assertDatabaseHas('releases', ['id' => 1, 'searchname' => 'Marry Christmas (2024) german', 'predb_id' => 0]);
+        self::assertContains((int) $context->release->categories_id, [2010, 2040]);
+    }
+
+    public function test_publication_name_is_recovered_from_the_queued_document(): void
+    {
+        DB::table('releases')->insert(['categories_id' => 3010, 'name' => '[Retromags.com] XBOX World Issue 119 (August 2012) - retromags-2026.part1.rar'] + $this->releaseRow());
+        Search::shouldReceive('updateRelease')->with(1);
+        $fixer = new CountingNameFixingService;
+        $manager = $this->makeManager($fixer);
+        $context = new ReleaseProcessingContext(Release::query()->findOrFail(1));
+        $manager->addFileInfo(['name' => 'XBOX World Issue 119 (August 2012).cbz', 'size' => 1024], $context, '\\.sfv');
+        $manager->finalizeRelease($context, false);
+        self::assertSame(0, $fixer->matchPreDbFilesCalls);
+        $this->assertDatabaseHas('releases', ['id' => 1, 'categories_id' => 7010, 'searchname' => 'XBOX World Issue 119 (August 2012)']);
     }
 
     public function test_season_pack_files_are_not_matched_to_predb_one_by_one(): void
@@ -1062,6 +1127,10 @@ class AdditionalProcessingReleaseFileManagerTest extends TestCase
             $table->unsignedInteger('groups_id')->default(0);
             $table->integer('nfostatus')->default(0);
             $table->integer('categories_id')->default(10);
+            $table->integer('gamesinfo_id')->default(0);
+            $table->integer('isrenamed')->default(0);
+            $table->integer('iscategorized')->default(0);
+            $table->integer('predb_id')->default(0);
             $table->integer('passwordstatus')->default(-1);
             $table->integer('haspreview')->default(-1);
             $table->integer('jpgstatus')->default(0);

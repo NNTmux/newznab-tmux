@@ -171,7 +171,7 @@ class Predb extends Model
      *
      * @return array{title: string, predb_id: int}|false
      */
-    public static function matchPre(string $cleanerName): array|false
+    public static function matchPre(string $cleanerName, string $subject = ''): array|false
     {
         if (trim($cleanerName) === '') {
             return false;
@@ -201,7 +201,9 @@ class Predb extends Model
             }
 
             $guard = app(PredbMatchGuard::class);
-            if (! $guard->allowsFilenameMatch($pre->source) || $guard->exceedsReleaseFanout((int) $pre->id)) {
+            if (! $guard->allowsFilenameMatch($pre->source)
+                || ! PredbMatchGuard::permitsGameTitle($pre->title, $cleanerName, $subject, false)
+                || $guard->exceedsReleaseFanout((int) $pre->id)) {
                 return false;
             }
         }
