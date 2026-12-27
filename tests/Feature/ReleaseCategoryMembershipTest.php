@@ -101,6 +101,7 @@ final class ReleaseCategoryMembershipTest extends TestCase
     {
         $this->blade('<x-release-category-link category-name="Movies > HD" secondary-ids="2050,2060" :secondary-labels="$labels" />',
             ['labels' => [2050 => '3D', 2060 => 'BluRay']])
+            ->assertSeeTextInOrder(['Movies > HD', 'Movies > 3D', 'Movies > BluRay'])
             ->assertSee('/browse/Movies/HD')
             ->assertSee('/browse/Movies/3D')
             ->assertSee('/browse/Movies/BluRay');

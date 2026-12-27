@@ -138,6 +138,19 @@ class ReleaseDetailsViewTest extends TestCase
     }
 
     #[Test]
+    public function the_sidebar_shows_the_parent_on_each_category_link(): void
+    {
+        DB::statement('CREATE TABLE categories (id INTEGER PRIMARY KEY, title TEXT)');
+        DB::table('categories')->insert(['id' => Category::MOVIE_HD, 'title' => 'HD']);
+        $release = $this->release(['category_name' => 'Movies > WEBDL', 'secondary_category_ids' => (string) Category::MOVIE_HD]);
+
+        $this->view('details.partials.info-sidebar', compact('release'))
+            ->assertSeeTextInOrder(['Movies > WEBDL', 'Movies > HD'])
+            ->assertSee('/browse/Movies/WEBDL')
+            ->assertSee('/browse/Movies/HD');
+    }
+
+    #[Test]
     public function movie_releases_link_to_the_local_movie_page_with_the_original_imdb_digits(): void
     {
         $viewer = Mockery::mock(Authenticatable::class);

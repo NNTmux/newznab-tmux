@@ -28,26 +28,29 @@
         : null;
 
     $categoryClasses = 'inline-flex items-center rounded-full bg-primary-100 px-2.5 py-0.5 text-xs font-medium text-primary-800 transition dark:bg-primary-900/50 dark:text-primary-200';
+    $categoryLinkClasses = $categoryClasses.' hover:bg-primary-200 hover:text-primary-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:hover:bg-primary-800 dark:hover:text-white';
 @endphp
 
-@if($categoryUrl !== null)
-    <a href="{{ $categoryUrl }}"
-       class="{{ $categoryClasses }} hover:bg-primary-200 hover:text-primary-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:hover:bg-primary-800 dark:hover:text-white"
-       title="Browse releases in {{ $categoryLabel }}"
-       aria-label="Browse releases in {{ $categoryLabel }}">
-        {{ $categoryLabel }}
-    </a>
-@else
-    <span class="{{ $categoryClasses }}">{{ $categoryLabel }}</span>
-@endif
-@foreach(\App\Services\Categorization\SecondaryCategories::ids($secondaryIds) as $secondaryId)
-    @if($resolvedParentCategory !== '' && isset($secondaryLabels[$secondaryId]))
-        <div class="mt-1">
-            <a href="{{ route('browse', ['parentCategory' => $resolvedParentCategory, 'id' => $secondaryLabels[$secondaryId]]) }}"
-               class="{{ $categoryClasses }} hover:underline"
-               aria-label="Browse releases in {{ $resolvedParentCategory }} &gt; {{ $secondaryLabels[$secondaryId] }}">
-                {{ $secondaryLabels[$secondaryId] }}
-            </a>
-        </div>
+<div class="flex flex-col items-start gap-1">
+    @if($categoryUrl !== null)
+        <a href="{{ $categoryUrl }}"
+           class="{{ $categoryLinkClasses }}"
+           title="Browse releases in {{ $categoryLabel }}"
+           aria-label="Browse releases in {{ $categoryLabel }}">
+            {{ $categoryLabel }}
+        </a>
+    @else
+        <span class="{{ $categoryClasses }}">{{ $categoryLabel }}</span>
     @endif
-@endforeach
+    @foreach(\App\Services\Categorization\SecondaryCategories::ids($secondaryIds) as $secondaryId)
+        @if($resolvedParentCategory !== '' && isset($secondaryLabels[$secondaryId]))
+            @php($secondaryLabel = $resolvedParentCategory.' > '.$secondaryLabels[$secondaryId])
+            <a href="{{ route('browse', ['parentCategory' => $resolvedParentCategory, 'id' => $secondaryLabels[$secondaryId]]) }}"
+               class="{{ $categoryLinkClasses }}"
+               title="Browse releases in {{ $secondaryLabel }}"
+               aria-label="Browse releases in {{ $secondaryLabel }}">
+                {{ $secondaryLabel }}
+            </a>
+        @endif
+    @endforeach
+</div>
