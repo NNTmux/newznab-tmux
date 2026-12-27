@@ -32,8 +32,6 @@ class GetNzbController extends BasePageController
 
     public const string REQUEST_RELEASE_ATTRIBUTE = 'nntmux.getnzb.release';
 
-    private const int BUFFER_SIZE = 1000000;
-
     private const string NZB_SUFFIX = '.nzb';
 
     private bool $jsonErrors = false;
@@ -318,12 +316,11 @@ class GetNzbController extends BasePageController
         // Build response headers
         $headers = $this->buildNzbHeaders($request, $releaseId, $uid, $rssToken, $releaseData);
 
-        // Stream modified NZB content
         $cleanName = FilenameSanitizer::sanitize($releaseData->searchname, "release-{$releaseId}");
         $asciiFallbackName = FilenameSanitizer::asciiFallback($cleanName, "release-{$releaseId}");
 
         $response = response()->stream(
-            fn () => $this->streamModifiedNzbContent($nzbPath, $uid),
+            fn () => $this->streamNzbContent($nzbPath),
             200,
             $headers
         );
@@ -404,10 +401,7 @@ class GetNzbController extends BasePageController
         return $headers;
     }
 
-    /**
-     * Stream modified NZB content with user-specific modifications
-     */
-    private function streamModifiedNzbContent(string $nzbPath, int $uid): void
+    private function streamNzbContent(string $nzbPath): void
     {
         if (! File::exists($nzbPath)) {
             Log::warning('NZB file not found during streaming', ['path' => $nzbPath]);
@@ -424,41 +418,7 @@ class GetNzbController extends BasePageController
             return;
         }
 
-        $buffer = '';
-        $lastChunk = false;
-
-        // Stream and modify content in chunks
-        while (! gzeof($fileHandle)) {
-            $chunk = gzread($fileHandle, self::BUFFER_SIZE);
-            if ($chunk === false) {
-                break;
-            }
-
-            // Combine with previous buffer to handle boundaries
-            $buffer .= $chunk;
-
-            // Check if this is the last chunk
-            if (gzeof($fileHandle)) {
-                $lastChunk = true;
-            }
-
-            // Process buffer
-            if ($lastChunk) {
-                // On last chunk, modify poster attributes
-                $buffer = preg_replace('/file poster="/', 'file poster="'.$uid.'-', $buffer);
-                echo $buffer;
-            } else {
-                // For intermediate chunks, keep some data in buffer to handle boundaries
-                $safeLength = mb_strlen($buffer) - 1000; // Keep last 1KB in buffer
-                if ($safeLength > 0) {
-                    $output = mb_substr($buffer, 0, $safeLength);
-                    $output = preg_replace('/file poster="/', 'file poster="'.$uid.'-', $output);
-                    echo $output;
-                    $buffer = mb_substr($buffer, $safeLength);
-                }
-            }
-        }
-
+        gzpassthru($fileHandle);
         gzclose($fileHandle);
     }
 

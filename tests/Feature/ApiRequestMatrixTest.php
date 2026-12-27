@@ -1439,7 +1439,7 @@ class ApiRequestMatrixTest extends TestCase
         try {
             $response = $this->get($path.$this->apiToken());
             $response->assertOk();
-            $response->streamedContent();
+            $this->assertSame(NzbUpload::XML, $response->streamedContent());
         } finally {
             (new Filesystem)->deleteDirectory($nzbFolder);
         }
@@ -2074,7 +2074,7 @@ class ApiRequestMatrixTest extends TestCase
         $nzbFolder = sys_get_temp_dir().'/nntmux-api-matrix-nzbs-'.bin2hex(random_bytes(6));
         config(['nntmux_settings.path_to_nzbs' => $nzbFolder]);
         $nzbFile = app(NzbService::class)->getNzbPath('release-guid', 0, true);
-        file_put_contents($nzbFile, (string) gzencode('<?xml version="1.0" encoding="UTF-8"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>'));
+        file_put_contents($nzbFile, (string) gzencode(NzbUpload::XML));
 
         return $nzbFolder;
     }
