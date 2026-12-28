@@ -736,8 +736,9 @@ final class ReleaseProcessingService
             $effectiveMinFiles = max($groupMinFiles, $this->settings->minFilesToFormRelease);
             if ($effectiveMinFiles > 0) {
                 $stats['minFiles'] += $this->deleteCollectionQueryInBatches(
-                    'SELECT id FROM collections WHERE filecheck = ? AND groups_id = ? AND filesize > 0 AND totalfiles < ?',
-                    [$sized, $groupId, $effectiveMinFiles],
+                    'SELECT id FROM collections WHERE filecheck = ? AND groups_id = ? AND filesize > 0 AND totalfiles < ?
+                     AND NOT (totalfiles = 1 AND collection_regexes_id = ?)',
+                    [$sized, $groupId, $effectiveMinFiles, ObfuscatedUploadAssembler::VERIFIED_MEDIA],
                     'Min-files cleanup'
                 );
             }
@@ -1293,6 +1294,11 @@ final class ReleaseProcessingService
                 'GREATEST(IFNULL(usenet_groups.minfilestoformrelease, 0), ?) > 0 '.
                 'AND releases.totalpart < GREATEST(IFNULL(usenet_groups.minfilestoformrelease, 0), ?)',
                 [$this->settings->minFilesToFormRelease, $this->settings->minFilesToFormRelease]
+            )
+            ->whereRaw(
+                'NOT (releases.totalpart = 1 AND EXISTS (SELECT 1 FROM release_regexes rr
+                    WHERE rr.releases_id = releases.id AND rr.collection_regex_id = ?))',
+                [ObfuscatedUploadAssembler::VERIFIED_MEDIA]
             )
             ->select(['releases.id', 'releases.guid'])
             ->get();

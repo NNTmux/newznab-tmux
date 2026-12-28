@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Support\CollectionSubject;
 use App\Support\SubjectFileCounter;
 use App\Support\Utf8;
 
@@ -23,7 +24,7 @@ class CollectionsCleaningService
     /**
      * Used for matching file extension endings in article subjects.
      */
-    public const string REGEX_FILE_EXTENSIONS = '([\-_](proof|sample|thumbs?))*(\.part\d*(\.rar)?|\.rar|\.7z|\.par2)?(\d{1,3}\.rev"|\.vol\d+\+\d+.+?"|\.[A-Za-z0-9]{2,4}"|")';
+    public const string REGEX_FILE_EXTENSIONS = '([\-_](proof|sample|thumbs?))*(\.part\d*(\.rar)?|\.rar|\.7z|\.par2)?(\d{1,3}\.rev"|\.vol\d+[+-]\d+.+?"|\.[A-Za-z0-9]{2,4}"|")';
 
     /**
      * Used for matching size strings in article subjects.
@@ -73,21 +74,26 @@ class CollectionsCleaningService
      *
      * @throws \Exception
      */
-    public function __construct()
+    public function __construct(bool $sharedCache = true)
     {
         // Cache commonly used extension patterns for performance
         $this->e0 = self::REGEX_FILE_EXTENSIONS;
         $this->e1 = self::REGEX_FILE_EXTENSIONS.self::REGEX_END;
         $this->e2 = self::REGEX_FILE_EXTENSIONS.self::REGEX_SUBJECT_SIZE.self::REGEX_END;
 
-        $this->_regexes = new RegexService('collection_regexes');
+        $this->_regexes = new RegexService('collection_regexes', $sharedCache);
+    }
+
+    public function applicableRuleCount(string $groupName): int
+    {
+        return $this->_regexes->applicableCount($groupName);
     }
 
     /**
      * Clean a collection subject line.
      *
      * Attempts to extract a clean collection name from a Usenet subject line.
-     * First tries database regexes, then falls back to generic cleaning patterns.
+     * Protect opaque identities before applying group rules and shared filename patterns.
      *
      * @param  string  $subject  The raw subject line to clean
      * @param  string  $groupName  The newsgroup name (optional, used for context-specific cleaning)
@@ -97,10 +103,15 @@ class CollectionsCleaningService
      */
     public function collectionsCleaner(string $subject, string $groupName = ''): array
     {
+        $subject = CollectionSubject::normalize($subject);
         $this->subject = $subject;
         $this->groupName = $groupName;
 
-        // Try database regex patterns first for better accuracy
+        $protected = CollectionSubject::protectedIdentity($subject);
+        if ($protected !== null) {
+            return $protected;
+        }
+
         $potentialString = $this->_regexes->tryRegex($subject, $groupName);
         if ($potentialString) {
             return [
@@ -109,8 +120,7 @@ class CollectionsCleaningService
             ];
         }
 
-        // Fall back to generic cleaning patterns
-        return $this->generic();
+        return CollectionSubject::parse($subject, $groupName) ?? $this->generic();
     }
 
     /**
@@ -155,18 +165,23 @@ class CollectionsCleaningService
             // File sizes and yEnc markers
             '/\d{1,3}([,.\\/])\d{1,3}\s([kmg])b|(])?\s\d+KB\s(yENC)?|"?\s\d+\sbytes?|[- ]?\d+([.,])?\d+\s([gkm])?B\s-?(\s?yenc)?|\s\(d{1,3},\d{1,3}\s{K,M,G}B\)\s|yEnc \d+k$|{\d+ yEnc bytes}|yEnc \d+ |\(\d+ ?([kmg])?b(ytes)?\) yEnc$/i',
             // AutoRarPar and yEnc markers
-            '/AutoRarPar\d{1,5}|\(\d+\)\s?yEnc|\d+(Amateur|Classic)| \d{4,}[a-z]{4,} |.vol\d+\+\d+|.part\d+/i',
+            '/AutoRarPar\d{1,5}|\(\d+\)\s?yEnc|\d+(Amateur|Classic)| \d{4,}[a-z]{4,} |\.vol\d+[+-]\d+|\.part\d+/i',
             // Part/file numbering patterns
-            '/((( \(\d\d\) -|(\d\d)? - \d\d\.|\d{4} \d\d -) | - \d\d-| \d\d\. [a-z]).+| \d\d of \d\d| \dof\d)\.mp3"?|([)(\[\s])\d{1,5}(\/|([\s_])of([\s_])|-)\d{1,5}([)\]\s$:])|\(\d{1,3}\|\d{1,3}\)|[^\d]{4}-\d{1,3}-\d{1,3}\.|\s\d{1,3}\sof\s\d{1,3}\.|\s\d{1,3}\/\d{1,3}|\d{1,3}of\d{1,3}\.|^\d{1,3}\/\d{1,3}\s|\d{1,3} - of \d{1,3}/i',
+            '/((( \(\d\d\) -|(\d\d)? - \d\d\.|\d{4} \d\d -) | - \d\d-| \d\d\. [a-z]).+| \d\d of \d\d| \dof\d)\.mp3"?|\(\d{1,3}\|\d{1,3}\)|[^\d]{4}-\d{1,3}-\d{1,3}\.|\s\d{1,3}\sof\s\d{1,3}\.|\s\d{1,3}\/\d{1,3}|\d{1,3}of\d{1,3}\.|^\d{1,3}\/\d{1,3}\s|\d{1,3} - of \d{1,3}/i',
             // File extensions and common patterns
-            '/(-? [a-z0-9]+-?|\(?\d{4}\)?([_-])[a-z0-9]+)\.jpg"?| [a-z0-9]+\.mu3"?|((\d{1,3})?\.part(\d{1,5})?|\d{1,5} ?|sample|- Partie \d+)?\.(7z|\d{3}(?=([\s"]))|avi|diz|docx?|epub|idx|iso|jpg|m3u|m4a|mds|mkv|mobi|mp4|nfo|nzb|par(\s?2|")|pdf|rar|rev|rtf|r\d\d|sfv|srs|srr|sub|txt|vol.+(par2)|xls|zip|z{2,3})"?|(\s|(\d{2,3})?-)\d{2,3}\.mp3|\d{2,3}\.pdf|\.part\d{1,4}\./i',
+            '/(-? [a-z0-9]+-?|\(?\d{4}\)?([_-])[a-z0-9]+)\.jpg"?| [a-z0-9]+\.mu3"?|((\d{1,3})?\.part(\d{1,5})?|sample|- Partie \d+)?\.(7z|\d{3}(?=([\s"]))|avi|diz|docx?|epub|idx|iso|jpg|m3u|m4a|mds|mkv|mobi|mp4|nfo|nzb|par(\s?2|")|pdf|rar|rev|rtf|r\d\d|sfv|srs|srr|sub|txt|vol.+(par2)|xls|zip|z{2,3})"?|(\s|(\d{2,3})?-)\d{2,3}\.mp3|\d{2,3}\.pdf|\.part\d{1,4}\./i',
             // Cached extension patterns
             '/'.$this->e0.'/i',
         ], ' ', SubjectFileCounter::strip($this->subject));
 
+        $cleanSubject = $this->normalizeString($cleanSubject);
+        if (! preg_match('/[a-z0-9]/i', str_ireplace('yEnc', '', $cleanSubject))) {
+            $cleanSubject = $this->subject;
+        }
+
         return [
             'id' => self::REGEX_GENERIC_MATCH,
-            'name' => $this->normalizeString($cleanSubject),
+            'name' => $cleanSubject,
         ];
     }
 
@@ -180,7 +195,7 @@ class CollectionsCleaningService
         // Generic music cleaning patterns
         $cleanSubject = preg_replace([
             // Parts/files numbering
-            '/((( \(\d\d\) -|(\d\d)? - \d\d\.|\d{4} \d\d -) | - \d\d-| \d\d\. [a-z]).+| \d\d of \d\d| \dof\d)\.mp3"?|([(\[\s])\d{1,4}(\/|([\s_])of([\s_])|-)\d{1,4}([)\]\s$:])|\(\d{1,3}\|\d{1,3}\)|-\d{1,3}-\d{1,3}\.|\s\d{1,3}\sof\s\d{1,3}\.|\s\d{1,3}\/\d{1,3}|\d{1,3}of\d{1,3}\.|^\d{1,3}\/\d{1,3}\s|\d{1,3} - of \d{1,3}/i',
+            '/((( \(\d\d\) -|(\d\d)? - \d\d\.|\d{4} \d\d -) | - \d\d-| \d\d\. [a-z]).+| \d\d of \d\d| \dof\d)\.mp3"?|\(\d{1,3}\|\d{1,3}\)|-\d{1,3}-\d{1,3}\.|\s\d{1,3}\sof\s\d{1,3}\.|\s\d{1,3}\/\d{1,3}|\d{1,3}of\d{1,3}\.|^\d{1,3}\/\d{1,3}\s|\d{1,3} - of \d{1,3}/i',
             // Remove anything between quotes (too much variance)
             '/".+"/i',
             // File extensions
@@ -188,7 +203,7 @@ class CollectionsCleaningService
             // File sizes
             '/\d{1,3}([,.\\/])\d{1,3}\s([kmg])b|(])?\s\d+KB\s(yENC)?|"?\s\d+\sbytes?|[- ]?\d+[.,]?\d+\s([gkm])?B\s-?(\s?yenc)?|\s\(d{1,3},\d{1,3}\s{K,M,G}B\)\s|yEnc \d+k$|{\d+ yEnc bytes}|yEnc \d+ |\(\d+ ?([kmg])?b(ytes)?\) yEnc$/i',
             // AutoRarPar and yEnc markers
-            '/AutoRarPar\d{1,5}|\(\d+\)\s?yEnc|\d+(Amateur|Classic)| \d{4,}[a-z]{4,} |.vol\d+\+\d+|.part\d+/i',
+            '/AutoRarPar\d{1,5}|\(\d+\)\s?yEnc|\d+(Amateur|Classic)| \d{4,}[a-z]{4,} |\.vol\d+[+-]\d+|\.part\d+/i',
         ], ' ', SubjectFileCounter::strip($this->subject));
 
         $cleanSubject = $this->normalizeString($cleanSubject);

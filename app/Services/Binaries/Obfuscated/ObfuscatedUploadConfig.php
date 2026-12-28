@@ -26,6 +26,7 @@ final readonly class ObfuscatedUploadConfig
         public int $maxPartsPerUpload = 250000,
         public int $maxUploadsPerRun = 200,
         public int $sqlChunkSize = 500,
+        public int $verifyArticles = 0,
     ) {}
 
     public static function fromConfig(): self
@@ -33,6 +34,7 @@ final readonly class ObfuscatedUploadConfig
         $policy = strtolower((string) config('nntmux.cbp.obfuscated.ambiguous_policy', self::POLICY_RANK));
 
         return new self(
+            verifyArticles: max(0, min(256, (int) config('nntmux.cbp.obfuscated.verify_articles', 0))),
             enabled: (bool) config('nntmux.cbp.obfuscated.enabled', false),
             quietMinutes: max(1, (int) config('nntmux.cbp.obfuscated.quiet_minutes', 20)),
             minArticles: max(2, (int) config('nntmux.cbp.obfuscated.min_articles', 50)),

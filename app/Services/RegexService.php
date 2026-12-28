@@ -52,7 +52,7 @@ class RegexService
      *
      * @param  string  $tableName  The table name to work with (collection_regexes, category_regexes, release_naming_regexes)
      */
-    public function __construct(string $tableName = '')
+    public function __construct(string $tableName = '', private readonly bool $sharedCache = true)
     {
         $this->tableName = $tableName;
     }
@@ -310,6 +310,13 @@ class RegexService
         return $returnString;
     }
 
+    public function applicableCount(string $groupName): int
+    {
+        $this->_fetchRegex($groupName);
+
+        return count($this->_regexCache[$groupName]['regex']);
+    }
+
     /**
      * Get the regex from the DB, cache them locally for 15 mins.
      * Cache them also in the cache server, as this script might be terminated.
@@ -328,13 +335,15 @@ class RegexService
             ($this->tableName === 'category_regexes' ? ', r.categories_id' : ''),
             $this->tableName
         );
-        $cacheKey = md5($sql.'|'.$groupName);
+        $cacheKey = md5(($this->tableName === 'collection_regexes' ? 'collection-v2|' : '').$sql.'|'.$groupName);
         $ttlMinutes = (int) config('nntmux.cache_expiry_long');
 
-        $regexes = Cache::get($cacheKey);
+        $regexes = $this->sharedCache ? Cache::get($cacheKey) : null;
         if ($regexes === null) {
             $regexes = DB::select($sql, [$groupName]);
-            Cache::put($cacheKey, $regexes, now()->addMinutes($ttlMinutes));
+            if ($this->sharedCache) {
+                Cache::put($cacheKey, $regexes, now()->addMinutes($ttlMinutes));
+            }
         }
 
         $this->_regexCache[$groupName] = [

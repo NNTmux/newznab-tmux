@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\Binaries\BinariesConfig;
+use App\Services\Binaries\HeaderParser;
 use App\Services\Binaries\HeaderStorageService;
 use App\Services\CollectionsCleaningService;
 use App\Services\RegexService;
@@ -93,6 +94,39 @@ class CollectionNamingTest extends TestCase
         $this->assertSame(1, DB::table('collections')->count());
         $this->assertSame(102, (int) DB::table('collections')->value('totalfiles'));
         $this->assertSame(4, DB::table('binaries')->count());
+    }
+
+    public function test_two_episodes_with_equal_file_counts_keep_their_own_segments_across_chunks_and_groups(): void
+    {
+        $this->createStorageTables();
+        $headers = [];
+        $number = 1000;
+        foreach (['Show.S01E01', 'Show.S01E02'] as $episode) {
+            foreach (['mkv', 'vol00-01.par2'] as $i => $extension) {
+                for ($part = 1; $part <= 30; $part++) {
+                    $subject = '('.($i + 1).'/2) "'.$episode.'.'.$extension.'" yEnc ('.$part.'/30)';
+                    $headers[] = ['Number' => $number, 'Subject' => $subject, 'From' => 'poster', 'Date' => time(),
+                        'Bytes' => 100, 'Message-ID' => '<'.$number.'@test>', 'Xref' => 'server alt.binaries.first:'.$number.' alt.binaries.second:'.$number,
+                        'matches' => HeaderParser::splitSubject($subject)];
+                    $number++;
+                }
+            }
+        }
+        $queries = 0;
+        DB::listen(static function (QueryExecuted $query) use (&$queries): void {
+            if (str_contains($query->sql, 'FROM collection_regexes')) {
+                $queries++;
+            }
+        });
+        $storage = new HeaderStorageService(config: new BinariesConfig(headerChunkSize: 50, sqlChunkSize: 50));
+        foreach (['first', 'second'] as $index => $group) {
+            $this->assertSame([], $storage->store($headers, ['id' => $index + 1, 'name' => 'alt.binaries.'.$group]));
+        }
+        $this->assertSame(2, $queries);
+        $this->assertSame(2, DB::table('collections')->count());
+        $this->assertSame(4, DB::table('collection_groups')->count());
+        $this->assertSame(4, DB::table('binaries')->where('currentparts', 30)->count());
+        $this->assertSame(120, DB::table('parts')->count());
     }
 
     public function test_regex_list_is_fetched_once_per_group_and_group_name_is_bound(): void

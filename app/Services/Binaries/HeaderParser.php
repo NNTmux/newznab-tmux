@@ -32,6 +32,32 @@ final class HeaderParser
     }
 
     /**
+     * The last counter is the segment, earlier ones can describe files.
+     *
+     * @return array{string,string,string,string}|null
+     */
+    public static function splitSubject(string $subject): ?array
+    {
+        $subject = ltrim($subject);
+        if (str_starts_with($subject, 'Usenet Index Post')
+            || ! preg_match('/^(.+)\s+\((\d+)\/(\d+)\)/', $subject, $matches)) {
+            return null;
+        }
+
+        $base = rtrim($matches[1]);
+        if (stripos($base, 'yEnc') === false) {
+            // A counter before the filename is not a segment. Once yEnc precedes
+            // the segment, allow posters to append arbitrary trailing metadata.
+            if (str_contains(substr($subject, strlen($matches[0])), '"')) {
+                return null;
+            }
+            $base .= ' yEnc';
+        }
+
+        return [$matches[0], $base, $matches[2], $matches[3]];
+    }
+
+    /**
      * Parse and filter raw headers from NNTP.
      *
      * @param  array<int, array<string, mixed>>  $headers  Raw headers from NNTP
@@ -72,15 +98,11 @@ final class HeaderParser
             }
 
             // Parse subject to get base name and part/total like "(12/45)"
-            if (! preg_match('/^\s*(?!Usenet Index Post)(.+?)\s+\((\d+)\/(\d+)\)/', $header['Subject'], $matches)) {
+            $matches = self::splitSubject($header['Subject']);
+            if ($matches === null) {
                 $this->notYEnc++;
 
                 continue;
-            }
-
-            // Normalize to include yEnc if missing
-            if (stripos($header['Subject'], 'yEnc') === false) {
-                $matches[1] .= ' yEnc';
             }
 
             $header['matches'] = $matches;

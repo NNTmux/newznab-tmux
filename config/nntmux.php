@@ -91,6 +91,7 @@ return [
         // otherwise becomes a one-part collection that is never released). See ObfuscatedUploadAssembler.
         'obfuscated' => [
             'enabled' => (bool) env('CBP_OBFUSCATED_ENABLED', false),
+            'verify_articles' => (int) env('CBP_OBFUSCATED_VERIFY_ARTICLES', 0),
             // An upload is only assembled once no article of it arrived for this long.
             'quiet_minutes' => (int) env('CBP_OBFUSCATED_QUIET_MINUTES', 20),
             // Single-part collections one poster needs for one (file count, part count) to count as randomized.

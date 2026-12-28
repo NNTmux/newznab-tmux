@@ -47,6 +47,21 @@ final class ObfuscatedUploadPlannerTest extends TestCase
         $this->assertSame([30, 20], array_map(static fn (ObfuscatedFile $file): int => $file->totalParts, $uploads[1]->files));
     }
 
+    public function test_skip_policy_never_borrows_a_file_across_a_new_upload_or_guesses_between_candidates(): void
+    {
+        $planner = $this->planner(ObfuscatedUploadConfig::POLICY_SKIP);
+        $files = [
+            $this->file(tf: 2, fn: 1, tp: 10, firstArticle: 100),
+            $this->file(tf: 2, fn: 1, tp: 20, firstArticle: 200),
+            $this->file(tf: 2, fn: 2, tp: 5, firstArticle: 220),
+        ];
+        $uploads = $planner->plan('shared', $files, self::NOW);
+        $this->assertCount(1, $uploads);
+        $this->assertSame(200, $uploads[0]->minNumber());
+        $files[] = $this->file(tf: 2, fn: 2, tp: 5, firstArticle: 230);
+        $this->assertSame([], $planner->plan('shared', $files, self::NOW));
+    }
+
     public function test_counted_upload_missing_a_file_is_not_assembled(): void
     {
         $files = [

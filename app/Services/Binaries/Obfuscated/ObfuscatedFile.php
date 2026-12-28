@@ -12,6 +12,7 @@ final readonly class ObfuscatedFile
 {
     /**
      * @param  list<int>|null  $binaryIds  Explicit members when the key was split; null means "every row of the key"
+     * @param  list<string>|null  $verifiedMessages  Ordered Message-IDs verified against yEnc before merging
      * @param  bool  $counterIsPart  `[k/N]` was read as both file and part counter, so the file has no file counter
      */
     public function __construct(
@@ -29,6 +30,7 @@ final readonly class ObfuscatedFile
         public bool $ambiguous = false,
         public ?array $binaryIds = null,
         public bool $counterIsPart = false,
+        public ?array $verifiedMessages = null,
     ) {}
 
     public function isComplete(): bool

@@ -14,7 +14,31 @@ class CollectionRegexesTableSeeder extends Seeder
     {
         DB::table('collection_regexes')->delete();
 
-        DB::table('collection_regexes')->insert([
+        $rules = [];
+        foreach (self::originalRules() as $rule) {
+            $rule['regex'] = self::updatedPattern($rule['regex']);
+            $rules[] = $rule;
+        }
+
+        foreach (array_chunk($rules, 500) as $chunk) {
+            DB::table('collection_regexes')->insert($chunk);
+        }
+    }
+
+    public static function updatedPattern(string $pattern): string
+    {
+        // A coded audiobook's only upload identifier is inside the quotes.
+        if (str_starts_with($pattern, '#^(?P<match0>.{8,}? )')) {
+            $pattern = '#^(?!abook\.link\b)'.substr($pattern, 2);
+        }
+
+        return str_replace('\.vol\d+\+\d+', '\.vol\d+[+-]\d+', $pattern);
+    }
+
+    /** @return \Generator<int, array{id:int,group_regex:string,regex:string,status:int,description:string,ordinal:int}> */
+    public static function originalRules(): \Generator
+    {
+        yield from [
             0 => [
                 'id' => 1,
                 'group_regex' => '^alt\\.binaries\\.teevee$',
@@ -4015,8 +4039,8 @@ class CollectionRegexesTableSeeder extends Seeder
                 'description' => '//(20444) F',
                 'ordinal' => 10,
             ],
-        ]);
-        DB::table('collection_regexes')->insert([
+        ];
+        yield from [
             0 => [
                 'id' => 502,
                 'group_regex' => '^alt\\.binaries\\.sound\\.mp3$',
@@ -4833,6 +4857,6 @@ class CollectionRegexesTableSeeder extends Seeder
                 'description' => 'Howard Stern Show Oct 19 2015 Mon Hour 6 96kbps - [1/1] - "Stern-2015_10_19-96k-Part_06.mp3" yEnc',
                 'ordinal' => 15,
             ],
-        ]);
+        ];
     }
 }

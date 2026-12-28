@@ -221,15 +221,8 @@ class BinariesService
             cli()->primary('Processing '.$groupMySQL['name']);
         }
 
-        // Attempt to repair any missing parts before grabbing new ones
-        if ((int) $groupMySQL['last_record'] !== 0 && $this->config->partRepair) {
-            if ($this->config->echoCli) {
-                cli()->primary('Part repair enabled. Checking for missing parts.');
-            }
-            $this->partRepair($groupMySQL);
-        } elseif ($this->config->echoCli && (int) $groupMySQL['last_record'] !== 0) {
-            cli()->primary('Part repair disabled by user.');
-        }
+        // Storage rollbacks are our own missing writes, independent of NNTP gap repair.
+        $this->partRepair($groupMySQL, storageOnly: ! $this->config->partRepair || (int) $groupMySQL['last_record'] === 0);
 
         // Generate postdate for first record, for those that upgraded
         if ($groupMySQL['first_record_postdate'] === null && (int) $groupMySQL['first_record'] !== 0) {
@@ -291,10 +284,7 @@ class BinariesService
         // Download headers from NNTP
         $headers = $this->downloadHeaders($partRepair);
         if ($headers === null) {
-            if ($partRepair) {
-                $this->missedPartHandler->incrementRangeAttempts($groupMySQL['id'], $first, $last);
-            }
-
+            // The repair pass counts remaining attempts once, after all ranges.
             return $returnArray;
         }
 
@@ -347,10 +337,8 @@ class BinariesService
 
             if ($parseResult['headers'] !== []) {
                 try {
-                    $headersNotInserted = array_merge(
-                        $headersNotInserted,
-                        $this->headerStorage->store($parseResult['headers'], $groupMySQL, $addToPartRepair)
-                    );
+                    $failed = $this->headerStorage->store($parseResult['headers'], $groupMySQL, $addToPartRepair);
+                    $rolledBack = $this->headerStorage->rolledBackNumbers;
                 } catch (\Throwable $e) {
                     Log::error('Binary header storage failed', [
                         'groups_id' => $groupMySQL['id'],
@@ -358,12 +346,14 @@ class BinariesService
                         'exception' => $e::class,
                         'code' => $e->getCode(),
                     ]);
-                    foreach ($parseResult['headers'] as $failedHeader) {
-                        if (isset($failedHeader['Number'])) {
-                            $headersNotInserted[] = $failedHeader['Number'];
-                        }
-                    }
+                    $failed = $rolledBack = array_column($parseResult['headers'], 'Number');
                 }
+                if (! $partRepair && $rolledBack !== []) {
+                    // Persist before advancing the scan. Propagate a queue failure to the caller.
+                    $this->missedPartHandler->queueStorageFailures($rolledBack, $groupMySQL['id']);
+                    $failed = array_diff($failed, $rolledBack);
+                }
+                $headersNotInserted = array_merge($headersNotInserted, $failed);
             }
 
             unset($rawChunk, $parseResult);
@@ -406,13 +396,13 @@ class BinariesService
      * @throws \Exception
      * @throws \Throwable
      */
-    public function partRepair(array $groupArr): void
+    public function partRepair(array $groupArr, bool $storageOnly = false): void
     {
-        $missingParts = $this->missedPartHandler->getMissingParts($groupArr['id']);
+        $missingParts = $this->missedPartHandler->getMissingParts($groupArr['id'], $storageOnly);
         $missingCount = \count($missingParts);
 
         if ($missingCount === 0) {
-            $this->missedPartHandler->cleanupExhaustedParts($groupArr['id']);
+            $this->missedPartHandler->cleanupExhaustedParts($groupArr['id'], $storageOnly);
 
             return;
         }
@@ -435,18 +425,18 @@ class BinariesService
 
         // Calculate parts repaired
         $lastPartNumber = $missingParts[$missingCount - 1]->numberid;
-        $remainingCount = $this->missedPartHandler->getCount($groupArr['id'], $lastPartNumber);
+        $remainingCount = $this->missedPartHandler->getCount($groupArr['id'], $lastPartNumber, $storageOnly);
         $partsRepaired = $missingCount - $remainingCount;
 
         // Update attempts on remaining parts
-        $this->missedPartHandler->incrementAttempts($groupArr['id'], $lastPartNumber);
+        $this->missedPartHandler->incrementAttempts($groupArr['id'], $lastPartNumber, $storageOnly);
 
         if ($this->config->echoCli) {
             cli()->primary(PHP_EOL.number_format($partsRepaired).' parts repaired.');
         }
 
         // Remove articles that exceeded max tries
-        $this->missedPartHandler->cleanupExhaustedParts($groupArr['id']);
+        $this->missedPartHandler->cleanupExhaustedParts($groupArr['id'], $storageOnly);
     }
 
     /**

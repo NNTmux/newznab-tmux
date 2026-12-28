@@ -15,8 +15,9 @@ final readonly class ObfuscatedUpload
 
     /**
      * @param  list<ObfuscatedFile>  $files
+     * @param  array<int, object>  $evidence  Verified segment rows keyed by binary id
      */
-    public function __construct(public string $poster, public int $totalFiles, array $files)
+    public function __construct(public string $poster, public int $totalFiles, array $files, public array $evidence = [])
     {
         usort($files, static fn (ObfuscatedFile $a, ObfuscatedFile $b): int => [$b->totalParts, $a->fileNumber, $a->minNumber]
             <=> [$a->totalParts, $b->fileNumber, $b->minNumber]);

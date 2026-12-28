@@ -31,6 +31,9 @@ final class HeaderStorageService
     /** @var array<int, int|string> Article numbers that failed to insert */
     private array $failedInserts = [];
 
+    /** @var list<int|string> Valid headers lost to a final transaction rollback. */
+    public private(set) array $rolledBackNumbers = [];
+
     private ?\Throwable $lastStorageException = null;
 
     public function __construct(
@@ -61,6 +64,7 @@ final class HeaderStorageService
      */
     public function store(array $headers, array $groupMySQL, bool $addToPartRepair = true): array
     {
+        $this->rolledBackNumbers = [];
         if (empty($headers)) {
             return [];
         }
@@ -129,6 +133,7 @@ final class HeaderStorageService
 
             $attempt++;
             if ($attempt >= self::LOCK_RETRY_MAX || ! $this->isTransientLockError($this->lastStorageException)) {
+                array_push($this->rolledBackNumbers, ...array_column($headers, 'Number'));
                 if ($this->lastStorageException !== null) {
                     Log::error('Binary header storage chunk rolled back', [
                         'groups_id' => $groupMySQL['id'],

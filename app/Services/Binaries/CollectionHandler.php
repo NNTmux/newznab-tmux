@@ -7,6 +7,7 @@ namespace App\Services\Binaries;
 use App\Enums\CollectionFileCheckStatus;
 use App\Services\CollectionsCleaningService;
 use App\Services\XrefService;
+use App\Support\CollectionSubject;
 use App\Support\Database\RawSql;
 use App\Support\SqlError;
 use App\Support\Utf8;
@@ -120,7 +121,7 @@ final class CollectionHandler
 
         $fromName = Utf8::clean($header['From']);
 
-        $collectionKey = $collMatch['name'].$totalFiles;
+        $collectionKey = CollectionSubject::key($collMatch, $totalFiles);
 
         // Return cached ID if already processed this batch
         if (isset($this->collectionIds[$collectionKey])) {
@@ -194,17 +195,16 @@ final class CollectionHandler
         $indexByCollectionKey = [];
         $hashesToPrefetch = [];
         $groupNamesByCollectionKey = [];
+        $matchesBySubject = [];
 
         foreach ($headers as $index => $header) {
             $totalFiles = (int) ($totalFilesByIndex[$index] ?? 0);
             // A separately named image joins the collection of the upload it was posted with.
             $source = $header[CompanionImageMatcher::COLLECTION_SOURCE] ?? $header;
-            $collMatch = $this->collectionsCleaning->collectionsCleaner(
-                $source['matches'][1],
-                $groupName
-            );
+            $base = $source['matches'][1];
+            $collMatch = $matchesBySubject[$base] ??= $this->collectionsCleaning->collectionsCleaner($base, $groupName);
 
-            $collectionKey = $collMatch['name'].$totalFiles;
+            $collectionKey = CollectionSubject::key($collMatch, $totalFiles);
             $groupNames = $this->xrefService->extractGroupNames($header['Xref'] ?? '');
             if ($groupNames === []) {
                 $groupNames = [$groupName];

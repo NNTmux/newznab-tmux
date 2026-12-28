@@ -26,6 +26,18 @@ final class MissedPartHandler
         $this->chunkSize = max(50, min(1000, $chunkSize));
     }
 
+    /** @param array<int, int|string> $numbers */
+    public function queueStorageFailures(array $numbers, int $groupId): void
+    {
+        foreach (array_chunk(array_unique($numbers), $this->chunkSize) as $chunk) {
+            $rows = array_map(static fn ($number) => [
+                'numberid' => $number, 'groups_id' => $groupId, 'attempts' => 0, 'storage_failure' => true,
+            ], $chunk);
+            // Replaying a failed scan must not consume a retry.
+            DB::table('missed_parts')->upsert($rows, ['numberid', 'groups_id'], ['storage_failure']);
+        }
+    }
+
     /**
      * Add missing article numbers to the repair queue.
      *
@@ -124,11 +136,11 @@ final class MissedPartHandler
      *
      * @return list<\stdClass> Rows carrying only `numberid`
      */
-    public function getMissingParts(int $groupId): array
+    public function getMissingParts(int $groupId, bool $storageOnly = false): array
     {
         try {
             return DB::select(
-                'SELECT numberid FROM missed_parts WHERE groups_id = ? AND attempts < ? ORDER BY numberid LIMIT '.max(1, $this->partRepairLimit),
+                'SELECT numberid FROM missed_parts WHERE groups_id = ? AND attempts < ?'.($storageOnly ? ' AND storage_failure = 1' : '').' ORDER BY numberid LIMIT '.max(1, $this->partRepairLimit),
                 [$groupId, $this->partRepairMaxTries]
             );
         } catch (\PDOException $e) {
@@ -143,10 +155,10 @@ final class MissedPartHandler
     /**
      * Increment attempts for parts that weren't repaired.
      */
-    public function incrementAttempts(int $groupId, int $maxNumberId): void
+    public function incrementAttempts(int $groupId, int $maxNumberId, bool $storageOnly = false): void
     {
         DB::update(
-            'UPDATE missed_parts SET attempts = attempts + 1 WHERE groups_id = ? AND numberid <= ?',
+            'UPDATE missed_parts SET attempts = attempts + 1 WHERE groups_id = ? AND numberid <= ?'.($storageOnly ? ' AND storage_failure = 1' : ''),
             [$groupId, $maxNumberId]
         );
     }
@@ -166,10 +178,10 @@ final class MissedPartHandler
     /**
      * Get count of remaining missed parts.
      */
-    public function getCount(int $groupId, int $maxNumberId): int
+    public function getCount(int $groupId, int $maxNumberId, bool $storageOnly = false): int
     {
         $row = DB::selectOne(
-            'SELECT COUNT(*) AS remaining FROM missed_parts WHERE groups_id = ? AND numberid <= ?',
+            'SELECT COUNT(*) AS remaining FROM missed_parts WHERE groups_id = ? AND numberid <= ?'.($storageOnly ? ' AND storage_failure = 1' : ''),
             [$groupId, $maxNumberId]
         );
 
@@ -179,12 +191,12 @@ final class MissedPartHandler
     /**
      * Remove parts that exceeded max tries.
      */
-    public function cleanupExhaustedParts(int $groupId): void
+    public function cleanupExhaustedParts(int $groupId, bool $storageOnly = false): void
     {
         // Single DELETE — InnoDB autocommits atomically; the explicit
         // transaction wrapper would just add round-trips.
         DB::delete(
-            'DELETE FROM missed_parts WHERE groups_id = ? AND attempts >= ?',
+            'DELETE FROM missed_parts WHERE groups_id = ? AND attempts >= ?'.($storageOnly ? ' AND storage_failure = 1' : ''),
             [$groupId, $this->partRepairMaxTries]
         );
     }

@@ -21,7 +21,7 @@ final readonly class ObfuscatedUploadPlanner
      * uploads of the same shape), then, if parts still repeat, by posting order (same-size
      * files of one upload, e.g. PAR2 recovery volumes). Posting-order files are marked ambiguous.
      *
-     * @param  list<array{binary: int, part: int, number: int, time: int, size: int}>  $articles
+     * @param  list<array{binary: int, part: int, number: int, time: int, size: int, seen?: int}>  $articles
      * @return list<ObfuscatedFile>
      */
     public function splitDuplicateKey(int $totalFiles, int $fileNumber, int $totalParts, array $articles, int $lastSeen, bool $counterIsPart = false): array
@@ -77,6 +77,15 @@ final readonly class ObfuscatedUploadPlanner
      */
     public function plan(string $poster, array $files, int $now): array
     {
+        return array_values(array_filter($this->candidates($poster, $files), fn (ObfuscatedUpload $upload) => $this->accepts($upload, $now)));
+    }
+
+    /**
+     * @param  list<ObfuscatedFile>  $files
+     * @return list<ObfuscatedUpload>
+     */
+    public function candidates(string $poster, array $files): array
+    {
         $byTotalFiles = [];
         foreach ($files as $file) {
             if ($this->config->ambiguousPolicy === ObfuscatedUploadConfig::POLICY_DROP && $file->ambiguous) {
@@ -91,10 +100,7 @@ final readonly class ObfuscatedUploadPlanner
                 ? $this->chainCountedFiles((int) $totalFiles, $group)
                 : $this->clusterUncountedFiles($group);
             foreach ($candidates as $members) {
-                $upload = new ObfuscatedUpload($poster, (int) $totalFiles, $members);
-                if ($this->accepts($upload, $now)) {
-                    $uploads[] = $upload;
-                }
+                $uploads[] = new ObfuscatedUpload($poster, (int) $totalFiles, $members);
             }
         }
 
@@ -105,17 +111,22 @@ final readonly class ObfuscatedUploadPlanner
 
     public function accepts(ObfuscatedUpload $upload, int $now): bool
     {
-        if ($upload->files === [] || $upload->lastSeen() >= $now - $this->config->quietMinutes * 60) {
-            return false;
-        }
-        if ($upload->articles() > $this->config->maxPartsPerUpload) {
+        if (! $this->readyForVerification($upload, $now)) {
             return false;
         }
         if ($upload->ambiguousFiles() > 0 && $this->config->ambiguousPolicy === ObfuscatedUploadConfig::POLICY_SKIP) {
             return false;
         }
-        // The largest file is the payload; posting order cannot be trusted to rebuild it.
-        if ($upload->files[0]->ambiguous) {
+
+        return ! $upload->files[0]->ambiguous;
+    }
+
+    public function readyForVerification(ObfuscatedUpload $upload, int $now): bool
+    {
+        if ($upload->files === [] || $upload->lastSeen() >= $now - $this->config->quietMinutes * 60) {
+            return false;
+        }
+        if ($upload->articles() > $this->config->maxPartsPerUpload) {
             return false;
         }
 
@@ -140,10 +151,22 @@ final readonly class ObfuscatedUploadPlanner
         $starts = $byFileNumber[1] ?? [];
         uasort($starts, static fn (ObfuscatedFile $a, ObfuscatedFile $b): int => $a->minNumber <=> $b->minNumber);
 
+        $strict = $this->config->ambiguousPolicy === ObfuscatedUploadConfig::POLICY_SKIP
+            && (count($starts) > 1 || count($files) > $totalFiles);
+        $boundaries = [];
+        $next = PHP_INT_MAX;
+        foreach (array_reverse($starts, true) as $index => $file) {
+            $boundaries[$index] = $next;
+            $next = $file->minNumber;
+        }
+
         $used = [];
         $chains = [];
         foreach ($starts as $startIndex => $start) {
             if (isset($used[$startIndex])) {
+                continue;
+            }
+            if ($strict && $start->maxNumber >= $boundaries[$startIndex]) {
                 continue;
             }
             $chain = [$startIndex => $start];
@@ -156,6 +179,15 @@ final readonly class ObfuscatedUploadPlanner
                         || $candidate->minTime > $previous->maxTime + $this->gapSeconds()
                         || $candidate->maxTime < $previous->minTime - $this->gapSeconds()) {
                         continue;
+                    }
+                    if ($strict) {
+                        // Do not borrow from the next upload, or guess between competing files.
+                        if ($candidate->minNumber <= $previous->maxNumber || $candidate->maxNumber >= $boundaries[$startIndex]) {
+                            continue;
+                        }
+                        if ($bestIndex !== null) {
+                            continue 3;
+                        }
                     }
                     $distance = abs($candidate->minNumber - $previous->maxNumber);
                     if ($distance < $bestDistance) {
@@ -207,7 +239,7 @@ final readonly class ObfuscatedUploadPlanner
     }
 
     /**
-     * @param  list<array{binary: int, part: int, number: int, time: int, size: int}>  $articles
+     * @param  list<array{binary: int, part: int, number: int, time: int, size: int, seen?: int}>  $articles
      */
     private function fileFromArticles(int $totalFiles, int $fileNumber, int $totalParts, array $articles, int $lastSeen, bool $ambiguous, bool $counterIsPart): ObfuscatedFile
     {
@@ -224,7 +256,7 @@ final readonly class ObfuscatedUploadPlanner
             maxNumber: max($numbers),
             minTime: min($times),
             maxTime: max($times),
-            lastSeen: $lastSeen,
+            lastSeen: isset($articles[0]['seen']) ? max(array_column($articles, 'seen')) : $lastSeen,
             bytes: array_sum(array_column($articles, 'size')),
             ambiguous: $ambiguous,
             binaryIds: array_values(array_map('intval', array_column($articles, 'binary'))),

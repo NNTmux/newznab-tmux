@@ -366,6 +366,30 @@ class BinariesStorageInternalsTest extends TestCase
         $this->assertSame(1, DB::table('missed_parts')->where('groups_id', 2)->count());
     }
 
+    public function test_storage_repair_retries_rollbacks_without_touching_ordinary_gaps(): void
+    {
+        $this->createHeaderStorageTables();
+        $this->createMissedPartsTable();
+        DB::table('missed_parts')->insert(['numberid' => 1300, 'groups_id' => 1, 'attempts' => 1]);
+        DB::statement("CREATE TRIGGER reject_parts BEFORE INSERT ON parts BEGIN SELECT RAISE(ABORT, 'rollback'); END");
+        $headers = [$this->rawHeader(1301, 'Repair.Release (1/2)'), $this->rawHeader(1302, 'Repair.Release (2/2)')];
+        $nntp = Mockery::mock(NNTPService::class);
+        $nntp->shouldReceive('getXOVER')->twice()->andReturn($headers);
+        $nntp->shouldReceive('getOverview')->twice()->with('1301-1302', true, false)->andReturn($headers);
+        $service = $this->ownershipScanService($nntp, false);
+        $group = ['id' => 1, 'name' => 'alt.binaries.test'];
+        foreach (['update', 'backfill'] as $type) {
+            $service->scan($group, 1301, 1303, $type);
+        }
+        $this->assertSame(2, DB::table('missed_parts')->where('storage_failure', 1)->where('attempts', 0)->count());
+        $service->partRepair($group, storageOnly: true);
+        $this->assertSame(2, DB::table('missed_parts')->where('storage_failure', 1)->where('attempts', 1)->count());
+        DB::statement('DROP TRIGGER reject_parts');
+        $service->partRepair($group, storageOnly: true);
+        $this->assertSame(2, DB::table('parts')->count());
+        $this->assertSame([1300 => 1], DB::table('missed_parts')->pluck('attempts', 'numberid')->all());
+    }
+
     public function test_backfill_rollback_queues_failed_articles_for_part_repair(): void
     {
         $this->createHeaderStorageTables();
@@ -576,9 +600,9 @@ class BinariesStorageInternalsTest extends TestCase
     /**
      * Ownership where alt.binaries.test and alt.binaries.other are active and cover every article.
      */
-    private function ownershipScanService(NNTPService $nntp): BinariesService
+    private function ownershipScanService(NNTPService $nntp, bool $repair = true): BinariesService
     {
-        $config = new BinariesConfig(headerChunkSize: 10, sqlChunkSize: 10);
+        $config = new BinariesConfig(partRepair: $repair, headerChunkSize: 10, sqlChunkSize: 10);
 
         return new BinariesService(
             $config,
@@ -602,6 +626,7 @@ class BinariesStorageInternalsTest extends TestCase
             numberid INT,
             groups_id INT,
             attempts INT DEFAULT 0,
+            storage_failure INT DEFAULT 0,
             UNIQUE(numberid, groups_id)
         )');
     }

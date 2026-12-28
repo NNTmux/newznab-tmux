@@ -7,6 +7,8 @@ namespace App\Services\Binaries\Obfuscated;
 use App\Enums\CollectionFileCheckStatus;
 use App\Services\Binaries\BinaryHandler;
 use App\Services\Binaries\CollectionHandler;
+use App\Services\NNTP\NNTPService;
+use App\Support\CollectionSubject;
 use App\Support\Database\RawSql;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -30,8 +32,16 @@ final class ObfuscatedUploadAssembler
     /** collection_regexes_id written on merged collections, next to the generic (-10) and music (-20) ids. */
     public const int ASSEMBLED_REGEX_ID = -30;
 
+    /** Only assigned after verifying every segment of a standalone media file. */
+    public const int VERIFIED_MEDIA = -31;
+
+    public const int NUMBERED_PACK = -32;
+
     /** A collection the pipeline has not turned into a release yet. */
     private const string UNRELEASED_SQL = '(c.releases_id IS NULL OR c.releases_id = 0)';
+
+    private const string CANDIDATE_REGEX_SQL = 'c.collection_regexes_id NOT IN ('.self::ASSEMBLED_REGEX_ID.', '.self::VERIFIED_MEDIA.', '
+        .self::NUMBERED_PACK.', '.CollectionSubject::ARCHIVE.', '.CollectionSubject::MEDIA.', '.CollectionSubject::AUDIOBOOK.')';
 
     private const string ARTICLE_COLUMNS = 'b.id AS binary_id, c.id AS collection_id, b.name, b.totalparts,'
         .' p.partnumber, p.number, p.size, c.date, c.dateadded';
@@ -45,6 +55,7 @@ final class ObfuscatedUploadAssembler
         ?ObfuscatedUploadPlanner $planner = null,
         private readonly BinaryHandler $binaryHandler = new BinaryHandler,
         private readonly CollectionHandler $collectionHandler = new CollectionHandler,
+        private readonly ?RandomPosterVerifier $verifier = null,
     ) {
         $this->planner = $planner ?? new ObfuscatedUploadPlanner($config);
     }
@@ -78,38 +89,111 @@ final class ObfuscatedUploadAssembler
             $result->released = $this->releaseExpiredHolds($groupId, $now);
         }
 
-        foreach ($this->signaturePosters($groupId) as $poster) {
+        // One probe budget for the group, including dry runs and both verification paths.
+        $verifier = $this->config->verifyArticles > 0
+            ? ($this->verifier === null ? new RandomPosterVerifier($this->config, new NNTPService) : clone $this->verifier)
+            : null;
+        foreach ($this->signaturePosters($groupId) as $poster => $signature) {
+            $poster = (string) $poster;
             if ($budget > 0) {
-                foreach ($this->planner->plan($poster, $this->loadFiles($groupId, $poster), $now) as $upload) {
+                foreach ($this->planner->candidates($poster, $this->loadFiles($groupId, $poster, $signature)) as $upload) {
                     if ($budget <= 0) {
                         break;
                     }
+                    if (! $this->planner->accepts($upload, $now)) {
+                        if ($verifier === null || ! $this->planner->readyForVerification($upload, $now)) {
+                            continue;
+                        }
+                        $evidence = $verifier->confirmDisputed($groupId, $upload);
+                        if ($evidence === []) {
+                            continue;
+                        }
+                        $upload = new ObfuscatedUpload($poster, $upload->totalFiles, $upload->files, $evidence);
+                    }
                     $budget--;
-                    $result->planned[] = $upload;
-                    if ($dryRun) {
-                        continue;
-                    }
-                    try {
-                        $result->mergedArticles += $this->merge($groupId, $upload);
-                        $result->merged++;
-                    } catch (Throwable $e) {
-                        $result->failed++;
-                        Log::warning('Obfuscated upload merge skipped', [
-                            'group' => $groupId,
-                            'poster' => $poster,
-                            'first_article' => $upload->minNumber(),
-                            'error' => $e->getMessage(),
-                        ]);
-                    }
+                    $this->processUpload($groupId, $upload, $result, $dryRun);
                 }
             }
 
             if (! $dryRun) {
-                $result->held += $this->holdPoster($groupId, $poster, $now);
+                $result->held += $this->holdPoster($groupId, $poster, $now, $signature);
+            }
+        }
+
+        if ($budget > 0 && $verifier !== null) {
+            foreach ($verifier->uploads($groupId, $now) as $upload) {
+                if ($this->planner->accepts($upload, $now)) {
+                    $this->processUpload($groupId, $upload, $result, $dryRun);
+                    if (--$budget === 0) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if ($budget > 0) {
+            $packs = new NumberedPackPlanner($this->config);
+            foreach ($packs->candidates($groupId, $now) as [$pack, $sources]) {
+                $result->planned[] = $pack;
+                if (! $dryRun) {
+                    try {
+                        $this->mergePack($packs, $groupId, $now, $pack, $sources);
+                        $result->merged++;
+                        $result->mergedArticles += $pack->articles();
+                    } catch (Throwable $e) {
+                        $result->failed++;
+                        Log::warning('Numbered pack skipped', ['group' => $groupId, 'error' => $e->getMessage()]);
+                    }
+                }
+                if (--$budget === 0) {
+                    break;
+                }
             }
         }
 
         return $result;
+    }
+
+    /** @param list<int> $sources */
+    private function mergePack(NumberedPackPlanner $planner, int $groupId, int $now, ObfuscatedUpload $pack, array $sources): void
+    {
+        DB::transaction(function () use ($planner, $groupId, $now, $pack, $sources): void {
+            if (! $this->collectionHandler->lockForWrite($sources)
+                || $planner->load($groupId, $pack->poster, $pack->totalFiles, $now) != [$pack, $sources]) {
+                throw new RuntimeException('Numbered pack changed since planning');
+            }
+            // Keep the first file's subject and every original file number, hash and part.
+            $target = $sources[0];
+            foreach (array_chunk(array_slice($sources, 1), $this->config->sqlChunkSize) as $chunk) {
+                DB::table('binaries')->whereIn('collections_id', $chunk)->update(['collections_id' => $target]);
+            }
+            $this->moveGroupsAndDeleteSources($sources, $target);
+            DB::table('collections')->where('id', $target)->update(['collection_regexes_id' => self::NUMBERED_PACK]);
+            if (! $this->collectionHandler->refreshAggregates([$target], $this->config->sqlChunkSize)) {
+                throw new RuntimeException('Numbered pack refresh failed');
+            }
+        }, 3);
+    }
+
+    private function processUpload(int $groupId, ObfuscatedUpload $upload, ObfuscatedAssemblyResult $result, bool $dryRun): void
+    {
+        $result->planned[] = $upload;
+        if ($dryRun) {
+            return;
+        }
+
+        try {
+            $result->mergedArticles += $this->merge($groupId, $upload);
+            $result->merged++;
+        } catch (Throwable $e) {
+            $result->failed++;
+            Log::warning('Obfuscated upload merge skipped', [
+                'group' => $groupId,
+                'poster' => $upload->poster,
+                'first_article' => $upload->minNumber(),
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -117,17 +201,18 @@ final class ObfuscatedUploadAssembler
      * normal post every part of a file shares one binary, so this shape only appears when
      * subjects change per article.
      *
-     * @return list<string>
+     * @return array<string, array{totals: array<int, true>, first: int, last: int}>
      */
     private function signaturePosters(int $groupId): array
     {
         $rows = DB::select(
-            'SELECT c.fromname
+            'SELECT c.fromname, c.totalfiles, MIN(c.date) AS first_date, MAX(c.date) AS last_date
              FROM collections c
              INNER JOIN binaries b ON b.collections_id = c.id
              WHERE c.groups_id = ?
+               AND '.self::UNRELEASED_SQL.'
                AND c.filecheck IN ('.$this->statusList([CollectionFileCheckStatus::Default, CollectionFileCheckStatus::ObfuscatedHold]).')
-               AND c.collection_regexes_id <> '.self::ASSEMBLED_REGEX_ID.'
+               AND '.self::CANDIDATE_REGEX_SQL.'
                AND b.currentparts = 1 AND b.totalparts > 1
              GROUP BY c.fromname, c.totalfiles, b.totalparts
              HAVING COUNT(*) >= ?',
@@ -135,126 +220,100 @@ final class ObfuscatedUploadAssembler
         );
 
         // One poster can match with several (file count, part count) shapes.
-        return array_values(array_unique(array_map(static fn (object $row): string => (string) $row->fromname, $rows)));
+        $signatures = [];
+        foreach ($rows as $row) {
+            $poster = (string) $row->fromname;
+            if (trim($poster) === '') {
+                continue;
+            }
+            $signatures[$poster]['totals'][(int) $row->totalfiles] = true;
+            $signatures[$poster]['first'] = min($signatures[$poster]['first'] ?? PHP_INT_MAX, $this->timestamp($row->first_date));
+            $signatures[$poster]['last'] = max($signatures[$poster]['last'] ?? 0, $this->timestamp($row->last_date));
+        }
+
+        return $signatures;
     }
 
     /**
+     * Read each poster once. Fetching each repeated key separately scans the
+     * group hundreds of times when one poster has several simultaneous uploads.
+     *
+     * @param  array{totals: array<int, true>, first: int, last: int}  $signature
      * @return list<ObfuscatedFile>
      */
-    private function loadFiles(int $groupId, string $poster): array
+    private function loadFiles(int $groupId, string $poster, array $signature): array
     {
-        $keys = DB::select(
+        $gap = $this->config->gapMinutes * 60;
+        $rows = DB::cursor(
             'SELECT c.totalfiles AS tf, b.filenumber AS fn, b.totalparts AS tp,
-                    COUNT(*) AS articles, COUNT(DISTINCT p.partnumber) AS parts,
-                    SUM(CASE WHEN b.filenumber = p.partnumber THEN 0 ELSE 1 END) AS mismatches,
-                    MIN(p.number) AS min_number, MAX(p.number) AS max_number,
-                    MIN(c.date) AS min_date, MAX(c.date) AS max_date,
-                    MAX(COALESCE(c.last_seen_at, c.dateadded)) AS last_seen,
-                    COALESCE(SUM(p.size), 0) AS bytes'
+                    b.id, p.partnumber, p.number, p.size, c.date, COALESCE(c.last_seen_at,c.dateadded) AS seen'
             .$this->candidateArticlesSql()
-            .' GROUP BY c.totalfiles, b.filenumber, b.totalparts',
-            [$groupId, $poster]
+            .' AND c.date BETWEEN ? AND ?
+               ORDER BY c.totalfiles, b.totalparts',
+            [$groupId, $poster, $this->dateString($signature['first'] - $gap), $this->dateString($signature['last'] + $gap)]
         );
 
-        $buckets = [];
-        foreach ($keys as $key) {
-            $buckets[(int) $key->tf.'|'.(int) $key->tp][] = $key;
-        }
-
-        $files = [];
-        foreach ($buckets as $bucket) {
-            if ($this->counterIsPart($bucket)) {
-                $files = [...$files, ...$this->filesForKey($groupId, $poster, $this->combineKeys($bucket), true)];
-
+        $files = $bucket = [];
+        $tf = $tp = $count = 0;
+        $mirrored = true;
+        foreach ($rows as $row) {
+            if ($tf !== (int) $row->tf || $tp !== (int) $row->tp) {
+                array_push($files, ...$this->filesForBucket($tf, $tp, $bucket, $mirrored));
+                $tf = (int) $row->tf;
+                $tp = (int) $row->tp;
+                $mirrored = $tf > 1 && $tf === $tp;
+                $bucket = [];
+                $count = 0;
+            }
+            if (++$count > $this->config->maxPartsPerUpload) {
+                // Never plan a partial bucket when the source exceeds the memory bound.
+                return [];
+            }
+            if (! isset($signature['totals'][$tf]) && $tf !== $tp) {
                 continue;
             }
-            foreach ($bucket as $key) {
-                $files = [...$files, ...$this->filesForKey($groupId, $poster, $key, false)];
-            }
+            $mirrored = $mirrored && (int) $row->fn === (int) $row->partnumber;
+            $bucket[(int) $row->fn][] = [
+                'binary' => (int) $row->id, 'part' => (int) $row->partnumber,
+                'number' => (int) $row->number, 'time' => $this->timestamp($row->date),
+                'size' => (int) $row->size, 'seen' => $this->timestamp($row->seen),
+            ];
         }
+        array_push($files, ...$this->filesForBucket($tf, $tp, $bucket, $mirrored));
 
         return $files;
     }
 
     /**
-     * `[k/N] "random.bin"` with a `(k/N)` part counter is parsed as file k of N and part k of N.
-     * Only when every article of the (N, N) bucket agrees is it one N-part file without a file counter;
-     * a single coincidence (part 2 of a 2-part file in a 2-file upload) must not split a real file.
+     * A single coincidence (file 2, part 2) cannot establish a mirrored counter.
      *
-     * @param  list<object>  $bucket
-     */
-    private function counterIsPart(array $bucket): bool
-    {
-        $totalFiles = (int) $bucket[0]->tf;
-
-        return $totalFiles > 1
-            && $totalFiles === (int) $bucket[0]->tp
-            && \count($bucket) > 1
-            && array_sum(array_map(static fn (object $key): int => (int) $key->mismatches, $bucket)) === 0;
-    }
-
-    /**
-     * @param  list<object>  $bucket
-     */
-    private function combineKeys(array $bucket): object
-    {
-        return (object) [
-            'tf' => 0,
-            'fn' => 0,
-            'tp' => (int) $bucket[0]->tp,
-            'articles' => array_sum(array_map(static fn (object $key): int => (int) $key->articles, $bucket)),
-            // Each key holds one part number (fn == pn), so distinct parts are distinct keys.
-            'parts' => \count($bucket),
-            'min_number' => min(array_map(static fn (object $key): int => (int) $key->min_number, $bucket)),
-            'max_number' => max(array_map(static fn (object $key): int => (int) $key->max_number, $bucket)),
-            'min_date' => min(array_map(static fn (object $key): string => (string) $key->min_date, $bucket)),
-            'max_date' => max(array_map(static fn (object $key): string => (string) $key->max_date, $bucket)),
-            'last_seen' => max(array_map(static fn (object $key): string => (string) $key->last_seen, $bucket)),
-            'bytes' => array_sum(array_map(static fn (object $key): int => (int) $key->bytes, $bucket)),
-        ];
-    }
-
-    /**
+     * @param  array<int, list<array{binary:int,part:int,number:int,time:int,size:int,seen:int}>>  $bucket
      * @return list<ObfuscatedFile>
      */
-    private function filesForKey(int $groupId, string $poster, object $key, bool $counterIsPart): array
+    private function filesForBucket(int $tf, int $tp, array $bucket, bool $mirrored): array
     {
-        $totalFiles = (int) $key->tf;
-        $fileNumber = (int) $key->fn;
-        $totalParts = (int) $key->tp;
-        $lastSeen = $this->timestamp($key->last_seen);
-
-        if ((int) $key->articles === (int) $key->parts) {
-            return [new ObfuscatedFile(
-                totalFiles: $totalFiles,
-                fileNumber: $fileNumber,
-                totalParts: $totalParts,
-                articles: (int) $key->articles,
-                distinctParts: (int) $key->parts,
-                minNumber: (int) $key->min_number,
-                maxNumber: (int) $key->max_number,
-                minTime: $this->timestamp($key->min_date),
-                maxTime: $this->timestamp($key->max_date),
-                lastSeen: $lastSeen,
-                bytes: (int) $key->bytes,
-                counterIsPart: $counterIsPart,
-            )];
+        $mirrored = $mirrored && count($bucket) > 1;
+        if ($mirrored) {
+            $bucket = [array_merge(...array_values($bucket))];
+            $tf = 0;
+        }
+        $files = [];
+        foreach ($bucket as $fn => $articles) {
+            $last = max(array_column($articles, 'seen'));
+            if (count(array_unique(array_column($articles, 'part'))) === count($articles)) {
+                $files[] = new ObfuscatedFile(
+                    $tf, $fn, $tp, count($articles), count($articles),
+                    min(array_column($articles, 'number')), max(array_column($articles, 'number')),
+                    min(array_column($articles, 'time')), max(array_column($articles, 'time')),
+                    $last, array_sum(array_column($articles, 'size')),
+                    binaryIds: array_column($articles, 'binary'), counterIsPart: $mirrored,
+                );
+            } else {
+                array_push($files, ...$this->planner->splitDuplicateKey($tf, $fn, $tp, $articles, $last, $mirrored));
+            }
         }
 
-        $articles = [];
-        foreach ($this->keyArticles($groupId, $poster, $totalFiles, $fileNumber, $totalParts, $counterIsPart) as $row) {
-            $articles[] = [
-                'binary' => (int) $row->binary_id,
-                'part' => (int) $row->partnumber,
-                'number' => (int) $row->number,
-                'time' => $this->timestamp($row->date),
-                'size' => (int) $row->size,
-            ];
-        }
-
-        return $articles === []
-            ? []
-            : $this->planner->splitDuplicateKey($totalFiles, $fileNumber, $totalParts, $articles, $lastSeen, $counterIsPart);
+        return $files;
     }
 
     /**
@@ -265,15 +324,30 @@ final class ObfuscatedUploadAssembler
     {
         $files = [];
         foreach ($upload->files as $file) {
-            $rows = $file->binaryIds !== null
-                ? $this->articlesByBinaryIds($file->binaryIds)
-                : $this->keyArticles($groupId, $upload->poster, $file->totalFiles, $file->fileNumber, $file->totalParts, $file->counterIsPart);
+            $rows = $this->articlesByBinaryIds($file->binaryIds ?? [], $groupId, $file->verifiedMessages === null ? $upload->poster : null);
             $parts = array_map(static fn ($row): int => (int) $row->partnumber, $rows);
-            if ($rows === [] || \count(array_unique($parts)) !== \count($rows)) {
+            if ($rows === [] || count($rows) !== $file->articles || count(array_unique($parts)) !== count($rows)
+                || min($parts) < 1 || max($parts) > $file->totalParts
+                || min(array_column($rows, 'number')) !== $file->minNumber || max(array_column($rows, 'number')) !== $file->maxNumber
+                || array_sum(array_column($rows, 'size')) !== $file->bytes) {
                 throw new RuntimeException('file changed since planning');
             }
             usort($rows, static fn ($a, $b): int => (int) $a->partnumber <=> (int) $b->partnumber);
             $files[] = $rows;
+        }
+
+        if ($upload->evidence !== []) {
+            $members = [];
+            foreach ($files as $rows) {
+                foreach ($rows as $row) {
+                    if (isset($upload->evidence[$row->binary_id])) {
+                        $members[(int) $row->binary_id] = true;
+                    }
+                }
+            }
+            if (count($members) !== count($upload->evidence)) {
+                throw new RuntimeException('disputed membership changed');
+            }
         }
 
         $targetCollection = (int) $files[0][0]->collection_id;
@@ -293,8 +367,31 @@ final class ObfuscatedUploadAssembler
         }
         $sourceCollections = array_keys($sourceCollections);
 
-        DB::transaction(function () use ($files, $targetCollection, $collectionHash, $subject, $sourceCollections, $dates, $added): void {
+        DB::transaction(function () use ($groupId, $upload, $files, $targetCollection, $collectionHash, $subject, $sourceCollections, $dates, $added): void {
             $this->lockSources($sourceCollections);
+            if ($upload->evidence !== [] && ! RandomPosterVerifier::unchanged($groupId, $upload)) {
+                throw new RuntimeException('disputed segment changed');
+            }
+            $verified = $upload->files[0];
+            if ($verified->verifiedMessages !== null) {
+                // NNTP verification runs outside the transaction. Reject any changed membership.
+                $current = DB::table('collections as c')->join('binaries as b', 'b.collections_id', '=', 'c.id')
+                    ->leftJoin('parts as p', 'p.binaries_id', '=', 'b.id')
+                    ->whereIn('c.id', $sourceCollections)->where('c.groups_id', $groupId)
+                    ->whereIn('c.collection_regexes_id', [CollectionSubject::OPAQUE, CollectionSubject::ISOLATED])
+                    ->orderBy('p.partnumber')->lockForUpdate()
+                    ->get(['b.id', 'b.totalparts', 'p.partnumber', 'p.messageid', 'p.number']);
+                if ($current->count() !== $verified->totalParts) {
+                    throw new RuntimeException('verified source membership changed');
+                }
+                foreach ($current as $index => $row) {
+                    if ((int) $row->id !== $verified->binaryIds[$index] || (int) $row->partnumber !== $index + 1
+                        || (int) $row->totalparts !== $verified->totalParts || (int) $row->number !== $verified->minNumber + $index
+                        || $row->messageid !== $verified->verifiedMessages[$index]) {
+                        throw new RuntimeException('verified segment changed');
+                    }
+                }
+            }
             if (DB::selectOne('SELECT 1 AS present FROM collections WHERE collectionhash = ? LIMIT 1', [$collectionHash]) !== null) {
                 throw new RuntimeException('upload already assembled');
             }
@@ -323,7 +420,7 @@ final class ObfuscatedUploadAssembler
                 [
                     $subject,
                     $collectionHash,
-                    self::ASSEMBLED_REGEX_ID,
+                    $verified->verifiedMessages !== null ? self::VERIFIED_MEDIA : self::ASSEMBLED_REGEX_ID,
                     \count($files),
                     min($dates),
                     $added === [] ? now()->format('Y-m-d H:i:s') : min($added),
@@ -349,6 +446,7 @@ final class ObfuscatedUploadAssembler
         // SQLite has no row locks; its single writer already serializes merges.
         $lockClause = DB::getDriverName() === 'sqlite' ? '' : ' FOR UPDATE';
         $locked = 0;
+        sort($collectionIds);
         foreach (array_chunk($collectionIds, $this->config->sqlChunkSize) as $chunk) {
             $locked += (int) DB::scalar(
                 'SELECT COUNT(*) FROM collections c
@@ -418,26 +516,34 @@ final class ObfuscatedUploadAssembler
     /**
      * Hold the poster's remaining single-part articles so the stale path does not promote and
      * delete an upload before it is complete. Holds lapse after the hold window ({@see releaseExpiredHolds()}).
+     *
+     * @param  array{totals: array<int, true>, first: int, last: int}  $signature
      */
-    private function holdPoster(int $groupId, string $poster, int $now): int
+    private function holdPoster(int $groupId, string $poster, int $now, array $signature): int
     {
         $cutoff = $this->dateString($now - $this->config->holdMinutes * 60);
         $limit = $this->config->sqlChunkSize * 10;
         $held = 0;
 
+        $totals = implode(',', array_keys($signature['totals']));
+        $gap = $this->config->gapMinutes * 60;
+        $first = $this->dateString($signature['first'] - $gap);
+        $last = $this->dateString($signature['last'] + $gap);
         $holdable = $this->statusList([CollectionFileCheckStatus::Default, CollectionFileCheckStatus::Sized]);
         $selectSql = 'SELECT c.id FROM collections c
              WHERE '.self::UNRELEASED_SQL.'
                AND c.groups_id = ? AND c.fromname = ?
                AND c.filecheck IN ('.$holdable.')
-               AND c.collection_regexes_id <> '.self::ASSEMBLED_REGEX_ID.'
+               AND '.self::CANDIDATE_REGEX_SQL.'
                AND (c.last_seen_at >= ? OR (c.last_seen_at IS NULL AND c.dateadded >= ?))
-               AND EXISTS (SELECT 1 FROM binaries hb WHERE hb.collections_id = c.id AND hb.currentparts = 1)
-               AND NOT EXISTS (SELECT 1 FROM binaries mb WHERE mb.collections_id = c.id AND mb.currentparts <> 1)
+               AND c.totalfiles IN ('.$totals.') AND c.date BETWEEN ? AND ?
+               AND EXISTS (SELECT 1 FROM binaries hb WHERE hb.collections_id = c.id AND hb.currentparts = 1
+                           AND (hb.totalparts > 1 OR c.totalfiles > 1))
+               AND (SELECT COUNT(*) FROM binaries mb WHERE mb.collections_id = c.id) = 1
              LIMIT '.$limit;
 
         do {
-            $ids = RawSql::ids($selectSql, [$groupId, $poster, $cutoff, $cutoff]);
+            $ids = RawSql::ids($selectSql, [$groupId, $poster, $cutoff, $cutoff, $first, $last]);
             if ($ids === []) {
                 break;
             }
@@ -487,27 +593,16 @@ final class ObfuscatedUploadAssembler
              WHERE '.self::UNRELEASED_SQL.'
                AND c.groups_id = ? AND c.fromname = ?
                AND c.filecheck IN ('.$this->statusList($this->mergeableStatuses()).')
-               AND c.collection_regexes_id <> '.self::ASSEMBLED_REGEX_ID.'
-               AND b.currentparts = 1';
-    }
-
-    /**
-     * @return list<object>
-     */
-    private function keyArticles(int $groupId, string $poster, int $totalFiles, int $fileNumber, int $totalParts, bool $counterIsPart): array
-    {
-        $sql = 'SELECT '.self::ARTICLE_COLUMNS.$this->candidateArticlesSql().' AND b.totalparts = ?';
-
-        return $counterIsPart
-            ? DB::select($sql.' AND c.totalfiles = ? AND b.filenumber = p.partnumber', [$groupId, $poster, $totalParts, $totalParts])
-            : DB::select($sql.' AND c.totalfiles = ? AND b.filenumber = ?', [$groupId, $poster, $totalParts, $totalFiles, $fileNumber]);
+               AND '.self::CANDIDATE_REGEX_SQL.'
+               AND b.currentparts = 1 AND (b.totalparts > 1 OR c.totalfiles > 1)
+               AND NOT EXISTS (SELECT 1 FROM binaries sibling WHERE sibling.collections_id = c.id AND sibling.id <> b.id)';
     }
 
     /**
      * @param  list<int>  $binaryIds
      * @return list<object>
      */
-    private function articlesByBinaryIds(array $binaryIds): array
+    private function articlesByBinaryIds(array $binaryIds, int $groupId, ?string $poster): array
     {
         $rows = [];
         foreach (array_chunk($binaryIds, $this->config->sqlChunkSize) as $chunk) {
@@ -519,8 +614,8 @@ final class ObfuscatedUploadAssembler
                  WHERE '.self::UNRELEASED_SQL.'
                    AND b.id IN ('.RawSql::placeholders(\count($chunk)).')
                    AND c.filecheck IN ('.$this->statusList($this->mergeableStatuses()).')
-                   AND b.currentparts = 1',
-                $chunk
+                   AND b.currentparts = 1 AND c.groups_id = ?'.($poster === null ? '' : ' AND c.fromname = ?'),
+                [...$chunk, $groupId, ...($poster === null ? [] : [$poster])]
             ));
         }
         if (\count($rows) !== \count($binaryIds)) {
