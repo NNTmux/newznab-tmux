@@ -15,6 +15,7 @@ use App\Services\Categorization\Pipes\MiscSafetyNetPipe;
 use App\Services\Categorization\Pipes\MoviePipe;
 use App\Services\Categorization\Pipes\MusicPipe;
 use App\Services\Categorization\Pipes\PcPipe;
+use App\Services\Categorization\Pipes\PublicationPipe;
 use App\Services\Categorization\Pipes\TvPipe;
 use App\Services\Categorization\Pipes\XxxPipe;
 use App\Services\Categorization\ReleaseContext;
@@ -33,12 +34,13 @@ class XxxCategorizationTest extends TestCase
             new MiscPipe,
             new GroupNamePipe,
             new XxxPipe,
+            new PublicationPipe,
             new TvPipe,
             new MoviePipe,
-            new BookPipe,
-            new MusicPipe,
             new PcPipe,
             new ConsolePipe,
+            new MusicPipe,
+            new BookPipe,
             new MiscSafetyNetPipe,
         ];
     }
@@ -349,6 +351,7 @@ class XxxCategorizationTest extends TestCase
         return [
             'unknown label' => ['ZZZZ.082.1080p'],
             'label word inside a TV title' => ['Pawn.Stars.1201.720p.HDTV.x264-GRP'],
+            'hyphenated label and year' => ['Pawn.STARS-2024.1080p.WEB-DL.x264-GRP'],
             'label word followed by a year' => ['STARS.2024.1080p.WEB-DL.x264-GRP'],
         ];
     }
@@ -390,6 +393,7 @@ class XxxCategorizationTest extends TestCase
             'HD studio match' => ['OF.Brazzers.Performer.Title.1080p'],
             'VR match' => ['OF.SexBabesVR.Creator.VR180.2160p'],
             'video pack' => ['OF.Creator.Pack.mp4'],
+            'counted video pack' => ['OnlyFans.Creator.1920p-183_videos_pack'],
             'full site name' => ['OnlyFans.Creator.Title.1080p'],
             'hyphenated site name' => ['Only-Fans.Creator.Title.1080p'],
             'underscored site name' => ['Only_Fans.Creator.Title.1080p'],
@@ -442,6 +446,66 @@ class XxxCategorizationTest extends TestCase
         $this->assertNotSame(Category::XXX_ONLYFANS, $result->categoryId);
         foreach (['', 'alt.binaries.erotica.erotica'] as $groupName) {
             $this->assertNotSame(Category::XXX_ONLYFANS, $this->runPipeline($releaseName, $groupName)->bestResult->categoryId);
+        }
+    }
+
+    /** @return array<string, array{string, int}> */
+    public static function adultFormats(): array
+    {
+        return [
+            'repack is not a movie source' => ['Deeper.2026.Scene.V2.REPACK.1080p.VERIFIED', Category::XXX_HD],
+            'explicit height overrides bare HD' => ['XXX.Studio.Title.1277x532.HD.532p', Category::XXX_SD],
+            'dated episode' => ['Title.-.S20E5.-.First.Last.-.2025-02-10', Category::XXX_OTHER],
+            'dated music collision' => ['Compilation Vol 4 - First Last - 2024-02-01', Category::XXX_OTHER],
+            'dated sport collision' => ['Tennis Finals - First Last - 2025-01-01', Category::XXX_OTHER],
+            'dated mainstream style pack' => ['Deeper.Jan.Jun.2026.SiteRip.720p.WEB.DL.AAC-26_videos_pack', Category::XXX_PACK],
+            'corroborated adult VR studio' => ['POVROriginals.Model.Title.Oculus.Go.4K', Category::XXX_VR],
+            'corroborated adult movie' => ['Private.Fetish.Academy.2003.VFF.576p.DVD.AC3.2.0.MPEG2', Category::XXX_SD],
+            'resolution fallback' => ['Scene.Name.404p', Category::XXX_SD],
+            'unusual SD' => ['XXX.Scene.544p', Category::XXX_SD],
+            'below 720' => ['XXX.Scene.676p', Category::XXX_SD],
+            'width and height' => ['XXX.Scene.1277x720p', Category::XXX_HD],
+            'HD with frame rate' => ['XXX.Scene.1080p60', Category::XXX_HD],
+            'unusual HD' => ['XXX.Scene.1088p', Category::XXX_HD],
+            'highest quality' => ['XXX.Studio.Performer.Full.Title.960p.1920p.3840p', Category::XXX_UHD],
+            'UHD without VR' => ['XXX.Scene.2880p', Category::XXX_UHD],
+            'invalid height' => ['XXX.Studio.Performer.Full.Title.12345p.9999p.123p', Category::XXX_OTHER],
+            'VR suffix' => ['Studio.Scene.2700p_VR', Category::XXX_VR],
+            'VR studio' => ['BaberoticaVR.2023.07.12.Title.2880p', Category::XXX_VR],
+            'headset' => ['Studio.Scene.GearVR.1440p', Category::XXX_VR],
+            'combined VR token' => ['Studio.Title.XXXVR180.1920p', Category::XXX_VR],
+            'VR precedes pack' => ['Studio.Title.4096p_VR-3_videos_pack', Category::XXX_VR],
+            'counted pack' => ['Studio.Title.1080p-11_videos_pack', Category::XXX_PACK],
+            'dated site pack' => ['Vixen.Jan.Jun.2026.720p.WEB.DL.AAC-36_videos_pack', Category::XXX_PACK],
+            'video magazine' => ['Studio.Video.Magazine.540p-4_videos_pack', Category::XXX_PACK],
+            'creator picture sets' => ['OnlyFans.Creator.PictureSets.1080p', Category::XXX_IMAGESET],
+            'explicit photo set' => ['First.Last.PictureSets.7z.005', Category::XXX_IMAGESET],
+            'JPEG' => ['First.Last.part233.jpg', Category::XXX_IMAGESET],
+            'video with pics in title' => ['XXX.Taking.Pics.1080p', Category::XXX_HD],
+            'video codec after normalization' => ['XXX.Imageset.720p.H.264', Category::XXX_HD],
+            'full DVD' => ['XXX.Title.VIDEO_TS', Category::XXX_DVD],
+            'JAV precedes pack' => ['CAWB-082.1080p-4_videos_pack', Category::XXX_JAV],
+            'OnlyFans precedes VR' => ['OnlyFans.Creator.4096p_VR', Category::XXX_ONLYFANS],
+        ];
+    }
+
+    #[DataProvider('adultFormats')]
+    public function test_adult_formats_as_posted_and_normalized(string $name, int $expected): void
+    {
+        foreach ([$name, (new ObfuscatedSubjectExtractor)->extract($name) ?? $name] as $title) {
+            $this->assertSame($expected, $this->runPipeline($title, 'alt.binaries.erotica.sheep')->bestResult->categoryId, $title);
+        }
+    }
+
+    public function test_adult_group_formats_are_not_independent_adult_evidence(): void
+    {
+        foreach (['First.Last.PictureSets', 'First.Last.003.jpg', 'Scene.1080p-11_videos_pack', 'Scene.2700p_VR',
+            'Title - First Last - 2025-01-01', 'aZKBUJ2sY7vr', 'Galaxy.Quest.1080p', 'Valve.Index.4K',
+            'Quest3.1080p', 'SomeGameVR.1080p', 'SomeGameVR.com.1080p', 'Panorama.2026.07.27.Interview.Title.1080p.WEBRip',
+            'SPFL.2026.07.18.Dundee.United.vs.Arbroath.720p.WEB.h264-GRP', 'FrolicMe.Title.2026.12.03.1080p'] as $name) {
+            $context = new ReleaseContext($name, 0, 'alt.binaries.misc');
+            $this->assertFalse($context->hasAdultMarkers(), $name);
+            $this->assertFalse((new XxxCategorizer)->categorize($context)->isSuccessful(), $name);
         }
     }
 }

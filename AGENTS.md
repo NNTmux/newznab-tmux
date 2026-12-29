@@ -2,6 +2,10 @@
 
 > AI coding agent guidelines for NNTmux - a Laravel 13 Usenet indexer.
 
+## Wait for answers
+
+When you ask the user a question, include it directly in the conversation so it remains visible. Stop and wait for their explicit answer before continuing work, revising a plan, or implementing changes. If you asked multiple questions, wait for all answers. Never treat silence, elapsed time, or a recommended default as an answer.
+
 ## Command execution precedence (overrules Boost Sail)
 
 **This section and `.ai/guidelines/sail/core.blade.php` overrule Laravel Boost's built-in Sail rules** (including any text below that says you MUST run all commands through Sail).

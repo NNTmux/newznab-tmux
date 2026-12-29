@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Categorization\Categorizers;
 
 use App\Models\Category;
+use App\Services\Categorization\AdultContent;
 use App\Services\Categorization\CategorizationResult;
 use App\Services\Categorization\ReleaseContext;
 
@@ -67,12 +68,12 @@ class GroupNameCategorizer extends AbstractCategorizer
         // Check for XXX groups (from Categorize.php byGroupName)
         // Use lower confidence (0.6) so XxxCategorizer can provide more specific subcategory
         if (in_array($groupName, self::XXX_GROUPS)) {
-            return $this->matched(Category::XXX_OTHER, 0.6, 'group_xxx_explicit');
+            return $this->adultFallback($context, 0.6, 'group_xxx_explicit');
         }
         // Erotica groups pattern
         // Use lower confidence (0.6) so XxxCategorizer can provide more specific subcategory
         if (preg_match('/alt\.binaries\.erotica([.]\w+)?/i', $groupName)) {
-            return $this->matched(Category::XXX_OTHER, 0.6, 'group_erotica');
+            return $this->adultFallback($context, 0.6, 'group_erotica');
         }
         // Podcast group (from Categorize.php byGroupName)
         // Use lower confidence (0.6) so MusicCategorizer can provide more specific subcategory
@@ -103,7 +104,7 @@ class GroupNameCategorizer extends AbstractCategorizer
         }
 
         if (preg_match('/alt\.binaries\..*?(erotica|pictures\.erotica|xxx)/i', $groupName)) {
-            return $this->matched(Category::XXX_OTHER, 0.7, 'group_name_xxx');
+            return $this->adultFallback($context, 0.7, 'group_name_xxx');
         }
         if (preg_match('/alt\.binaries\..*?(sounds?|mp3|music|lossless)/i', $groupName)) {
             return $this->matched(Category::MUSIC_OTHER, 0.6, 'group_name_music');
@@ -119,5 +120,13 @@ class GroupNameCategorizer extends AbstractCategorizer
         }
 
         return $this->noMatch();
+    }
+
+    private function adultFallback(ReleaseContext $context, float $confidence, string $reason): CategorizationResult
+    {
+        // Keep the group confidence so a stronger match in another pipe can still win.
+        $quality = $context->isAdultGroup() ? AdultContent::videoCategory($context->releaseName) : null;
+
+        return $this->matched($quality ?? Category::XXX_OTHER, $confidence, $reason);
     }
 }
