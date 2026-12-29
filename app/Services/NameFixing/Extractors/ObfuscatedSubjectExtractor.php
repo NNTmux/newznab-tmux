@@ -51,7 +51,7 @@ final class ObfuscatedSubjectExtractor
         if (preg_match('/"([^"]{3,240})"/', $normalized, $quoted) === 1) {
             $normalized = $quoted[1];
             $looksObfuscated = true;
-        } elseif (preg_match("/'([^']{3,240})'/", $normalized, $quoted) === 1) {
+        } elseif (preg_match("/(?<![\pL\pN])'(.{3,240}?)'(?![\pL\pN])/u", $normalized, $quoted) === 1) {
             $normalized = $quoted[1];
             $looksObfuscated = true;
         }

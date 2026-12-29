@@ -16,6 +16,8 @@ class CategorizationPassable
 
     public CategorizationResult $bestResult;
 
+    public ?CategorizationResult $tiedMovie = null;
+
     public bool $debug;
 
     /**
@@ -75,7 +77,13 @@ class CategorizationPassable
             ];
         }
 
+        if ($categorizerName === 'Movie' && $result->confidence === $this->bestResult->confidence
+            && $this->bestResult->matchedBy === 'tv_resolution' && $result->matchedBy === 'movie_resolution') {
+            $this->tiedMovie = $result;
+        }
+
         if ($result->isSuccessful() && $result->shouldOverride($this->bestResult)) {
+            $this->tiedMovie = null;
             $this->bestResult = $result;
         }
     }

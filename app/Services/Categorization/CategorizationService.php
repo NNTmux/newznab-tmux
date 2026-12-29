@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Categorization;
 
+use App\Enums\VideoResolution;
 use App\Models\Category;
 use App\Services\Categorization\Pipes\AbstractCategorizationPipe;
 use Blacklight\Categorize;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Categorization service using Laravel Pipeline.
@@ -43,6 +45,43 @@ class CategorizationService
         ?string $contentFileName = null,
     ): array {
         return $this->pipeline->categorize($groupId, $releaseName, $poster, $debug, $sourceName, $contentFileName);
+    }
+
+    /** Only explicit contradictions can displace a valid NZB category. */
+    public function determineImportedCategory(?int $supplied, int|string $groupId, string $name, ?string $poster, string $subject): int
+    {
+        if ($supplied !== null && ! SecondaryCategories::eligible($supplied)) {
+            return $supplied;
+        }
+
+        $result = $this->pipeline->evaluate($groupId, $name, $poster, sourceName: $subject);
+        $detected = $result->bestResult->categoryId;
+        if ($supplied === null) {
+            return $detected;
+        }
+
+        $context = $result->context;
+        $resolution = VideoResolution::detect($context->releaseName);
+        $movie = in_array($supplied, SecondaryCategories::MOVIES, true);
+        $chosen = $supplied;
+        if ($movie && $context->hasEpisodeToken() && in_array($detected, Category::TV_GROUP, true)) {
+            $chosen = $detected;
+        } elseif (VideoResolution::fromCategory($supplied) !== null) {
+            $chosen = $resolution?->category($movie) ?? $supplied;
+        }
+
+        if (config('nntmux.categorization.log') && ($supplied !== $detected || $chosen !== $supplied || $resolution === VideoResolution::Ambiguous)) {
+            Log::info('categorization.nzb_category_conflict', [
+                'release_name' => $context->releaseName,
+                'supplied' => $supplied,
+                'detected' => $detected,
+                'chosen' => $chosen,
+                'matched_by' => $result->bestResult->matchedBy,
+                'ambiguous_resolution' => $resolution === VideoResolution::Ambiguous,
+            ]);
+        }
+
+        return $chosen;
     }
 
     /**

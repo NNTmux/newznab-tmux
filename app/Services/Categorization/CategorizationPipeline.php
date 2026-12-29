@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Categorization;
 
+use App\Models\MovieInfo;
 use App\Models\UsenetGroup;
 use App\Services\Categorization\Pipes\AbstractCategorizationPipe;
 use App\Services\Categorization\Pipes\CategorizationPassable;
@@ -85,6 +86,18 @@ class CategorizationPipeline
         ?string $sourceName = null,
         ?string $contentFileName = null,
     ): array {
+        return $this->evaluate($groupId, $releaseName, $poster, $debug, $sourceName, $contentFileName)->toArray();
+    }
+
+    /** Keep the normalized context available for import decisions without enabling debug output. */
+    public function evaluate(
+        int|string $groupId,
+        string $releaseName,
+        ?string $poster = '',
+        bool $debug = false,
+        ?string $sourceName = null,
+        ?string $contentFileName = null,
+    ): CategorizationPassable {
         $split = $this->nzbSplitUnwrapper->parse($releaseName);
         if ($split !== null) {
             $releaseName = $split->title;
@@ -126,9 +139,31 @@ class CategorizationPipeline
             ->through($this->pipes->values()->all())
             ->thenReturn();
 
+        if ($result->tiedMovie !== null && $this->isLocalHdtvMovie($context)) {
+            $result->updateBestResult(new CategorizationResult(
+                $result->tiedMovie->categoryId, 0.95, 'hdtv_local_movie',
+            ), 'LocalMovie');
+        }
+
         $this->logCategorization($result);
 
-        return $result->toArray();
+        return $result;
+    }
+
+    /** HDTV can be the capture source for a film. Only probe exact title/year ties. */
+    private function isLocalHdtvMovie(ReleaseContext $context): bool
+    {
+        $name = $context->releaseName;
+        if (! preg_match('/^(.+?)[ -]+((?:19|20)\d{2})[ -]+\d{3,4}[pi][ -]+HDTV\b/i', $name, $match)
+            || $context->hasEpisodeToken() || $context->hasStandaloneSeasonToken() || $context->hasSportSourceTag()
+            || preg_match('/\b(?:specials?|season|series|episode|ep\d*|docu|documentary|daily|sports?|news|broadcast|highlights)\b|\b\d{4}[ -]\d{2}[ -]\d{2}\b/i', $name)) {
+            return false;
+        }
+
+        $titles = MovieInfo::query()->where('year', $match[2])->where('title', $match[1])
+            ->where('type', 'Movie')->limit(2)->pluck('title');
+
+        return $titles->count() === 1 && mb_strtolower($titles->first()) === mb_strtolower($match[1]);
     }
 
     protected function logCategorization(CategorizationPassable $result): void

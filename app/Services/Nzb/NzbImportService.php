@@ -599,16 +599,13 @@ class NzbImportService
             return NzbImportStatus::Duplicate;
         }
 
-        $categoryId = $nzbDetails['nzbCategoryId'];
-        if (! \is_int($categoryId)) {
-            $determinedCategory = $this->category->determineCategory(
-                $nzbDetails['groups_id'],
-                $cleanName,
-                $escapedFromName,
-                sourceName: (string) $subject,
-            );
-            $categoryId = (int) $determinedCategory['categories_id'];
-        }
+        $categoryId = $this->category->determineImportedCategory(
+            $nzbDetails['nzbCategoryId'],
+            $nzbDetails['groups_id'],
+            $escapedSearchName,
+            $escapedFromName,
+            (string) $subject,
+        );
 
         $relID = Release::insertRelease(
             [

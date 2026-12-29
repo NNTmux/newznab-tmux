@@ -36,7 +36,7 @@ final class ReleaseCategoryMembershipTest extends TestCase
         yield 'web disabled' => [5045, 'Show.S01E01.2160p.WEB-DL.x265', false, [5090]];
         yield 'web only disabled' => [5040, 'Show.S01E01.1080p.WEB-DL', false, []];
         yield 'no 3D or BluRay in TV' => [5040, 'Show.S01E01.3D.1080p.BluRay', true, []];
-        yield 'mixed resolution' => [2050, 'Film.3D.1080p.2160p', true, [2045]];
+        yield 'mixed resolution' => [2050, 'Film.3D.1080p.2160p', true, []];
         yield 'one signal' => [5040, 'Show.S01E01.1080p.x264', true, []];
         yield 'ambiguous tokens' => [2040, 'Film.3Days.1080p.x265test', true, []];
         yield 'SD disc' => [2070, 'Film.480p.DVD9', true, [2030]];

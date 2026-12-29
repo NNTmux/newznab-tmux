@@ -6,10 +6,12 @@ namespace Tests\Feature;
 
 use App\Console\Commands\NntmuxOffsetPopulate;
 use App\Enums\CollectionFileCheckStatus;
+use App\Enums\ConfigurationDomain;
 use App\Enums\NzbImportStatus;
 use App\Events\ReleaseNameFixed;
 use App\Facades\Elasticsearch;
 use App\Facades\Search;
+use App\Models\Category;
 use App\Models\Predb;
 use App\Services\CollectionCleanupService;
 use App\Services\IRCScraper;
@@ -330,6 +332,28 @@ final class PredbMatchingTest extends TestCase
         self::assertSame(NzbImportStatus::Inserted, $result);
         self::assertSame(7, DB::table('releases')->value('predb_id'));
         self::assertSame($cleanerId > 0 ? 'File.Name-GROUP' : 'Canonical.Scene-GROUP', DB::table('releases')->value('searchname'));
+    }
+
+    public function test_import_reconciles_the_supplied_category_after_predb_title_resolution(): void
+    {
+        ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['categorize_web_dl' => true]);
+        $this->createReleaseCategoriesTable();
+        $episode = 'Detective.Conan.S01E1225.1080p.NF.WEB-DL.H.264-VARYG';
+        DB::table('predb')->where('id', 7)->update(['title' => $episode]);
+        $this->app->instance(NzbService::class, $this->createMock(NzbService::class));
+        Search::shouldReceive('matchPredbExact')->once()->with('File.Name-GROUP')->andReturn($this->hit());
+        Search::shouldReceive('updateRelease')->once()->with(1);
+        $service = new NzbImportService;
+        $result = (new ReflectionMethod($service, 'insertNZB'))->invoke($service, [
+            'subject' => 'subject yEnc (1/1)', 'from' => 'poster', 'groupName' => 'alt.binaries.test',
+            'useFName' => 'File.Name-GROUP', 'totalSize' => 1000, 'totalFiles' => 1, 'groups_id' => 1,
+            'postDate' => '2026-10-01 00:00:00', 'nzbCategoryId' => Category::MOVIE_HD,
+        ]);
+
+        self::assertSame(NzbImportStatus::Inserted, $result);
+        $this->assertDatabaseHas('releases', ['id' => 1, 'searchname' => $episode, 'categories_id' => Category::TV_WEBDL, 'predb_id' => 7]);
+        $this->assertDatabaseCount('release_categories', 1);
+        $this->assertDatabaseHas('release_categories', ['releases_id' => 1, 'categories_id' => Category::TV_HD]);
     }
 
     public function test_import_continues_when_backend_fails(): void

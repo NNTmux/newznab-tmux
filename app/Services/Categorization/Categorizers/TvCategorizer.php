@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Categorization\Categorizers;
 
+use App\Enums\VideoResolution;
 use App\Models\Category;
 use App\Services\Categorization\CategorizationResult;
 use App\Services\Categorization\ReleaseContext;
@@ -98,7 +99,8 @@ class TvCategorizer extends AbstractCategorizer
             return $result;
         }
 
-        if (! $this->looksLikeTV($context) && ! $isFromAnimeGroup && ! $isFromTVGroup) {
+        $looksLikeTv = $this->looksLikeTV($context);
+        if (! $looksLikeTv && ! $isFromAnimeGroup && ! $isFromTVGroup) {
             return $this->noMatch();
         }
 
@@ -119,14 +121,28 @@ class TvCategorizer extends AbstractCategorizer
         if ($result = $this->checkDocumentary($name)) {
             return $result;
         }
+        // This mixed group also carries films. A WEB encode has no HDTV capture signal.
+        if (! $looksLikeTv && $groupName === 'alt.binaries.hdtv.x264'
+            && preg_match('/\b(?:19|20)\d{2}[ ._-]+(?:(?:HDR|DV|MULTI)[ ._-]+)*\d{3,4}[pi][ ._-]+WEB[ ._-]+(?:[hx][ ._-]?26[45]|HEVC|AVC)\b/i', $name)
+            && ! preg_match('/\b(?:specials?|season|series|episode|broadcast|highlights)\b/i', $name)) {
+            return $this->noMatch();
+        }
+
         if ($result = $this->checkX265($name)) {
             return $result;
         }
-        if ($result = $this->checkUHD($name)) {
-            return $result;
+        $resolution = VideoResolution::detect($name);
+        if ($resolution === VideoResolution::UHD) {
+            return $this->matched(Category::TV_UHD, 0.9, 'tv_resolution');
         }
         if ($context->catWebDL && ($result = $this->checkWebDL($name))) {
             return $result;
+        }
+        if ($resolution === VideoResolution::Ambiguous) {
+            return $this->matched(Category::TV_OTHER, 0.65, 'ambiguous_resolution');
+        }
+        if ($resolution !== null) {
+            return $this->matched($resolution->category(false), 0.85, 'tv_resolution');
         }
         if ($result = $this->checkHD($name, $context->catWebDL)) {
             return $result;
@@ -211,12 +227,12 @@ class TvCategorizer extends AbstractCategorizer
         $name = $context->releaseName;
 
         // Standalone season token: S01, S02, etc. Quality markers may appear later.
-        if ($context->hasStandaloneSeasonToken()) {
+        if ($context->hasStandaloneSeasonToken() || $context->hasEpisodeToken()) {
             return true;
         }
 
         // Main TV pattern check from Categorize.php - require proper word boundaries for \d+x\d+ pattern
-        if (preg_match('/Daily[\-_\.]Show|Nightly News|^\[[a-zA-Z\.\-]+\].*[\-_].*\d{1,3}[\-_. ](([\[\(])(h264-)?\d{3,4}([pi])([\]\)])\s?(\[AAC\])?|\[[a-fA-F0-9]{8}\]|(8|10)BIT|hi10p)(\[[a-fA-F0-9]{8}\])?|(\d\d-){2}[12]\d{3}|[12]\d{3}(\.\d\d){2}|[._ -]\d+x\d+[._ -]|\.e\d{1,3}\.|s\d{1,4}[._ -]?[ed]\d{1,3}([ex]\d{1,3}|[\-.\w ])|[._ -](\dx\d\d|C4TV|Complete[._ -]Season|DSR|([DHPS])DTV|EP[._ -]?\d{1,3}|S\d{1,3}.+Extras|SUBPACK|Season[._ -]\d{1,2})([._ -]|$)|TVRIP|TV[._ -](19|20)\d\d|Troll(HD|UHD)/i', $name)
+        if (preg_match('/Daily[\-_\.]Show|Nightly News|^\[[a-zA-Z\.\-]+\].*[\-_].*\d{1,3}[\-_. ](([\[\(])(h264-)?\d{3,4}([pi])([\]\)])\s?(\[AAC\])?|\[[a-fA-F0-9]{8}\]|(8|10)BIT|hi10p)(\[[a-fA-F0-9]{8}\])?|(\d\d-){2}[12]\d{3}|[12]\d{3}(\.\d\d){2}|[._ -]\d+x\d+[._ -]|\.e\d{1,3}\.|s\d{1,4}[._ -]?[ed]\d{1,3}([ex]\d{1,3}|[\-.\w ])|[._ -](\dx\d\d|C4TV|Complete[._ -]Season|DSR|([DHPS])DTV|EP[._ -]?\d{1,3}|S\d{1,3}.+Extras|SUBPACK|Season[._ -]\d{1,2})([._ -]|$)|TVRIP|(?<!on[._ -])TV[._ -](19|20)\d\d|Troll(HD|UHD)/i', $name)
             && ! preg_match('/^(Defloration|MetArt|MetArtX|SexArt|TheLifeErotic|VivThomas|CzechVR|VRBangers|WankzVR|BadoinkVR|NaughtyAmerica)(.|\s)?\d{4}[._ -]\d{2}[._ -]\d{2}|[._ -](flac|imageset|mp3|xxx|XXX|porn|adult|sex)[._ -]|[ .]exe$|[._ -](shemale|transsexual|bisexual|siterip|JAV|JavHD)\b/i', $name)) {
             return true;
         }
@@ -226,9 +242,8 @@ class TvCategorizer extends AbstractCategorizer
             return true;
         }
 
-        // Season + Episode pattern: S01E01, S01.E01, S1D1, etc.
-        // Also match when release name starts with S##E##
-        if (preg_match('/^s\d{1,3}[._ -]?e\d{1,3}|[._ -]s\d{1,3}[._ -]?(e|d(isc)?)\d{1,3}([._ -]|$)/i', $name)) {
+        // Disc collections such as S1D1 or S01 Disc2.
+        if (preg_match('/(?:^|[._ -])s\d{1,3}[._ -]?d(isc)?\d{1,3}([._ -]|$)/i', $name)) {
             return true;
         }
         // Episode-only pattern: .E01., .E02., E01.1080p (common in anime)
@@ -299,7 +314,7 @@ class TvCategorizer extends AbstractCategorizer
      */
     protected function checkOtherTV(string $name): ?CategorizationResult
     {
-        if (preg_match('/[._ -]S\d{1,3}.+(EP\d{1,3}|Extras|SUBPACK)[._ -]|News/i', $name)) {
+        if (preg_match('/[._ -]S\d{1,3}.+(Extras|SUBPACK)(?:[._ -]|$)|News/i', $name)) {
             return $this->matched(Category::TV_OTHER, 0.8, 'tv_other_extras');
         }
 
@@ -453,7 +468,7 @@ class TvCategorizer extends AbstractCategorizer
         if (preg_match('/[._ -](French|TRUEFRENCH|VGQ|VFQ|VFF|VFI|VFB|VF2|VOSTFR|SUBFRENCH)/i', $name)) {
             return $this->matched(Category::TV_FOREIGN, 0.85, 'foreign_french');
         }
-        if (preg_match('/[._ -](brazilian|chinese|croatian|danish|deutsch|dutch|estonian|flemish|finnish|german|greek|hebrew|icelandic|italian|ita|latin|mandarin|nordic|norwegian|polish|portuguese|japenese|japanese|russian|serbian|slovenian|spanish|spanisch|swedish|thai|turkish).+(720p|1080p|Divx|DOKU|DUB(BED)?|DLMUX|NOVARIP|RealCo|Sub(bed|s)?|Web[._ -]?Rip|WS|Xvid|x264)[._ -]/i', $name)) {
+        if (preg_match('/[._ -](brazilian|chinese|croatian|danish|deutsch|dutch|estonian|flemish|finnish|german|greek|hebrew|icelandic|italian|ita|latin|mandarin|nordic|norwegian|polish|portuguese|japenese|japanese|russian|serbian|slovenian|spanish|spanisch|swedish|thai|turkish)(?![a-z0-9]).+(720p|1080p|Divx|DOKU|DUB(BED)?|DLMUX|NOVARIP|RealCo|Sub(bed|s)?|Web[._ -]?Rip|WS|Xvid|x264)[._ -]/i', $name)) {
             return $this->matched(Category::TV_FOREIGN, 0.85, 'foreign_lang_quality');
         }
         if (preg_match('/[._ -](720p|1080p|Divx|DOKU|DUB(BED)?|DLMUX|NOVARIP|RealCo|Sub(bed|s)?|WEB(-DL|-?RIP)|WS|Xvid).+(brazilian|chinese|croatian|danish|deutsch|dutch|estonian|flemish|finnish|french|german|greek|hebrew|icelandic|italian|ita|latin|mandarin|nordic|norwegian|polish|portuguese|japenese|japanese|russian|serbian|slovenian|spanish|spanisch|swedish|thai|turkish|NLsubs)[._ -]/i', $name)) {
@@ -494,49 +509,21 @@ class TvCategorizer extends AbstractCategorizer
 
     protected function checkWebDL(string $name): ?CategorizationResult
     {
-        // Match WEB-DL, WEBRIP patterns with season/episode
-        if (preg_match('/(S\d+).*.web[._-]?(dl|rip).*/i', $name)) {
-            return $this->matched(Category::TV_WEBDL, 0.9, 'webdl_season');
+        if (! preg_match(ReleaseContext::WEB_SOURCE, $name)) {
+            return null;
         }
 
-        // Match .WEB. followed by codec (h264, h265, x264, x265, HEVC, AVC)
-        // e.g., "Show.S01E01.1080p.WEB.h265-GROUP" or "Show.S01E01.2160p.WEB.H265-GROUP"
-        if (preg_match('/S\d+[._ -]?E\d+/i', $name) &&
-            preg_match('/[._-]WEB[._-](h\.?26[45]|x\.?26[45]|HEVC|AVC)/i', $name)) {
-            return $this->matched(Category::TV_WEBDL, 0.9, 'webdl_codec');
-        }
-
-        if (preg_match('/web[._ -]dl|web-?rip/i', $name)) {
-            return $this->matched(Category::TV_WEBDL, 0.85, 'webdl');
-        }
-
-        return null;
-    }
-
-    protected function checkUHD(string $name): ?CategorizationResult
-    {
-        // Single episode UHD
-        if (preg_match('/S\d+[._ -]?E\d+/i', $name) && preg_match('/2160p/i', $name)) {
-            return $this->matched(Category::TV_UHD, 0.9, 'uhd_episode');
-        }
-        // Season pack UHD
-        if (preg_match('/[._ -]S\d+[._ -].*2160p/i', $name)) {
-            return $this->matched(Category::TV_UHD, 0.9, 'uhd_season');
-        }
-        // UHD with streaming service markers
-        if (preg_match('/(S\d+).*(2160p).*(Netflix|Amazon|NF|AMZN).*(TrollUHD|NTb|VLAD|DEFLATE|POFUDUK|CMRG)/i', $name)) {
-            return $this->matched(Category::TV_UHD, 0.9, 'uhd_streaming');
-        }
-
-        return null;
+        return preg_match('/(?:^|[._ -])S\d+/i', $name)
+            ? $this->matched(Category::TV_WEBDL, 0.9, 'webdl_season')
+            : $this->matched(Category::TV_WEBDL, 0.85, 'webdl');
     }
 
     protected function checkHD(string $name, bool $catWebDL): ?CategorizationResult
     {
-        if (preg_match('/1080([ip])|720p|bluray/i', $name)) {
+        if (preg_match('/bluray/i', $name)) {
             return $this->matched(Category::TV_HD, 0.85, 'hd_resolution');
         }
-        if (! $catWebDL && preg_match('/web[._ -]dl|web-?rip/i', $name)) {
+        if (! $catWebDL && preg_match(ReleaseContext::WEB_SOURCE, $name)) {
             return $this->matched(Category::TV_HD, 0.8, 'hd_webdl_fallback');
         }
 
@@ -545,7 +532,7 @@ class TvCategorizer extends AbstractCategorizer
 
     protected function checkSD(string $name): ?CategorizationResult
     {
-        if (preg_match('/(360|480|540|576)p|SDTV|Complete[._ -]Season|dvdr(ip)?|dvd5|dvd9|\.pdtv|SD[._ -]TV|TVRip|NTSC|BDRip|hdtv|xvid/i', $name)) {
+        if (preg_match('/SDTV|Complete[._ -]Season|dvdr(ip)?|dvd5|dvd9|\.pdtv|SD[._ -]TV|TVRip|NTSC|BDRip|hdtv|xvid/i', $name)) {
             return $this->matched(Category::TV_SD, 0.8, 'sd_format');
         }
         if (preg_match('/(([HP])D[._ -]?TV|DSR|WebRip)[._ -]x264/i', $name)) {
@@ -571,7 +558,7 @@ class TvCategorizer extends AbstractCategorizer
         $name = $context->releaseName;
 
         // Season + episode pattern (including releases that start with S##E##)
-        if (preg_match('/^s\d{1,3}[._ -]?e\d{1,3}|[._ -]s\d{1,3}[._ -]?(e|d(isc)?)\d{1,3}([._ -]|$)/i', $name)) {
+        if ($context->hasEpisodeToken() || preg_match('/(?:^|[._ -])s\d{1,3}[._ -]?d(isc)?\d{1,3}([._ -]|$)/i', $name)) {
             return $this->matched(Category::TV_OTHER, 0.8, 'tv_other');
         }
         // Standalone season pack pattern (S01, S02, etc.)
@@ -610,7 +597,7 @@ class TvCategorizer extends AbstractCategorizer
             return null;
         }
 
-        if (preg_match('/\bS\d{1,3}[._ -]?E\d{1,3}\b/i', $name)) {
+        if ($context->hasEpisodeToken()) {
             return null;
         }
 

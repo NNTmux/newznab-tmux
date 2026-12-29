@@ -11,6 +11,8 @@ use App\Services\NameFixing\Data\NzbSplitSubject;
  */
 class ReleaseContext
 {
+    public const string WEB_SOURCE = '/(?<![a-z0-9])WEB[._ -]?(?:DL|RIP)(?![a-z0-9])/i';
+
     private const string STANDALONE_SEASON_TOKEN_REGEX = '/(?:^|[._ -])S\d{1,3}(?=$|[._ -])/i';
 
     private const string ADULT_GROUP_REGEX = '/^alt\.binaries\.(?:(?:multimedia\.)?erotica(?!.*anime)|.*xxx)/i';
@@ -104,6 +106,12 @@ class ReleaseContext
     public function isAdultGroup(): bool
     {
         return preg_match(self::ADULT_GROUP_REGEX, $this->groupName) === 1;
+    }
+
+    /** Explicit episode numbers are stronger evidence than a group or an imported movie label. */
+    public function hasEpisodeToken(): bool
+    {
+        return $this->matchesPattern('/(?<![a-z0-9])(?:S\d{1,3}[._ -]?EP?[._ -]?\d{1,4}(?:[EX]\d{1,4})*|\d{1,2}x\d{2,3})(?![a-z0-9])/i');
     }
 
     public function hasOnlyFansMarker(): bool

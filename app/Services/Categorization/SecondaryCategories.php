@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Categorization;
 
+use App\Enums\VideoResolution;
 use App\Models\Category;
 use App\Models\Release;
 use App\Services\Configuration\ConfigurationProvider;
@@ -44,20 +45,16 @@ final class SecondaryCategories
 
         $movie = in_array($primary, self::MOVIES, true);
         $name = (new ObfuscatedSubjectExtractor)->extract($name) ?? $name;
-        $sd = $movie ? Category::MOVIE_SD : Category::TV_SD;
-        $hd = $movie ? Category::MOVIE_HD : Category::TV_HD;
-        $uhd = $movie ? Category::MOVIE_UHD : Category::TV_UHD;
         $web = $movie ? Category::MOVIE_WEBDL : Category::TV_WEBDL;
-        $resolution = match (true) {
-            (bool) preg_match('/\b(?:2160p|4k|uhd|ultra[ -]?hd)\b/i', $name) => $uhd,
-            (bool) preg_match('/\b(?:1080[pi]|720p)\b/i', $name) => $hd,
-            (bool) preg_match('/\b(?:360|480|540|576)p\b/i', $name) => $sd,
-            default => null,
-        };
+        $output = VideoResolution::detect($name);
+        $resolution = $output?->category($movie);
+        if ($output === null && preg_match('/\b(?:4k|uhd|ultra[ -]?hd)\b/i', $name)) {
+            $resolution = VideoResolution::UHD->category($movie);
+        }
         $source = match (true) {
             $movie && preg_match('/\b(?:blu[ -]?ray|bd[ -]?(?:25|50))\b/i', $name) => Category::MOVIE_BLURAY,
             $movie && preg_match('/\bdvd(?:[ -]?[59]|-?r|rip)?\b/i', $name) => Category::MOVIE_DVD,
-            ($webDl || $primary === $web) && preg_match('/\bweb[ -]?(?:dl|rip)\b/i', $name) => $web,
+            ($webDl || $primary === $web) && preg_match(ReleaseContext::WEB_SOURCE, $name) => $web,
             default => null,
         };
 
@@ -72,8 +69,8 @@ final class SecondaryCategories
             return [];
         }
         $skip = [$primary];
-        if (in_array($primary, [$sd, $hd, $uhd], true)) {
-            $skip = [$sd, $hd, $uhd];
+        if (VideoResolution::fromCategory($primary) !== null) {
+            $skip[] = $resolution;
         } elseif (in_array($primary, [Category::MOVIE_BLURAY, Category::MOVIE_DVD, $web], true)) {
             $skip = [Category::MOVIE_BLURAY, Category::MOVIE_DVD, $web];
         }

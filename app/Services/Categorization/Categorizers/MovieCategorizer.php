@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Categorization\Categorizers;
 
+use App\Enums\VideoResolution;
 use App\Models\Category;
 use App\Services\Categorization\CategorizationResult;
 use App\Services\Categorization\ReleaseContext;
@@ -83,14 +84,12 @@ class MovieCategorizer extends AbstractCategorizer
             return true;
         }
 
-        // A standalone Sxx token identifies a full TV season even when year or
-        // edition markers appear before the source and quality markers.
-        if ($context->hasStandaloneSeasonToken()) {
+        if ($context->hasStandaloneSeasonToken() || $context->hasEpisodeToken()) {
             return true;
         }
 
-        // Skip if it looks like a TV episode (S01E01) or season pack (S01.1080p)
-        if (preg_match('/[._ -]S\d{1,3}[._ -]?(E\d|D\d|Complete|Full|1080|720|480|2160|WEB|HDTV|BluRay|NF|AMZN)/i', $context->releaseName)) {
+        // Compact season packs and disc numbers (S01Complete, S01D1).
+        if (preg_match('/[._ -]S\d{1,3}(?:D\d|Complete|Full|1080|720|480|2160|WEB|HDTV|BluRay|NF|AMZN)/i', $context->releaseName)) {
             return true;
         }
 
@@ -105,7 +104,7 @@ class MovieCategorizer extends AbstractCategorizer
         }
 
         // Skip TV-like patterns from Categorize.php
-        if (preg_match('/s\d{1,3}[._ -]?[ed]\d{1,3}|auto(cad|desk)|divx[._ -]plus|[._ -]exe$|[._ -](jav|XXX)[._ -]|SWE6RUS|\wXXX(1080p|720p|DVD)|Xilisoft|\-BABA$|\.S[0-9]\d{1,3}\.|GP-MP3|SUPDUB|Formule\.?1\.\d{4}\.GP\d{2}\.[\w.]+\.DUTCH|Kwalificatie|Vrije\.Training(\.\d)?/i', $context->releaseName)) {
+        if (preg_match('/s\d{1,3}[._ -]?d\d{1,3}|auto(cad|desk)|divx[._ -]plus|[._ -]exe$|[._ -](jav|XXX)[._ -]|SWE6RUS|\wXXX(1080p|720p|DVD)|Xilisoft|\-BABA$|\.S[0-9]\d{1,3}\.|GP-MP3|SUPDUB|Formule\.?1\.\d{4}\.GP\d{2}\.[\w.]+\.DUTCH|Kwalificatie|Vrije\.Training(\.\d)?/i', $context->releaseName)) {
             return true;
         }
 
@@ -126,8 +125,9 @@ class MovieCategorizer extends AbstractCategorizer
         // Check if from movie group
         $isFromMovieGroup = $this->isMovieGroup($groupName);
 
-        // Check if it looks like movie content
-        if (! $this->looksLikeMovie($name) && ! $isFromMovieGroup) {
+        $resolution = VideoResolution::detect($name);
+        $hasYearAndResolution = $resolution !== null && preg_match('/(?<![a-z0-9])(?:19|20)\d{2}(?![a-z0-9])/i', $name);
+        if (! $hasYearAndResolution && ! $this->looksLikeMovie($name) && ! $isFromMovieGroup) {
             return $this->noMatch();
         }
 
@@ -140,7 +140,10 @@ class MovieCategorizer extends AbstractCategorizer
             return $result;
         }
 
-        if ($result = $this->checkUHD($name)) {
+        if ($resolution === VideoResolution::UHD) {
+            return $this->matched(Category::MOVIE_UHD, 0.9, 'movie_resolution');
+        }
+        if ($resolution === null && ($result = $this->checkUHD($name))) {
             return $result;
         }
 
@@ -160,6 +163,12 @@ class MovieCategorizer extends AbstractCategorizer
             return $result;
         }
 
+        if ($resolution === VideoResolution::Ambiguous) {
+            return $this->matched(Category::MOVIE_OTHER, 0.65, 'ambiguous_resolution');
+        }
+        if ($resolution !== null) {
+            return $this->matched($resolution->category(true), 0.85, 'movie_resolution');
+        }
         if ($result = $this->checkHD($name, $context->catWebDL)) {
             return $result;
         }
@@ -185,16 +194,6 @@ class MovieCategorizer extends AbstractCategorizer
      */
     protected function categorizeByResolution(string $name): CategorizationResult
     {
-        // Check for UHD/4K
-        if (preg_match('/\b(2160p|4k|UHD)\b/i', $name)) {
-            return $this->matched(Category::MOVIE_UHD, 0.65, 'fallback_uhd');
-        }
-
-        // Check for HD
-        if (preg_match('/\b(1080p|720p)\b/i', $name)) {
-            return $this->matched(Category::MOVIE_HD, 0.65, 'fallback_hd');
-        }
-
         // Check for BluRay
         if (preg_match('/\b(BluRay|Blu-Ray|BD)\b/i', $name)) {
             return $this->matched(Category::MOVIE_BLURAY, 0.65, 'fallback_bluray');
@@ -206,7 +205,7 @@ class MovieCategorizer extends AbstractCategorizer
         }
 
         // Check for SD formats
-        if (preg_match('/\b(480p|576p|XviD|DivX)\b/i', $name)) {
+        if (preg_match('/\b(XviD|DivX)\b/i', $name)) {
             return $this->matched(Category::MOVIE_SD, 0.65, 'fallback_sd');
         }
 
@@ -263,14 +262,8 @@ class MovieCategorizer extends AbstractCategorizer
 
     protected function checkUHD(string $name): ?CategorizationResult
     {
-        // Skip TV shows
-        if (preg_match('/(S\d+).*(2160p).*(Netflix|Amazon|NF|AMZN).*(TrollUHD|NTb|VLAD|DEFLATE|CMRG)/i', $name)) {
-            return null;
-        }
-
         // Check for UHD indicators
-        if (stripos($name, '2160p') !== false ||
-            preg_match('/\b(UHD|Ultra[._ -]HD|4K)\b/i', $name) ||
+        if (preg_match('/\b(UHD|Ultra[._ -]HD|4K)\b/i', $name) ||
             (preg_match('/\b(HDR|HDR10|HDR10\+|Dolby[._ -]?Vision)\b/i', $name) &&
              preg_match('/\b(HEVC|H\.?265|x265)\b/i', $name)) ||
             (stripos($name, 'UHD') !== false &&
@@ -316,7 +309,7 @@ class MovieCategorizer extends AbstractCategorizer
 
     protected function checkWebDL(string $name): ?CategorizationResult
     {
-        if (preg_match('/web[._ -]dl|web-?rip/i', $name)) {
+        if (preg_match(ReleaseContext::WEB_SOURCE, $name)) {
             return $this->matched(Category::MOVIE_WEBDL, 0.85, 'webdl');
         }
 
@@ -325,11 +318,11 @@ class MovieCategorizer extends AbstractCategorizer
 
     protected function checkHD(string $name, bool $catWebDL): ?CategorizationResult
     {
-        if (preg_match('/720p|1080p|AVC|VC1|VC-1|web-dl|wmvhd|x264|XvidHD|bdrip/i', $name)) {
+        if (preg_match('/AVC|VC1|VC-1|web-dl|wmvhd|x264|XvidHD|bdrip/i', $name)) {
             return $this->matched(Category::MOVIE_HD, 0.85, 'hd');
         }
 
-        if (! $catWebDL && preg_match('/web[._ -]dl|web-?rip/i', $name)) {
+        if (! $catWebDL && preg_match(ReleaseContext::WEB_SOURCE, $name)) {
             return $this->matched(Category::MOVIE_HD, 0.8, 'hd_webdl_fallback');
         }
 
