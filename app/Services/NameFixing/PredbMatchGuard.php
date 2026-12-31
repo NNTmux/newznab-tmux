@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\NameFixing;
 
+use App\Services\Categorization\ConsolePlatform;
 use App\Services\Categorization\ReleaseContent;
 use App\Services\NameFixing\Patterns\GamePatterns;
 use Illuminate\Container\Container;
@@ -56,6 +57,9 @@ class PredbMatchGuard
     /** A stripped basename cannot tell a track, manual or film from an identically named game. */
     public static function permitsGameTitle(string $title, string $file, string $subject, bool $exactTitle): bool
     {
+        if (ConsolePlatform::detect($title) !== null) {
+            return ! ReleaseContent::isMediaOrDocument($file) && ! ConsolePlatform::conflictingSubject($subject);
+        }
         if (! GamePatterns::isPcGame($title)) {
             return true;
         }

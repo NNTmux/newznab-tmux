@@ -187,6 +187,22 @@ final class RssFeedQueryTest extends TestCase
     }
 
     #[Test]
+    public function console_parent_and_individual_feeds_respect_new_platform_exclusions(): void
+    {
+        DB::table('root_categories')->insert(['id' => Category::GAME_ROOT, 'title' => 'Console']);
+        foreach ([1150 => 'Nintendo Switch', 1160 => 'Xbox Series X/S', 1190 => 'PS5'] as $id => $title) {
+            DB::table('categories')->insert(['id' => $id, 'title' => $title, 'root_categories_id' => Category::GAME_ROOT]);
+            $this->release($title, ['categories_id' => $id]);
+        }
+        $this->release('movie');
+        Search::shouldReceive('isAvailable')->andReturn(false);
+        $rss = app(RSS::class);
+        $this->assertEqualsCanonicalizing(['Nintendo Switch', 'Xbox Series X/S'],
+            $rss->getRss([1000], -1, -1, self::USER_ID, excludedCats: [1190])->pluck('searchname')->all());
+        $this->assertSame(['PS5'], $rss->getRss([1190], -1, -1, self::USER_ID)->pluck('searchname')->all());
+    }
+
+    #[Test]
     public function feed_hides_excluded_categories_even_after_another_user_loaded_the_same_feed(): void
     {
         $this->release('hd-movie', ['categories_id' => Category::MOVIE_HD]);

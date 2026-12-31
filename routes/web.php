@@ -161,7 +161,7 @@ Route::middleware(['auth', 'isVerified'])->group(function () {
         Route::match(['GET', 'POST'], 'tags', [BrowseController::class, 'tags'])->name('tags');
         Route::match(['GET', 'POST'], 'group', [BrowseController::class, 'group'])->name('group');
         Route::match(['GET', 'POST'], 'All', [BrowseController::class, 'index'])->name('All');
-        Route::match(['GET', 'POST'], '{parentCategory}/{id?}', [BrowseController::class, 'show'])->middleware('clearance')->name('browse');
+        Route::match(['GET', 'POST'], '{parentCategory}/{id?}', [BrowseController::class, 'show'])->where('id', 'Xbox Series X/S|[^/]+')->middleware('clearance')->name('browse');
     });
 
     Route::prefix('cart')->group(function () {
@@ -196,7 +196,7 @@ Route::middleware(['auth', 'isVerified'])->group(function () {
         Route::match(['GET', 'POST'], 'movietrailers', [MovieController::class, 'showTrailer'])->name('movietrailers');
         Route::post('movies/update-layout', [MovieController::class, 'updateLayout'])->name('movies.update-layout');
         Route::match(['GET', 'POST'], 'Audio/{id?}', [MusicController::class, 'show'])->name('Audio');
-        Route::match(['GET', 'POST'], 'Console/{id?}', [ConsoleController::class, 'show'])->name('Console');
+        Route::match(['GET', 'POST'], 'Console/{id?}', [ConsoleController::class, 'show'])->where('id', 'Xbox Series X/S|[^/]+')->name('Console');
         Route::match(['GET', 'POST'], 'XXX/{id?}', [AdultController::class, 'show'])->name('XXX');
         Route::match(['GET', 'POST'], 'Books/{id?}', [BooksController::class, 'index'])->name('Books');
         // TV-related routes

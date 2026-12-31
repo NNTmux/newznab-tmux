@@ -79,7 +79,13 @@ class Category extends Model
 
     public const int GAME_XBOXONE = 1140;
 
+    public const int GAME_SWITCH = 1150;
+
+    public const int GAME_XBOX_SERIES = 1160;
+
     public const int GAME_PS4 = 1180;
+
+    public const int GAME_PS5 = 1190;
 
     public const int MOVIE_FOREIGN = 2010;
 
@@ -320,7 +326,7 @@ class Category extends Model
     public static function getCategorySearch(array $cat = [], ?string $searchType = null, mixed $builder = false): string|array|null
     {
         // Generate a cache key based on the input parameters
-        $cacheKey = 'cat_search_v2_'.md5(serialize($cat).(string) ($searchType ?? '').($builder ? '1' : '0'));
+        $cacheKey = 'cat_search_v3_'.md5(serialize($cat).(string) ($searchType ?? '').($builder ? '1' : '0'));
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
             return $cached;

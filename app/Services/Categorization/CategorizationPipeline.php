@@ -97,6 +97,7 @@ class CategorizationPipeline
         bool $debug = false,
         ?string $sourceName = null,
         ?string $contentFileName = null,
+        ?string $groupName = null,
     ): CategorizationPassable {
         $split = $this->nzbSplitUnwrapper->parse($releaseName);
         if ($split !== null) {
@@ -112,12 +113,17 @@ class CategorizationPipeline
                 ?? $contentExtension;
         }
 
+        // A quoted volume can be just an archive stem. Keep the explicit scene title before it.
+        if (preg_match('~^(.+[._ -](?:PS[345]|NSW|XBSX|XSX|XSS|XBOX360|WIIU?|PSP|NDS)(?:-[a-z0-9]+)?)\s+(?:/\s+.+|-\s*)\[\d+/\d+\]\s*-\s*"[^"]+\.(?:r\d+|rar|par2)"~i', $releaseName, $scene)) {
+            $releaseName = $scene[1];
+        }
+
         // Normalizing dots to spaces would erase the explicit OF. site prefix.
         if (! (new ReleaseContext($releaseName, $groupId))->hasOnlyFansMarker()) {
             $releaseName = $this->obfuscatedSubjectExtractor->extract($releaseName) ?? $releaseName;
         }
 
-        $groupName = UsenetGroup::whereId($groupId)->value('name') ?? '';
+        $groupName ??= UsenetGroup::whereId($groupId)->value('name') ?? '';
 
         $context = new ReleaseContext(
             releaseName: $releaseName,

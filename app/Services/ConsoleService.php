@@ -11,6 +11,7 @@ use App\Models\Category;
 use App\Models\ConsoleInfo;
 use App\Models\Genre;
 use App\Models\Release;
+use App\Services\Categorization\ConsolePlatform;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\IGDB\Exceptions\IgdbHttpException;
 use App\Services\Releases\ReleaseQueryConditions;
@@ -477,6 +478,19 @@ class ConsoleService
      */
     public function parseTitle(string $releaseName): array|false
     {
+        $match = ConsolePlatform::detect($releaseName);
+        if ($match !== null && isset(ConsolePlatform::MODERN[$match->category])) {
+            if ($match->title === '') {
+                return false;
+            }
+            $result = ['title' => $match->title, 'platform' => ConsolePlatform::MODERN[$match->category], 'release' => $releaseName];
+            if (preg_match('/\bDLC\b/i', str_replace('_', ' ', $releaseName))) {
+                $result['dlc'] = '1';
+            }
+
+            return $result;
+        }
+
         $releaseName = preg_replace('/\sMulti\d?\s/i', '', $releaseName);
         $result = [];
 
@@ -550,6 +564,9 @@ class ConsoleService
             'PS2' => 'PlayStation2',
             'PS3' => 'PlayStation 3',
             'PS4' => 'PlayStation 4',
+            'PS5' => 'PlayStation 5',
+            'NSW', 'SWITCH' => 'Nintendo Switch',
+            'XBSX', 'XSX', 'XSS' => 'Xbox Series X/S',
             'PSP' => 'Sony PSP',
             'PSVITA' => 'PlayStation Vita',
             'PSX', 'PSX2PSP' => 'PlayStation',

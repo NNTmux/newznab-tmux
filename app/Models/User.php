@@ -2073,7 +2073,8 @@ final class User extends Authenticatable implements CanResetPasswordContract, Ha
 
     public static function categoryExclusionCacheKey(int $userId): string
     {
-        return 'user_category_exclusions_'.$userId;
+        // Earlier cached permission lists omit the new children of the Console root.
+        return 'user_category_exclusions_v2_'.$userId;
     }
 
     /**

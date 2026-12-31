@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\NameFixing\Patterns;
 
+use App\Services\Categorization\ConsolePlatform;
 use App\Services\Categorization\ReleaseContent;
 
 /**
@@ -61,7 +62,8 @@ final class GamePatterns
 
     public static function isConsole(string $name): bool
     {
-        return (bool) preg_match('/\b(?:PS[2345P]|PlayStation|PSV(?:ita)?|Xbox\s?(?:Series|One|360|SX|SS)?|XSX|XSS|XBSX|NSW|Switch|WiiU?|3DS|NDS|GameCube|NGC|CUSA\d{5}|PPSA\d{4,6}|XCI|NSP|PKG)\b/i', str_replace('_', ' ', $name));
+        return (bool) preg_match('/\b(?:PS[2345P]|PlayStation|PSV(?:ita)?|Xbox\s?(?:Series|One|360|SX|SS)?|XBSX|WiiU?|3DS|NDS|GameCube|NGC|CUSA\d{5}|PPSA\d{4,6}|XCI|NSP|PKG)\b/i', str_replace('_', ' ', $name))
+            || ConsolePlatform::detect($name) !== null;
     }
 
     public static function isPcGame(string $name): bool

@@ -277,7 +277,7 @@ class FileNameExtractor
 
         // Nintendo Switch
         if (preg_match('/^(.+?)\[[\w]+\]\.(?:nsp|xci|nsz)$/i', $filename, $result)) {
-            return NameFixResult::fromMatch(trim($result[1]).' Switch', 'Nintendo Switch', 'File');
+            return NameFixResult::fromMatch(trim($result[1]).' Nintendo Switch', 'Nintendo Switch', 'File');
         }
 
         // PlayStation/Xbox game releases

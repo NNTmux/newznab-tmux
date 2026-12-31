@@ -109,9 +109,6 @@ class GroupNameCategorizer extends AbstractCategorizer
         if (preg_match('/alt\.binaries\..*?(sounds?|mp3|music|lossless)/i', $groupName)) {
             return $this->matched(Category::MUSIC_OTHER, 0.6, 'group_name_music');
         }
-        if (preg_match('/alt\.binaries\..*?(games?|console|psx|nintendo)/i', $groupName)) {
-            return $this->matched(Category::GAME_OTHER, 0.6, 'group_name_game');
-        }
         if (preg_match('/alt\.binaries\..*?(warez|0day|apps?|software)/i', $groupName)) {
             return $this->matched(Category::PC_0DAY, 0.6, 'group_name_pc');
         }

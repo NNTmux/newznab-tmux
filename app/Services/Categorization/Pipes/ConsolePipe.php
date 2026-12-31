@@ -13,7 +13,7 @@ use App\Services\Categorization\ReleaseContext;
  */
 class ConsolePipe extends AbstractCategorizationPipe
 {
-    protected int $priority = 35;
+    protected int $priority = 17;
 
     private ConsoleCategorizer $categorizer;
 

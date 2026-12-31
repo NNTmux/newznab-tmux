@@ -12,7 +12,9 @@ use App\Models\UsenetGroup;
 use App\Services\AdditionalProcessing\ReleaseSearchSyncCoordinator;
 use App\Services\AdditionalProcessing\State\PersistenceMetricsCollector;
 use App\Services\Categorization\CategorizationService;
+use App\Services\Categorization\ConsoleReview;
 use App\Services\Categorization\SecondaryCategories;
+use App\Services\ConsoleService;
 use App\Services\NameFixing\Data\ReleaseIdentity;
 use App\Services\NameFixing\Patterns\GamePatterns;
 use App\Services\ReleaseCleaningService;
@@ -573,6 +575,41 @@ class ReleaseUpdateService
         }
 
         return $this->lastResult = $result;
+    }
+
+    public function applyConsoleReview(object $release, ConsoleReview $review): RenameApplyResult
+    {
+        if ($review->status !== 'repair' || $review->category === null) {
+            return RenameApplyResult::Unchanged;
+        }
+        $identity = ReleaseIdentity::fromRelease($release);
+        $columns = ['categories_id' => $review->category, 'iscategorized' => 1];
+        if (ConsoleReview::isConsole($review->category) && (int) $release->consoleinfo_id === ConsoleService::CONS_NTFND) {
+            $columns['consoleinfo_id'] = null;
+        }
+
+        [$result] = $this->guardedWrite($identity->id, $identity, $columns, function (object $stored) use ($release): ?RenameApplyResult {
+            if ($stored->additional_pp_claim_token !== null || $stored->nzb_creation_claim_token !== null) {
+                return RenameApplyResult::StaleIdentity;
+            }
+            foreach (['categories_id', 'groups_id', 'isrenamed', 'predb_id', ...ConsoleReview::METADATA] as $column) {
+                if ($stored->$column !== $release->$column) {
+                    return RenameApplyResult::StaleIdentity;
+                }
+            }
+
+            return (int) $stored->predb_id > 0
+                ? $this->lockedPredbProblem($stored, (int) $stored->predb_id, $release->predb_title)
+                : null;
+        });
+        if ($result->written()) {
+            DB::afterCommit(function () use ($identity): void {
+                ReleaseBrowseService::bumpCacheVersion(60);
+                $this->searchSyncCoordinator->request($identity->id);
+            });
+        }
+
+        return $result;
     }
 
     /** Only an evidence-backed correction may detach a stale game link. */

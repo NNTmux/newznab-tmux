@@ -82,10 +82,18 @@ class GlobalDataComposer
             $this->checkpointLastVisit($userdata, $userId);
             $userdata->categoryexclusions = User::getCachedCategoryExclusionById($userId);
 
-            // Cached menu categories per user (depends on their exclusions)
-            $parentcatlist = $this->rememberWithCacheFallback('menu_user_'.$userId, self::CACHE_TTL, function () use ($userdata) {
-                return Category::getForMenu($userdata->categoryexclusions);
-            });
+            // A single catalog can be invalidated when categories are installed.
+            // Never cache one viewer's filtered menu for another viewer.
+            $catalog = $this->rememberWithCacheFallback('header_category_catalog', self::CACHE_TTL, static fn (): array => Category::getForMenu());
+            $excluded = array_flip($userdata->categoryexclusions);
+            $parentcatlist = [];
+            foreach ($catalog as $parent) {
+                $parent['categories'] = array_values(array_filter($parent['categories'],
+                    static fn (array $child): bool => ! isset($excluded[$child['id']])));
+                if ($parent['categories'] !== []) {
+                    $parentcatlist[] = $parent;
+                }
+            }
 
             $viewData = array_merge($viewData, [
                 'userdata' => $userdata,

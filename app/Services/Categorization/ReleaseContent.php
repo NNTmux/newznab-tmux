@@ -43,7 +43,7 @@ final class ReleaseContent
     /** A platform in a publication title describes its subject, not its payload. */
     public static function publication(string $title, string $group = '', bool $document = false): ?int
     {
-        if (! preg_match('/issue|vol|guide|manual|strategies|playbook|secrets|pc[ ._-]*game|xbox[ ._-]+world|windows[ ._-]+user/i', $title)) {
+        if (! preg_match('/retromags|issue|vol|guide|manual|strategies|playbook|secrets|pc[ ._-]*game|xbox[ ._-]+world|windows[ ._-]+user/i', $title)) {
             return null;
         }
         $name = str_replace(['.', '_'], ' ', $title);
@@ -52,6 +52,12 @@ final class ReleaseContent
         }
 
         $retromags = preg_match('/\bretromags\b/i', $name);
+        if ($retromags && preg_match('/\bmagazine\b/i', $name)) {
+            return Category::BOOKS_MAGAZINES;
+        }
+        if ($retromags && preg_match('/\b(?:guide|manual|strategies)\b/i', $name)) {
+            return Category::BOOKS_EBOOK;
+        }
         $book = $document || $retromags || preg_match('/e-?books?/i', $group)
             || preg_match('/\b(?:PDF|CBZ|CBR|EPUB|magazine)\b/i', $name);
         $periodical = preg_match('/\b(?:PC\s*Game(?:r|s)|Xbox World|Windows User)\b/i', $name);

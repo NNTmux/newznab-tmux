@@ -2100,7 +2100,7 @@ class ApiRequestMatrixTest extends TestCase
     {
         $this->freezeTime();
         $this->withToken($this->apiToken());
-        Cache::put('user_category_exclusions_1', [], 300);
+        Cache::put(User::categoryExclusionCacheKey(1), [], 300);
         Search::shouldReceive('getCurrentDriver')->andReturn('manticore');
         Search::shouldReceive('isAvailable')->andReturn($indexed);
         $pdo = DB::connection()->getPdo();

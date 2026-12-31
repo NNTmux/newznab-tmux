@@ -26,7 +26,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use PragmaRX\Google2FALaravel\Facade as Google2FA;
@@ -205,8 +204,6 @@ class ProfileController extends BasePageController
                     // Ensure all values are integers
                     $excludedCategories = array_map('intval', array_filter($excludedCategories, 'is_numeric'));
                     $this->userdata->syncExcludedCategories($excludedCategories);
-
-                    Cache::forget('user_category_exclusions_'.$userid);
 
                     PermissionSyncHelper::syncUserPermissions($this->userdata, $request);
 
