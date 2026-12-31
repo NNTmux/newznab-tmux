@@ -15,6 +15,8 @@ class ReleaseContext
 
     private const string STANDALONE_SEASON_TOKEN_REGEX = '/(?:^|[._ -])S\d{1,3}(?:tmS\d{1,3})?(?=$|[._ -])/i';
 
+    private const string ANIME_GROUPS = 'URANiME|ANiHLS|HaiKU|ANiURL|SkyAnime|(?:Erai|New)-raws|LostYears|Vodes|SubsPlease|Judas|Ember|YuiSubs|ASW|Tsundere-Raws|Anime-Raws|2jzgte|shiteater|Kekkan|SSA|MoyaiSubs|QCE|Nyanpasu|UCCUSS|NS|DKB|MTBB|NanDesuKa|smol|Cleo|ToshY|Kawaiika-Raws|Beatrice-Raws|Reaktor|FLE|Commie|HorribleSubs|Doki|FFF|UTW|Coalgirls|CoalGuys|Mezashite|Vivid|Kaylith|Underwater|gg|Chihiro|Hatsuyuki|Mazui|WhyNot|Migoto|Doutei|GJM|Asenshi|Inka-Subs|Akatsuki';
+
     private const string ADULT_GROUP_REGEX = '/^alt\.binaries\.(?:(?:multimedia\.)?erotica(?!.*anime)|.*xxx)/i';
 
     private const string BOOK_SIGNAL_REGEX = '/\b(?:MAGAZINE|e-?Books?|EPUB|MOBI|AZW3?|PDF|Comics?|CB[RZ]|Audiobooks?)\b/i';
@@ -37,6 +39,7 @@ class ReleaseContext
         public readonly ?string $sourceTag = null,
         public readonly ?string $contentExtension = null,
         public readonly string $sourceName = '',
+        public readonly bool $animeGroupPrefix = false,
     ) {}
 
     public function hasSportSourceTag(): bool
@@ -112,6 +115,38 @@ class ReleaseContext
     public function hasEpisodeToken(): bool
     {
         return $this->matchesPattern('/(?<![a-z0-9])(?:S\d{1,3}[._ -]?EP?[._ -]?\d{1,4}(?:[EX]\d{1,4})*|\d{1,2}x\d{2,3})(?![a-z0-9])/i');
+    }
+
+    public static function startsWithAnimeGroup(string $name): bool
+    {
+        return preg_match('/^\s*\[(?:'.self::ANIME_GROUPS.')\]/i', $name) === 1;
+    }
+
+    public function hasAnimeGroupTag(): bool
+    {
+        return $this->matchesPattern('/(?:^|[.\-_ \[])(?:'.self::ANIME_GROUPS.')(?:[.\-_ \]]|$)/i');
+    }
+
+    /** A bare number can be a sequel. Require a fansub prefix or the complete tag sequence. */
+    public function hasAnimeEpisode(): bool
+    {
+        if ($this->animeGroupPrefix && $this->hasEpisodeToken()) {
+            return true;
+        }
+
+        if (! preg_match('/[._ ]-[._ ](?!(?:19|20)\d{2}\b)\d{2,4}(?:v\d+)?(?=[._ (\[]|$)[._ ]*(.*)$/i', $this->releaseName, $matches)) {
+            return false;
+        }
+
+        // "Film - 02 (2026)" can be a numbered film even with a known uploader.
+        $suffix = $matches[1];
+        if (preg_match('/^[\[(]?(?:19|20)\d{2}\b/', $suffix)) {
+            return false;
+        }
+
+        // Without the group, require the tags directly after the optional region.
+        return $this->animeGroupPrefix
+            || preg_match('/^(?:\([a-z]{2,3}\)[._ ]*)?\[(?:480|576|720|1080|2160)p\b[^\]]*\]\s*\[MultiSub\]\s*\[[a-f0-9]{8}\]/i', $suffix) === 1;
     }
 
     public function hasOnlyFansMarker(): bool

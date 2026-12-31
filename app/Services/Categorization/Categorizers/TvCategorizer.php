@@ -28,12 +28,6 @@ class TvCategorizer extends AbstractCategorizer
 
     private const string DISC_SOURCE_REGEX = '/\b(?:Blu-?Ray|BDRip|BRRip|REMUX|DVDRip|DVD[59])\b/i';
 
-    /**
-     * Known anime release/fansub group tags. Matches when the tag appears
-     * as a standalone token in the release name (bracketed, dotted, etc.).
-     */
-    private const string ANIME_GROUPS_REGEX = '/(?:^|[.\-_ \[])(URANiME|ANiHLS|HaiKU|ANiURL|SkyAnime|(?:Erai|New)-raws|LostYears|Vodes|SubsPlease|Judas|Ember|EMBER|YuiSubs|ASW|Tsundere-Raws|Anime-Raws|2jzgte|shiteater|Kekkan|SSA|MoyaiSubs|QCE|Nyanpasu|UCCUSS|NS|DKB|MTBB|NanDesuKa|smol|Cleo|ToshY|Kawaiika-Raws|Beatrice-Raws|Reaktor|FLE|Commie|HorribleSubs|Doki|FFF|UTW|Coalgirls|CoalGuys|Mezashite|Vivid|Kaylith|Underwater|gg|Chihiro|Hatsuyuki|Mazui|WhyNot|Migoto|Doutei|GJM|Asenshi|Inka-Subs|Akatsuki)(?:[.\-_ \]]|$)/i';
-
     protected int $priority = 20;
 
     // Anime groups from Categorize.php
@@ -275,7 +269,7 @@ class TvCategorizer extends AbstractCategorizer
             return true;
         }
         // Known anime release groups (should be treated as TV)
-        if (preg_match(self::ANIME_GROUPS_REGEX, $name)) {
+        if ($context->hasAnimeGroupTag()) {
             return true;
         }
 
@@ -297,8 +291,11 @@ class TvCategorizer extends AbstractCategorizer
         if ($context->groupName !== '' && preg_match('/alt\.binaries\..*anime/i', $context->groupName)) {
             return $this->matched(Category::TV_ANIME, 0.9, 'anime_group_name');
         }
+        if ($context->hasAnimeEpisode()) {
+            return $this->matched(Category::TV_ANIME, 0.95, 'anime_episode');
+        }
         // Known anime fansub/release group tag
-        if (preg_match(self::ANIME_GROUPS_REGEX, $name)) {
+        if ($context->hasAnimeGroupTag()) {
             return $this->matched(Category::TV_ANIME, 0.92, 'anime_group');
         }
         // Anime hash pattern: [GroupName] Title - 01 [ABCD1234]
@@ -341,7 +338,7 @@ class TvCategorizer extends AbstractCategorizer
         }
 
         // Known anime release groups - matches with brackets, dots, dashes, underscores, spaces, or at the start
-        if (preg_match(self::ANIME_GROUPS_REGEX, $name)) {
+        if ($context->hasAnimeGroupTag()) {
             return $this->matched(Category::TV_ANIME, 0.95, 'anime_group');
         }
 

@@ -118,6 +118,9 @@ class CategorizationPipeline
             $releaseName = $scene[1];
         }
 
+        // The extractor strips leading bracketed tags, including fansub groups.
+        $animeGroupPrefix = ReleaseContext::startsWithAnimeGroup($releaseName);
+
         // Normalizing dots to spaces would erase the explicit OF. site prefix.
         if (! (new ReleaseContext($releaseName, $groupId))->hasOnlyFansMarker()) {
             $releaseName = $this->obfuscatedSubjectExtractor->extract($releaseName) ?? $releaseName;
@@ -135,6 +138,7 @@ class CategorizationPipeline
             sourceTag: $split?->tag,
             contentExtension: $contentExtension,
             sourceName: $sourceName ?? '',
+            animeGroupPrefix: $animeGroupPrefix,
         );
 
         $passable = new CategorizationPassable($context, $debug);

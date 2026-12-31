@@ -27,6 +27,7 @@ final class MovieTvCategorizationTest extends TestCase
             ['id' => 1, 'name' => 'alt.binaries.misc'],
             ['id' => 2, 'name' => 'alt.binaries.movies'],
             ['id' => 3, 'name' => 'alt.binaries.hdtv.x264'],
+            ['id' => 4, 'name' => 'alt.binaries.newznzb.echo'],
         ]);
     }
 
@@ -57,6 +58,7 @@ final class MovieTvCategorizationTest extends TestCase
         yield 'foreign' => ['Show.S01E01.German.1080p.WEB-DL', 5020, []];
     }
 
+    /** @param list<int> $secondary */
     #[DataProvider('releases')]
     public function test_pipeline_and_membership_agree(string $raw, int $primary, array $secondary): void
     {
@@ -74,6 +76,63 @@ final class MovieTvCategorizationTest extends TestCase
         $service = new CategorizationService;
         self::assertSame(5030, $service->determineCategory(1, 'Show.S02E12.360p.WEB-DL')['categories_id']);
         self::assertSame(2040, $service->determineCategory(1, 'Film.2026.720p.WEBRip')['categories_id']);
+    }
+
+    /** @return iterable<string,array{string}> */
+    public static function animeEpisodes(): iterable
+    {
+        yield 'episode 02 WEBRip' => ['[Erai-raws] Star Gate - 02 (CA) [1080p CR WEBRip HEVC AAC][MultiSub][35994262]'];
+        yield 'episode 01 WEBRip' => ['[Erai-raws] Star Gate - 01 (CA) [1080p CR WEBRip HEVC AAC][MultiSub][79E59AE4]'];
+        yield 'episode 02 WEB-DL' => ['[Erai-raws] Star Gate - 02 (CA) [720p CR WEB-DL AVC AAC][MultiSub][2DCA3FA3]'];
+    }
+
+    #[DataProvider('animeEpisodes')]
+    public function test_anime_episodes_survive_subject_cleanup_and_movie_settings(string $raw): void
+    {
+        $clean = (new ObfuscatedSubjectExtractor)->extract($raw);
+        self::assertNotNull($clean);
+        foreach ([true, false] as $foreign) {
+            foreach ([true, false] as $web) {
+                ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['categorize_foreign' => $foreign, 'categorize_web_dl' => $web]);
+                $service = new CategorizationService;
+                foreach ([$raw, $clean] as $name) {
+                    $result = $service->determineCategory(4, $name, debug: true);
+                    self::assertSame(Category::TV_ANIME, $result['categories_id'], $result['debug']['matched_by']);
+                    self::assertSame([], SecondaryCategories::resolve($result['categories_id'], $name, $web));
+                    self::assertSame(Category::TV_ANIME, $service->determineImportedCategory(Category::MOVIE_WEBDL, 4, $name, '', ''));
+                }
+            }
+        }
+    }
+
+    public function test_fansub_prefix_supplies_episode_evidence_without_a_checksum(): void
+    {
+        $service = new CategorizationService;
+        foreach ([
+            '[SubsPlease] Example Show - 123 (1080p)',
+            '[New-raws] Example.Show.-.02v2.[720p WEB-DL]',
+            '[Erai-raws] Example Show S01E02 [1080p WEBRip]',
+        ] as $name) {
+            self::assertSame(Category::TV_ANIME, $service->determineCategory(4, $name)['categories_id'], $name);
+            self::assertSame(Category::TV_ANIME, $service->determineImportedCategory(Category::MOVIE_HD, 2, $name, '', ''), $name);
+            self::assertSame(Category::MOVIE_FOREIGN, $service->determineImportedCategory(Category::MOVIE_FOREIGN, 2, $name, '', ''), $name);
+        }
+    }
+
+    public function test_movie_tags_and_numbers_alone_are_not_anime_episodes(): void
+    {
+        $service = new CategorizationService;
+        foreach ([
+            '[Uploader] Film - 02 [1080p WEB-DL][ABCDEF12]' => Category::MOVIE_WEBDL,
+            'Film - 02 [1080p WEBRip HEVC AAC][MultiSub]' => Category::MOVIE_FOREIGN,
+            '[Erai-raws] Film - 2026 [1080p WEB-DL][MultiSub][ABCDEF12]' => Category::MOVIE_FOREIGN,
+            '[Uploader] Film 2 (2026) [1080p WEBRip][MultiSub][ABCDEF12]' => Category::MOVIE_FOREIGN,
+            'Film - 02 (2026) [1080p WEBRip][MultiSub][ABCDEF12]' => Category::MOVIE_FOREIGN,
+            '[Erai-raws] Film - 02 (2026) [1080p WEBRip][MultiSub][ABCDEF12]' => Category::MOVIE_FOREIGN,
+        ] as $name => $expected) {
+            self::assertSame($expected, $service->determineCategory(4, $name)['categories_id'], $name);
+            self::assertSame(Category::MOVIE_HD, $service->determineImportedCategory(Category::MOVIE_HD, 2, $name, '', ''), $name);
+        }
     }
 
     public function test_only_an_exact_unique_local_film_breaks_an_hdtv_tie(): void

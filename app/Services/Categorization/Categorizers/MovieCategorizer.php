@@ -84,7 +84,7 @@ class MovieCategorizer extends AbstractCategorizer
             return true;
         }
 
-        if ($context->hasStandaloneSeasonToken() || $context->hasEpisodeToken()) {
+        if ($context->hasStandaloneSeasonToken() || $context->hasEpisodeToken() || $context->hasAnimeEpisode()) {
             return true;
         }
 

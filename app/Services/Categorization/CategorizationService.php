@@ -67,6 +67,8 @@ class CategorizationService
         $chosen = $supplied;
         if ($misc && $resolution !== VideoResolution::Ambiguous && $this->hasImportEvidence($result->bestResult, $context)) {
             $chosen = $detected;
+        } elseif ($movie && $detected === Category::TV_ANIME && $context->hasAnimeEpisode()) {
+            $chosen = $detected;
         } elseif ($movie && $context->hasEpisodeToken() && in_array($detected, Category::TV_GROUP, true)) {
             $chosen = $detected;
         } elseif (VideoResolution::fromCategory($supplied) !== null) {
