@@ -149,6 +149,7 @@ final readonly class AdditionalWorkPlanner
                 }
 
                 if ($this->config->processAudioInfo && $audioInfoMessageId === '' && isset($segments[0])
+                    && ! preg_match('/(?<![a-z0-9])sample(?![a-z0-9])/i', $title)
                     && preg_match('/'.$this->config->audioFileRegex.'[. ")\]]/i', $title, $type) === 1
                 ) {
                     $audioInfoExtension = (string) ($type[1] ?? '');

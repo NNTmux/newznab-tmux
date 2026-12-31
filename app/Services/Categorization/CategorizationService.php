@@ -50,7 +50,8 @@ class CategorizationService
     /** Only explicit contradictions can displace a valid NZB category. */
     public function determineImportedCategory(?int $supplied, int|string $groupId, string $name, ?string $poster, string $subject): int
     {
-        if ($supplied !== null && ! SecondaryCategories::eligible($supplied)) {
+        $misc = in_array($supplied, [Category::OTHER_MISC, Category::OTHER_HASHED], true);
+        if ($supplied !== null && ! $misc && ! SecondaryCategories::eligible($supplied)) {
             return $supplied;
         }
 
@@ -64,7 +65,9 @@ class CategorizationService
         $resolution = VideoResolution::detect($context->releaseName);
         $movie = in_array($supplied, SecondaryCategories::MOVIES, true);
         $chosen = $supplied;
-        if ($movie && $context->hasEpisodeToken() && in_array($detected, Category::TV_GROUP, true)) {
+        if ($misc && $resolution !== VideoResolution::Ambiguous && $this->hasImportEvidence($result->bestResult, $context)) {
+            $chosen = $detected;
+        } elseif ($movie && $context->hasEpisodeToken() && in_array($detected, Category::TV_GROUP, true)) {
             $chosen = $detected;
         } elseif (VideoResolution::fromCategory($supplied) !== null) {
             $chosen = $resolution?->category($movie) ?? $supplied;
@@ -82,6 +85,24 @@ class CategorizationService
         }
 
         return $chosen;
+    }
+
+    /** A group, poster or quality hint alone cannot identify an imported release. */
+    private function hasImportEvidence(CategorizationResult $result, ReleaseContext $context): bool
+    {
+        if ($result->confidence < 0.8 || str_ends_with($result->matchedBy, '_poster')
+            || in_array($result->categoryId, [Category::OTHER_MISC, Category::OTHER_HASHED], true)) {
+            return false;
+        }
+
+        if (in_array($result->categoryId, Category::TV_GROUP, true)) {
+            return $context->hasEpisodeToken() || $context->hasStandaloneSeasonToken() || $context->hasSportSourceTag();
+        }
+        if (in_array($result->categoryId, Category::MOVIES_GROUP, true)) {
+            return $context->matchesPattern('/\b(?:19|20)\d{2}\b/') && ReleaseContent::hasMediaMarkers($context->releaseName);
+        }
+
+        return true;
     }
 
     /**

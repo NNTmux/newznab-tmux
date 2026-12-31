@@ -17,6 +17,7 @@ use App\Services\AdditionalProcessing\Media\ThumbnailFrameSelector;
 use App\Services\AdditionalProcessing\State\PersistenceMetricsCollector;
 use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
 use App\Services\Categorization\CategorizationService;
+use App\Services\Categorization\ReleaseContent;
 use App\Services\NameFixing\Data\ReleaseIdentity;
 use App\Services\NameFixing\ReleaseUpdateService;
 use App\Services\ReleaseExtraService;
@@ -287,21 +288,14 @@ class MediaExtractionService
             'searchname', 'fromname', 'categories_id', 'groups_id',
         ]);
 
-        $musicParent = (string) Category::MUSIC_ROOT;
-        if ($rQuery === null || ! preg_match(
-            sprintf(
-                '/%d\d{3}|%d|%d|%d/',
-                $musicParent[0],
-                Category::OTHER_MISC,
-                Category::MOVIE_OTHER,
-                Category::TV_OTHER
-            ),
-            (string) $rQuery->categories_id
-        )) {
+        if ($rQuery === null || ! File::isFile($fileLocation)) {
             return $result;
         }
 
-        if (! File::isFile($fileLocation)) {
+        $category = (int) $rQuery->categories_id;
+        $misc = in_array($category, [Category::OTHER_MISC, Category::OTHER_HASHED], true);
+        $music = intdiv($category, 1000) * 1000 === Category::MUSIC_ROOT;
+        if (! $misc && ! $music && ! in_array($category, [Category::MOVIE_OTHER, Category::TV_OTHER], true)) {
             return $result;
         }
 
@@ -309,28 +303,25 @@ class MediaExtractionService
         if (! $result['audioInfo']) {
             try {
                 $xmlArray = $this->mediaInfo()->getInfo($fileLocation, false);
+                $general = $xmlArray->getGeneral();
                 foreach ($xmlArray->getAudios() as $track) {
-                    if ($track->get('album') !== null && $track->get('performer') !== null) {
-                        if ((int) $context->release->predb_id === 0 && $this->config->renameMusicMediaInfo) {
-                            $ext = strtoupper($fileExtension);
-
-                            $newName = $track->get('performer')->getFullName().' - '.$track->get('album')->getFullName();
-                            if (! empty($track->get('recorded_date')) && preg_match('/(?:19|20)\d\d/',
-                                $track->get('recorded_date')->getFullname, $Year)) {
-                                $newName .= ' ('.$Year[0].') '.$ext;
-                            } else {
-                                $newName .= ' '.$ext;
-                            }
+                    $album = $track->get('album') ?? $general?->get('album');
+                    $performer = $track->get('performer') ?? $general?->get('performer');
+                    if ($this->isIdentifyingTag($album) && $this->isIdentifyingTag($performer)) {
+                        $ext = strtoupper($fileExtension);
+                        if ((int) $context->release->predb_id === 0 && $this->config->renameMusicMediaInfo
+                            && $this->isAudioPayload($context) && (! $misc || in_array($ext, ['MP3', 'FLAC'], true))) {
+                            $date = $track->get('recorded_date') ?? $general?->get('recorded_date');
+                            $year = is_string($date) && preg_match('/\b(?:19|20)\d{2}\b/', $date, $matches) ? ' ('.$matches[0].')' : '';
+                            $newTitle = trim($performer).' - '.trim($album).$year.' '.$ext;
 
                             $newCat = match ($ext) {
                                 'MP3' => Category::MUSIC_MP3,
                                 'FLAC' => Category::MUSIC_LOSSLESS,
-                                default => $this->categorize->determineCategory($rQuery->groups_id, $newName,
+                                default => $this->categorize->determineCategory($rQuery->groups_id, $newTitle,
                                     $rQuery->fromname),
                             };
 
-                            // The name is a bound parameter: it must not be SQL-quoted (escapeString()) here.
-                            $newTitle = $newName;
                             $identity = new ReleaseIdentity(
                                 (int) $context->release->id,
                                 isset($context->release->guid) ? (string) $context->release->guid : null,
@@ -396,6 +387,35 @@ class MediaExtractionService
         }
 
         return $result;
+    }
+
+    /** @phpstan-assert-if-true string $value */
+    private function isIdentifyingTag(mixed $value): bool
+    {
+        return is_string($value) && ! in_array(strtolower(trim($value)), ['', 'unknown', 'unknown artist', 'unknown album', 'untitled'], true);
+    }
+
+    /** A tagged sample or a game's soundtrack cannot identify the whole release. */
+    private function isAudioPayload(ReleaseProcessingContext $context): bool
+    {
+        if ($context->protectsReleaseNameFromFileNames() || $context->archiveListingIncomplete
+            || ($context->nzbHasCompressedFile && $context->archiveFileNames === [])) {
+            return false;
+        }
+
+        foreach ($context->rawMediaFileEntries as $entry) {
+            if (preg_match(ReleaseContent::VIDEO, 'file.'.$entry['extension'])) {
+                return false;
+            }
+        }
+        foreach ($context->archiveFileNames as $name) {
+            if (preg_match(ReleaseContent::INSTALLER, $name) || preg_match(ReleaseContent::VIDEO, $name)
+                || (preg_match(ReleaseContent::AUDIO, $name) && preg_match('/(?<![a-z0-9])sample(?![a-z0-9])/i', $name))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

@@ -207,6 +207,10 @@ class PcCategorizer extends AbstractCategorizer
         }
 
         // Training/Tutorial ISOs
+        if (preg_match('/^(?:Pluralsight|Udemy|InfiniteSkills|DigitalTutors|TutsPlus|OSTraining|CBT[ ._-]Nuggets)[ ._-].+[ ._-]BOOKWARE\b/i', $name)) {
+            return $this->matched(Category::PC_ISO, 0.9, 'training_bookware');
+        }
+
         if (preg_match('/[._ -](DYNAMiCS|INFINITESKILLS|UDEMY|kEISO|PLURALSIGHT|DIGITALTUTORS|TUTSPLUS|OSTraining|PRODEV|CBT\.Nuggets|COMPRISED)/i', $name)) {
             return $this->matched(Category::PC_ISO, 0.9, 'training_iso');
         }

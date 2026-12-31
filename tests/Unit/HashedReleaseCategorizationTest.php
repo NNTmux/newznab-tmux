@@ -19,6 +19,7 @@ use App\Services\Categorization\Pipes\PcPipe;
 use App\Services\Categorization\Pipes\TvPipe;
 use App\Services\Categorization\Pipes\XxxPipe;
 use App\Services\Categorization\ReleaseContext;
+use App\Services\NameFixing\Extractors\ObfuscatedSubjectExtractor;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -316,6 +317,36 @@ class HashedReleaseCategorizationTest extends TestCase
             $passable->bestResult->categoryId,
             "Legitimate release '$name' should NOT be in OTHER_HASHED"
         );
+    }
+
+    /** @return iterable<string, array{string, string, int}> */
+    public static function structuredNames(): iterable
+    {
+        yield 'short adult product code' => ['WAG.001.1080p', 'alt.binaries.erotica.erotica', Category::XXX_JAV];
+        yield 'curated label outside adult groups' => ['ABF.414.1080p', 'alt.binaries.misc', Category::XXX_JAV];
+        yield 'unidentified code' => ['WAG.001.1080p', 'alt.binaries.misc', Category::OTHER_MISC];
+        yield 'misleading movie group' => ['WAG.001.1080p', 'alt.binaries.movies', Category::OTHER_MISC];
+        yield 'misleading anime group' => ['WAG.001.1080p', 'alt.binaries.multimedia.erotica.anime', Category::OTHER_MISC];
+        yield 'short film title' => ['It.2017.1080p', 'alt.binaries.misc', Category::MOVIE_HD];
+        yield 'year alone' => ['Richie.Rich.1994', 'alt.binaries.multimedia.rail', Category::OTHER_MISC];
+        yield 'lossless album' => ['TORTURETWINN-FEELER-24BIT-WEB-FLAC-2026-JADED', 'alt.binaries.sounds.music', Category::MUSIC_LOSSLESS];
+        yield 'lossless single' => ['KNUX-GODZILLA-SINGLE-16BIT-WEB-FLAC-2026-HFC', 'alt.binaries.misc', Category::MUSIC_LOSSLESS];
+        yield 'lossless album without source' => ['ARTIST-ALBUM-FLAC-2026-GRP', 'alt.binaries.misc', Category::MUSIC_LOSSLESS];
+        yield 'mp3 album' => ['ARTIST-ALBUM-320KBPS-MP3-2026-GRP', 'alt.binaries.misc', Category::MUSIC_MP3];
+        yield 'training' => ['Pluralsight.Building.Reliable.AI-Enabled.Java.Applications.2026.BOOKWARE-GETH', 'alt.binaries.mom', Category::PC_ISO];
+        yield 'season range' => ['The.Madame.Blanc.Mysteries.S01tmS03', 'alt.binaries.nl', Category::TV_OTHER];
+        yield 'opaque file' => ['3663c512cccaf0635997.bin', 'alt.binaries.movies', Category::OTHER_HASHED];
+        yield 'random digits' => ['XZ.123456789012', 'alt.binaries.erotica', Category::OTHER_HASHED];
+        yield 'opaque with quality' => ['d41d8cd98f00b204e9800998ecf8427e.1080p', 'alt.binaries.movies', Category::OTHER_HASHED];
+    }
+
+    #[DataProvider('structuredNames')]
+    public function test_only_structured_signals_clear_the_misc_lock(string $posted, string $group, int $category): void
+    {
+        foreach ([$posted, (new ObfuscatedSubjectExtractor)->extract($posted) ?? $posted] as $name) {
+            $result = $this->runPipeline($name, $group);
+            self::assertSame($category, $result->bestResult->categoryId, $name.' matched '.$result->bestResult->matchedBy);
+        }
     }
 
     public function test_adobe_msix_bundle_reaches_pc_0day_in_full_pipeline(): void

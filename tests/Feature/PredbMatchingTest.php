@@ -37,6 +37,7 @@ use Mockery;
 use Mockery\MockInterface;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use ReflectionMethod;
@@ -334,7 +335,10 @@ final class PredbMatchingTest extends TestCase
         self::assertSame($cleanerId > 0 ? 'File.Name-GROUP' : 'Canonical.Scene-GROUP', DB::table('releases')->value('searchname'));
     }
 
-    public function test_import_reconciles_the_supplied_category_after_predb_title_resolution(): void
+    #[TestWith([Category::MOVIE_HD])]
+    #[TestWith([Category::OTHER_MISC])]
+    #[TestWith([Category::OTHER_HASHED])]
+    public function test_import_reconciles_the_supplied_category_after_predb_title_resolution(int $supplied): void
     {
         ConfigurationTestBuilder::update(ConfigurationDomain::Ingestion, ['categorize_web_dl' => true]);
         $this->createReleaseCategoriesTable();
@@ -347,7 +351,7 @@ final class PredbMatchingTest extends TestCase
         $result = (new ReflectionMethod($service, 'insertNZB'))->invoke($service, [
             'subject' => 'subject yEnc (1/1)', 'from' => 'poster', 'groupName' => 'alt.binaries.test',
             'useFName' => 'File.Name-GROUP', 'totalSize' => 1000, 'totalFiles' => 1, 'groups_id' => 1,
-            'postDate' => '2026-10-01 00:00:00', 'nzbCategoryId' => Category::MOVIE_HD,
+            'postDate' => '2026-10-01 00:00:00', 'nzbCategoryId' => $supplied,
         ]);
 
         self::assertSame(NzbImportStatus::Inserted, $result);

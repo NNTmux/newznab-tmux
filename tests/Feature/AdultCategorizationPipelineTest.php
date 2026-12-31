@@ -86,6 +86,28 @@ class AdultCategorizationPipelineTest extends TestCase
         }
     }
 
+    public function test_misc_imports_require_specific_evidence_to_change_category(): void
+    {
+        $service = new CategorizationService;
+        foreach ([Category::OTHER_MISC, Category::OTHER_HASHED] as $supplied) {
+            foreach ([
+                [1, 'WAG.001.1080p', Category::XXX_JAV],
+                [2, 'ABF.414.1080p', Category::XXX_JAV],
+                [2, 'It.2017.1080p', Category::MOVIE_HD],
+                [2, 'TORTURETWINN-FEELER-24BIT-WEB-FLAC-2026-JADED', Category::MUSIC_LOSSLESS],
+                [2, 'Pluralsight.Building.Reliable.AI-Enabled.Java.Applications.2026.BOOKWARE-GETH', Category::PC_ISO],
+                [1, 'Bare.Title', $supplied],
+                [1, 'd41d8cd98f00b204e9800998ecf8427e', $supplied],
+                [2, 'WAG.001.1080p', $supplied],
+                [2, 'Richie.Rich.1994', $supplied],
+                [3, 'Bare.Title', $supplied],
+                [2, 'Film.2026.1080p.2160p.BluRay', $supplied],
+            ] as [$group, $name, $expected]) {
+                self::assertSame($expected, $service->determineImportedCategory($supplied, $group, $name, '', ''), $name);
+            }
+        }
+    }
+
     public function test_specialized_signals_and_hash_lock_survive_the_default_pipeline(): void
     {
         $service = app(CategorizationService::class);

@@ -705,10 +705,12 @@ class ReleaseFileManager
     {
         $subject = (string) $release->name;
         $pcGame = (int) $release->categories_id === Category::PC_GAMES;
-        $movieSubject = in_array((int) $release->categories_id, [Category::PC_GAMES, Category::TV_OTHER, Category::OTHER_MISC, Category::MOVIE_OTHER], true)
+        $misc = in_array((int) $release->categories_id, [Category::OTHER_MISC, Category::OTHER_HASHED], true);
+        $movieSubject = ($misc || in_array((int) $release->categories_id, [Category::PC_GAMES, Category::TV_OTHER, Category::MOVIE_OTHER], true))
             && preg_match('/\((?:19|20)\d{2}\)[^"]*"[^"]+\.par2"/i', $subject)
             && preg_grep(ReleaseContent::VIDEO, $listing);
-        if (! $pcGame && ! $movieSubject && ! preg_grep('/\.(?:cbz|cbr|epub|pdf)$/i', $listing)
+        $albumSubject = $misc && preg_match('/\b(?:FLAC|MP3)\b/i', $subject) && preg_grep(ReleaseContent::AUDIO, $listing);
+        if (! $pcGame && ! $movieSubject && ! $albumSubject && ! preg_grep('/\.(?:cbz|cbr|epub|pdf)$/i', $listing)
             && ReleaseContent::publication($subject) === null) {
             return false;
         }

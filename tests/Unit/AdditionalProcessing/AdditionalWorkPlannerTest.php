@@ -49,6 +49,7 @@ class AdditionalWorkPlannerTest extends TestCase
             ['title' => 'release.part02.rar', 'segments' => ['<part-2>', '<shared>']],
             ['title' => '"sample.mkv" yEnc', 'segments' => ['<sample>', '<sample-2>']],
             ['title' => '"cover.jpg" yEnc', 'segments' => ['<cover>']],
+            ['title' => '"album_sample.mp3" yEnc', 'segments' => ['<audio-sample>']],
             ['title' => '"track.FLAC" yEnc', 'segments' => ['<audio>']],
             ['title' => 'release.part01.rar', 'segments' => ['<part-1>', '<shared>', '<part-1>']],
         ], 'alt.binaries.test');

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Facades\Search;
+use App\Models\Category;
 use App\Models\Release;
 use App\Services\AdditionalProcessing\AdditionalWorkPlanner;
 use App\Services\AdditionalProcessing\ArchiveExtractionService;
@@ -21,11 +22,13 @@ use App\Services\AdditionalProcessing\ReleaseRenamingService;
 use App\Services\AdditionalProcessing\State\PersistenceMetricsCollector;
 use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
 use App\Services\AdditionalProcessing\UsenetDownloadService;
+use App\Services\Categorization\CategorizationService;
 use App\Services\CollectionCleanupService;
 use App\Services\NameFixing\NameFixingService;
 use App\Services\NameFixing\ReleaseUpdateService;
 use App\Services\NfoService;
 use App\Services\Nzb\NzbService;
+use App\Services\ReleaseExtraService;
 use App\Services\ReleaseImageService;
 use App\Services\Releases\ReleaseBrowseService;
 use App\Services\TempWorkspaceService;
@@ -36,9 +39,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Mhor\MediaInfo\Container\MediaInfoContainer;
+use Mhor\MediaInfo\MediaInfo;
+use Mhor\MediaInfo\Type\Audio;
+use Mhor\MediaInfo\Type\General;
 use Mockery;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use ReflectionMethod;
 use Tests\TestCase;
 use Tests\Unit\AdditionalProcessing\BuildsArchiveFixtures;
@@ -210,12 +218,67 @@ class AdditionalProcessingReleaseFileManagerTest extends TestCase
         $this->assertDatabaseCount('release_files', 4);
     }
 
-    public function test_movie_subject_and_video_win_before_a_fuzzy_game_search(): void
+    #[TestWith([Category::OTHER_MISC, null, Category::MUSIC_LOSSLESS])]
+    #[TestWith([Category::OTHER_HASHED, null, Category::MUSIC_LOSSLESS])]
+    #[TestWith([Category::OTHER_HASHED, 'game.iso', Category::OTHER_HASHED])]
+    #[TestWith([Category::OTHER_HASHED, 'album_sample.flac', Category::OTHER_HASHED])]
+    #[TestWith([Category::OTHER_MISC, 'movie.mkv', Category::OTHER_MISC])]
+    #[TestWith([Category::OTHER_HASHED, null, Category::OTHER_HASHED, 'Unknown Artist'])]
+    public function test_tagged_audio_requires_unambiguous_payload(int $category, ?string $conflict, int $expected, string $artist = 'Eric Johanson'): void
+    {
+        DB::table('releases')->insert(['categories_id' => $category] + $this->releaseRow());
+        $context = new ReleaseProcessingContext(Release::query()->findOrFail(1));
+        $context->archiveFileNames = $conflict === null ? ['track.flac'] : ['track.flac', $conflict];
+        $tags = new General;
+        $tags->set('album', 'The Open Bayou');
+        $tags->set('performer', $artist);
+        $tags->set('recorded_date', '2026-03-01');
+        $media = new MediaInfoContainer;
+        $media->setGeneral($tags);
+        $media->add(new Audio);
+        $reader = $this->createMock(MediaInfo::class);
+        $reader->expects(self::once())->method('getInfo')->willReturn($media);
+        $service = new MediaExtractionService(
+            $this->makeConfig(['processAudioInfo' => true, 'renameMusicMediaInfo' => true]),
+            new ReleaseImageService, $this->createStub(ReleaseExtraService::class), new CategorizationService,
+        );
+        (new \ReflectionProperty($service, 'mediaInfo'))->setValue($service, $reader);
+        Search::shouldReceive('updateRelease')->with(1);
+        $result = $service->getAudioInfo(__FILE__, 'flac', $context, sys_get_temp_dir());
+        self::assertSame($artist !== 'Unknown Artist', $result['audioInfo']);
+        if ($expected === $category) {
+            $this->assertDatabaseHas('releases', ['categories_id' => $category, 'searchname' => 'Example', 'proc_pp' => 0]);
+
+            return;
+        }
+        $this->assertDatabaseHas('releases', [
+            'searchname' => 'Eric Johanson - The Open Bayou (2026) FLAC',
+            'categories_id' => $expected, 'proc_pp' => 1,
+        ]);
+    }
+
+    #[TestWith([Category::OTHER_MISC, '02.flac', Category::MUSIC_LOSSLESS])]
+    #[TestWith([Category::OTHER_HASHED, '02.flac', Category::MUSIC_LOSSLESS])]
+    #[TestWith([Category::OTHER_HASHED, '02.mp3', Category::OTHER_HASHED])]
+    #[TestWith([Category::OTHER_MISC, 'sample.flac', Category::OTHER_MISC])]
+    public function test_album_subject_needs_matching_tracks(int $category, string $secondTrack, int $expected): void
+    {
+        DB::table('releases')->insert(['categories_id' => $category, 'name' => 'Eric Johanson - The Open Bayou (2026) FLAC'] + $this->releaseRow());
+        $context = new ReleaseProcessingContext(Release::query()->findOrFail(1));
+        Search::shouldReceive('updateRelease')->with(1);
+        $this->makeManager()->matchFileNamesToPreDb([['name' => '01.flac'], ['name' => $secondTrack]], $context);
+        $this->assertDatabaseHas('releases', ['id' => 1, 'categories_id' => $expected]);
+    }
+
+    #[TestWith([Category::TV_OTHER])]
+    #[TestWith([Category::OTHER_MISC])]
+    #[TestWith([Category::OTHER_HASHED])]
+    public function test_movie_subject_and_video_win_before_a_fuzzy_game_search(int $category): void
     {
         $this->createReleaseCategoriesTable();
         DB::statement('CREATE TABLE video_data (releases_id INTEGER, videoheight INTEGER)');
         DB::table('video_data')->insert(['releases_id' => 1, 'videoheight' => 1080]);
-        DB::table('releases')->insert(['categories_id' => 5999, 'name' => 'Joey & Matthew Lawrence, Brooke Anne Smith - Marry Christmas (2024) german"Marry Christmas.par2" yEnc'] + $this->releaseRow());
+        DB::table('releases')->insert(['categories_id' => $category, 'name' => 'Joey & Matthew Lawrence, Brooke Anne Smith - Marry Christmas (2024) german"Marry Christmas.par2" yEnc'] + $this->releaseRow());
         Search::shouldReceive('updateRelease')->with(1);
         $fixer = new CountingNameFixingService;
         $manager = $this->makeManager($fixer);
@@ -1130,6 +1193,8 @@ class AdditionalProcessingReleaseFileManagerTest extends TestCase
             $table->integer('gamesinfo_id')->default(0);
             $table->integer('isrenamed')->default(0);
             $table->integer('iscategorized')->default(0);
+            $table->integer('proc_pp')->default(0);
+            $table->string('fromname')->default('');
             $table->integer('predb_id')->default(0);
             $table->integer('passwordstatus')->default(-1);
             $table->integer('haspreview')->default(-1);

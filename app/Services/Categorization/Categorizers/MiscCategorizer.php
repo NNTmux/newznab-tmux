@@ -13,6 +13,8 @@ use App\Traits\DetectsHashedNames;
  * Categorizer for miscellaneous content and hash detection.
  * This runs FIRST with high priority to detect hashes early and prevent
  * them from being incorrectly categorized by group-based or content-based rules.
+ *
+ * @phpstan-type Signals array{coreName: string, coreLength: int, signalScore: int, markers: list<string>, lowSignal: bool}
  */
 class MiscCategorizer extends AbstractCategorizer
 {
@@ -25,32 +27,40 @@ class MiscCategorizer extends AbstractCategorizer
         return 'Misc';
     }
 
-    public function categorize(ReleaseContext $context): CategorizationResult
+    /** @param Signals|null $analysis */
+    public function categorize(ReleaseContext $context, ?array $analysis = null): CategorizationResult
     {
         $name = $context->releaseName;
+        $analysis ??= $this->inspectSignals($name);
+        $coreName = $analysis['coreName'];
 
-        // Check for hash patterns first
-        if ($result = $this->checkHash($name)) {
+        if ($result = $this->checkHash($name, $coreName)) {
             return $result;
         }
 
-        $analysis = $this->inspectSignals($name);
-        if ($this->isZeroVowelLongToken($analysis['coreName'])) {
+        // Separators distinguish a label and number or a short film title and year
+        // from one long digit run. Leave identification to the domain pipes.
+        if (in_array('numbered_video', $analysis['markers'], true)
+            || in_array('scene_audio', $analysis['markers'], true)) {
+            return $this->noMatch();
+        }
+
+        if ($this->isZeroVowelLongToken($coreName)) {
             return $this->matched(Category::OTHER_HASHED, 0.78, 'gibberish_zero_vowels');
         }
 
         // Check for obfuscated/encoded patterns
-        if ($result = $this->checkObfuscated($name)) {
+        if ($result = $this->checkObfuscated($name, $analysis)) {
             return $result;
         }
 
         // Check low-signal names that only contain random-looking tokens
-        if ($result = $this->checkLowSignal($name)) {
+        if ($result = $this->checkLowSignal($analysis)) {
             return $result;
         }
 
         // Check for gibberish patterns (character-analysis heuristics)
-        if ($result = $this->checkGibberish($name)) {
+        if ($result = $this->checkGibberish($name, $coreName)) {
             return $result;
         }
 
@@ -70,7 +80,7 @@ class MiscCategorizer extends AbstractCategorizer
     /**
      * Inspect a release name for media signal markers used by the safety-net pipe.
      *
-     * @return array{coreName: string, coreLength: int, signalScore: int, markers: list<string>, lowSignal: bool}
+     * @return Signals
      */
     public function inspectSignals(ReleaseContext|string $context): array
     {
@@ -79,6 +89,8 @@ class MiscCategorizer extends AbstractCategorizer
         $coreName = $this->getCoreNameWithoutSeparators($cleaned);
 
         $patterns = [
+            'numbered_video' => '/^[a-z]{2,3}[ ._-]\d{3,5}[ ._-](?:480p|576p|720p|1080[pi]|2160p)$/i',
+            'scene_audio' => '/^[a-z0-9]+(?:-[a-z0-9]+)+-(?:FLAC|MP3)-(?:19|20)\d{2}-[a-z0-9]{1,12}$/i',
             'season_episode' => '/\bS\d{1,3}[._ -]?E\d{1,4}\b/i',
             'season_pack' => '/\bS\d{1,3}\b/i',
             'resolution' => '/\b(480p|576p|720p|1080[pi]?|2160p|4k|uhd)\b/i',
@@ -114,7 +126,7 @@ class MiscCategorizer extends AbstractCategorizer
         ];
     }
 
-    protected function checkHash(string $name): ?CategorizationResult
+    protected function checkHash(string $name, string $coreName): ?CategorizationResult
     {
         // MD5 hash (32 hex characters)
         if ($this->isBoundedMd5Hash($name)) {
@@ -140,24 +152,21 @@ class MiscCategorizer extends AbstractCategorizer
             return $this->matched(Category::OTHER_HASHED, 0.9, 'hash_base64_like');
         }
 
-        // Strip extensions and separators for core-name checks
-        $cleaned = $this->stripExtensionsForAnalysis($name);
-        $coreName = $this->getCoreNameWithoutSeparators($cleaned);
-
         // UUID pattern
         if ($this->isUuidPattern($coreName)) {
             return $this->matched(Category::OTHER_HASHED, 0.95, 'hash_uuid');
         }
 
         // Pure hex string (≥16 chars)
-        if ($this->isPureHexString($coreName)) {
+        if ($this->isPureHexString($coreName) || preg_match('/^[a-f0-9]{16,}[ .]bin$/i', $name)) {
             return $this->matched(Category::OTHER_HASHED, 0.95, 'hash_hex');
         }
 
         return null;
     }
 
-    protected function checkObfuscated(string $name): ?CategorizationResult
+    /** @param Signals $analysis */
+    protected function checkObfuscated(string $name, array $analysis): ?CategorizationResult
     {
         // Release names consisting only of uppercase letters and numbers
         if ($this->isObfuscatedUppercaseString($name)) {
@@ -176,10 +185,7 @@ class MiscCategorizer extends AbstractCategorizer
 
         // Only punctuation and numbers with no clear structure
         if ($this->isObfuscatedPunctuation($name)) {
-            $analysis = $this->inspectSignals($name);
-            $hashLike = $this->isBase64LikeToken($name)
-                || $this->isBoundedGenericHash($name)
-                || $this->isZeroVowelLongToken($analysis['coreName'], 12)
+            $hashLike = $this->isZeroVowelLongToken($analysis['coreName'], 12)
                 || $analysis['lowSignal'];
 
             return $this->matched(
@@ -198,11 +204,8 @@ class MiscCategorizer extends AbstractCategorizer
      * These are patterns ported from FileNameCleaner that were previously
      * missing from the categorization pipeline.
      */
-    protected function checkGibberish(string $name): ?CategorizationResult
+    protected function checkGibberish(string $name, string $coreName): ?CategorizationResult
     {
-        $cleaned = $this->stripExtensionsForAnalysis($name);
-        $coreName = $this->getCoreNameWithoutSeparators($cleaned);
-
         // High character-transition rate suggests randomness
         if ($this->isRandomByCharacterAnalysis($coreName, $name)) {
             return $this->matched(Category::OTHER_HASHED, 0.75, 'gibberish_random_transitions');
@@ -218,25 +221,12 @@ class MiscCategorizer extends AbstractCategorizer
             return $this->matched(Category::OTHER_HASHED, 0.7, 'gibberish_random_digits');
         }
 
-        if ($this->isZeroVowelLongToken($coreName)) {
-            return $this->matched(Category::OTHER_HASHED, 0.78, 'gibberish_zero_vowels');
-        }
-
         return null;
     }
 
-    protected function checkLowSignal(string $name): ?CategorizationResult
+    /** @param Signals $analysis */
+    protected function checkLowSignal(array $analysis): ?CategorizationResult
     {
-        $analysis = $this->inspectSignals($name);
-
-        if ($this->hasStrongWordStructure($name, $analysis['coreName'])) {
-            return null;
-        }
-
-        if ($this->isZeroVowelLongToken($analysis['coreName'])) {
-            return null;
-        }
-
         if ($analysis['lowSignal'] && $analysis['coreLength'] >= 20) {
             return $this->matched(
                 Category::OTHER_HASHED,

@@ -13,7 +13,7 @@ class ReleaseContext
 {
     public const string WEB_SOURCE = '/(?<![a-z0-9])WEB[._ -]?(?:DL|RIP)(?![a-z0-9])/i';
 
-    private const string STANDALONE_SEASON_TOKEN_REGEX = '/(?:^|[._ -])S\d{1,3}(?=$|[._ -])/i';
+    private const string STANDALONE_SEASON_TOKEN_REGEX = '/(?:^|[._ -])S\d{1,3}(?:tmS\d{1,3})?(?=$|[._ -])/i';
 
     private const string ADULT_GROUP_REGEX = '/^alt\.binaries\.(?:(?:multimedia\.)?erotica(?!.*anime)|.*xxx)/i';
 

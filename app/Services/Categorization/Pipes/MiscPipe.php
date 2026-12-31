@@ -51,7 +51,7 @@ class MiscPipe extends AbstractCategorizationPipe
     {
         // MiscPipe always runs regardless of shouldStopProcessing — it IS the first pipe.
         $passable->miscAnalysis = $this->categorizer->inspectSignals($passable->context);
-        $result = $this->categorize($passable->context);
+        $result = $this->categorizer->categorize($passable->context, $passable->miscAnalysis);
 
         // Record the result for debug
         $passable->updateBestResult($result, $this->getName());
