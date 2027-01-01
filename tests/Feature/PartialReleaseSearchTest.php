@@ -75,6 +75,51 @@ final class PartialReleaseSearchTest extends TestCase
         }
     }
 
+    public function test_site_passes_encoded_caret_to_the_release_search_driver(): void
+    {
+        config(['nntmux.mysql_search_fallback' => false]);
+        $engine = Mockery::mock(SearchService::class, [$this->app]);
+        $engine->shouldReceive('isAvailable')->andReturnTrue();
+        $engine->shouldReceive('isAutocompleteEnabled', 'isSuggestEnabled')->andReturnFalse();
+        $engine->shouldReceive('searchReleasePage')->once()->withArgs(function (ReleaseSearchQuery $query): bool {
+            self::assertSame(['searchname' => '^it'], $query->phrases);
+            self::assertTrue($query->partialReleaseName);
+            self::assertFalse($query->tryFuzzy);
+
+            return true;
+        })->andReturn(new SearchPage([], 0, false, 'manticore'));
+        $this->app->instance(SearchService::class, $engine);
+        $controller = new SearchController($engine, new ReleaseSearchService, new ReleaseBrowseService);
+        $data = $controller->search(Request::create('/search?search=%5Eit&t='))->getData();
+        self::assertSame('^it', $data['filters']['search']);
+    }
+
+    public function test_sql_fallback_matches_only_the_first_word_for_anchored_searches(): void
+    {
+        $this->unavailableSearch();
+        DB::table('releases')->insert([
+            $this->release(10, 'It.Follows.2014'),
+            $this->release(11, 'Let.It.Follow.2014'),
+            $this->release(12, 'Italian.2014'),
+            $this->release(13, '[IT].Chapter.Two.2019'),
+        ]);
+        $service = new ReleaseSearchService;
+        self::assertSame([13, 10], $service->apiSearch('^it', -1)->pluck('id')->all());
+        self::assertSame([13, 12, 10], $service->apiSearch('^it*', -1)->pluck('id')->all());
+        self::assertSame([10], $service->apiSearch('^it 2014', -1)->pluck('id')->all());
+        self::assertSame([10], $service->apiSearch('^"it follows"', -1)->pluck('id')->all());
+    }
+
+    public function test_sql_fallback_cannot_drop_native_manticore_constraints(): void
+    {
+        config(['search.default' => 'manticore']);
+        $this->unavailableSearch();
+        $service = new ReleaseSearchService;
+        foreach (['Hanuman$', 'Hanuman << Legend', 'Hanu?an', '"The Legend"~2', '@filename Hanuman'] as $expression) {
+            self::assertSame([], $service->apiSearch($expression, -1)->pluck('id')->all(), $expression);
+        }
+    }
+
     public function test_sql_filters_totals_and_pagination_use_the_same_matches(): void
     {
         $this->unavailableSearch();

@@ -398,6 +398,12 @@ interface SearchServiceInterface
     public function searchSecondary(SecondarySearchIndex $index, string $query, int $limit = 100): array;
 
     /**
+     * @param  array<string, string>  $fields
+     * @return list<int>
+     */
+    public function searchSecondaryIdsByFields(SecondarySearchIndex $index, array $fields, int $limit, string $text = ''): array;
+
+    /**
      * @return list<int> Distinct anidbids from anime index hits
      */
     public function searchAnimeTitle(string $query, int $limit = 100): array;

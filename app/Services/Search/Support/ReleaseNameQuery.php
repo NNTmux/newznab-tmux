@@ -9,12 +9,25 @@ namespace App\Services\Search\Support;
  */
 final readonly class ReleaseNameQuery
 {
-    public const VERSION = 'partial-release-v2';
+    public const VERSION = 'partial-release-v5';
 
     private const RELEASE_DETAILS = '/(?:^|[\s._-])(?:\d{3,4}[pi]|[xh][ ._-]?26[45]|hevc|avc|web[ ._-]?dl|webrip|bluray|hdtv|dvdrip)(?=$|[\s._-])/i';
 
     /** @param list<self> $children */
-    private function __construct(private string $type, private string $text = '', private array $children = []) {}
+    private function __construct(private string $type, private string $text = '', private array $children = [], private bool $atStart = false) {}
+
+    public static function hasOperators(string $input): bool
+    {
+        return preg_match('/["()|*^]|(?:^|\s)[!-]\S/u', $input) === 1;
+    }
+
+    /** Operators the portable title matcher cannot reproduce in SQL. */
+    public static function requiresManticore(string $input): bool
+    {
+        return strpbrk($input, '\\$?%=~@') !== false
+            || preg_match('~<<|"\s*/|\w\^|"[^"]*[|*][^"]*"~u', $input) === 1
+            || preg_match('~\b(?:(?:MAYBE|SENTENCE|PARAGRAPH)\b|(?:NOT)?NEAR/|ZONE(?:SPAN)?:|REGEX\()~u', $input) === 1;
+    }
 
     public static function fromString(string $input): self
     {
@@ -23,12 +36,12 @@ final readonly class ReleaseNameQuery
             return new self('none');
         }
 
-        $advanced = preg_match('/["()|!*]|(?:^|\s)-\S/u', $input) === 1;
+        $advanced = self::hasOperators($input);
         if (! $advanced) {
             $input = preg_replace('/\.(?:mkv|mp4|avi|nzb|nfo|rar|zip)$/i', '', $input) ?? $input;
         }
 
-        preg_match_all('/[!-]?"[^"]*"|[!-](?=\()|[()|]|[^\s()|]+/u', $input, $matches);
+        preg_match_all('/[!-]?\^?"[^"]*"|[!-](?=\()|[()|]|[^\s()|]+/u', $input, $matches);
         $tokens = $matches[0];
         if ($tokens === [] || count($tokens) > 256) {
             return new self('none');
@@ -100,6 +113,13 @@ final readonly class ReleaseNameQuery
         if ($negated) {
             $token = substr($token, 1);
         }
+        $atStart = str_starts_with($token, '^');
+        if ($atStart) {
+            $token = substr($token, 1);
+            if ($token === '' || str_starts_with($token, '^')) {
+                return new self('none');
+            }
+        }
         if ($token === '' && $negated) {
             $child = self::parseAtom($tokens, $position, false, false, $depth);
         } elseif ($token === '(') {
@@ -109,7 +129,7 @@ final readonly class ReleaseNameQuery
             }
         } elseif (str_starts_with($token, '"') && str_ends_with($token, '"')) {
             $text = trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', mb_strtolower($token)) ?? '');
-            $child = $text === '' ? new self('none') : new self('phrase', $text);
+            $child = $text === '' ? new self('none') : new self('phrase', $text, atStart: $atStart || str_starts_with($token, '"^'));
         } else {
             $words = preg_split('/[^\p{L}\p{N}*]+/u', mb_strtolower($token), -1, PREG_SPLIT_NO_EMPTY) ?: [];
             $children = [];
@@ -123,12 +143,12 @@ final readonly class ReleaseNameQuery
                     ]);
                 } else {
                     if ($partial && ! $negated && $position === count($tokens) && $index === count($words) - 1
-                        && preg_match('/^[\p{L}\p{N}]{2,}$/u', $word) === 1
+                        && preg_match('/^[\p{L}\p{N}]{3,}$/u', $word) === 1
                         && preg_match('/\p{L}/u', $word) === 1
                         && preg_match('/^(?:s\d+(?:e\d+)+|[xh]26[45]|ddp?\d*|aac\d*|dts(?:hd|ma)?|flac|mp3)$/i', $word) !== 1) {
                         $word = '*'.$word.'*';
                     }
-                    $children[] = new self('term', $word);
+                    $children[] = new self('term', $word, atStart: $atStart && $index === 0);
                 }
             }
             $child = self::combine('and', $children);
@@ -150,8 +170,8 @@ final readonly class ReleaseNameQuery
     public function manticore(): string
     {
         return match ($this->type) {
-            'term' => $this->text,
-            'phrase' => '"'.$this->text.'"',
+            'term' => ($this->atStart ? '^' : '').$this->text,
+            'phrase' => ($this->atStart ? '"^' : '"').$this->text.'"',
             'not' => '!('.$this->children[0]->manticore().')',
             'and', 'or' => '('.implode($this->type === 'or' ? ' | ' : ' ', array_map(static fn (self $child): string => $child->manticore(), $this->children)).')',
             default => '',
@@ -161,6 +181,16 @@ final readonly class ReleaseNameQuery
     /** @return array<string, mixed> */
     public function elasticsearch(): array
     {
+        if ($this->atStart) {
+            // An ordered span ending at its own length can only start at position zero.
+            $spans = array_map(static fn (string $word): array => str_contains($word, '*')
+                ? ['span_multi' => ['match' => ['wildcard' => ['plainsearchname' => $word]]]]
+                : ['span_term' => ['plainsearchname' => $word]], explode(' ', $this->text));
+            $match = count($spans) === 1 ? $spans[0] : ['span_near' => ['clauses' => $spans, 'slop' => 0, 'in_order' => true]];
+
+            return ['span_first' => ['match' => $match, 'end' => count($spans)]];
+        }
+
         return match ($this->type) {
             'term' => ['query_string' => [
                 'query' => $this->text,
@@ -213,6 +243,8 @@ final readonly class ReleaseNameQuery
         $pattern = preg_quote($this->text, '~');
         $pattern = str_replace(['\\*', ' '], ['[[:alnum:]]*', '[^[:alnum:]]+'], $pattern);
 
-        return ['LOWER('.$column.') REGEXP ?', ['(^|[^[:alnum:]])'.$pattern.'([^[:alnum:]]|$)']];
+        $start = $this->atStart ? '^[^[:alnum:]]*' : '(^|[^[:alnum:]])';
+
+        return ['LOWER('.$column.') REGEXP ?', [$start.$pattern.'([^[:alnum:]]|$)']];
     }
 }

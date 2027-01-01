@@ -1583,11 +1583,15 @@ class ReleaseSearchService
             }
             $hasField = true;
             if ($field === 'searchname') {
+                // A native miss must not turn into a less restrictive SQL search.
+                if (config('search.default') === 'manticore' && ReleaseNameQuery::requiresManticore($value)) {
+                    return $query->whereRaw('0 = 1');
+                }
                 [$predicate, $bindings] = ReleaseNameQuery::fromString($value)->sqlPredicate('searchname');
                 $query->whereRaw($predicate, $bindings);
 
                 // Retain the SQL fallback's title-prefix protection for multi-word input.
-                if (preg_match('/\s/u', trim($value)) === 1 && preg_match('/["()|!*]|(?:^|\s)-\S/u', $value) !== 1) {
+                if (preg_match('/\s/u', trim($value)) === 1 && ! ReleaseNameQuery::hasOperators($value)) {
                     $phrase = preg_replace('/\.(?:mkv|mp4|avi|nzb|nfo|rar|zip)$/i', '', trim($value)) ?? $value;
                     $phrase = mb_strtolower(preg_replace('/[\s._-]+/u', ' ', $phrase) ?? '');
                     $phrase = trim(preg_replace('/(?:^| )s\d{1,3}(?:e\d+)?(?: .*|$)/i', '', $phrase) ?? '');

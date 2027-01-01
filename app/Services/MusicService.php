@@ -123,15 +123,10 @@ class MusicService
             && Search::isAvailable();
         $musicIdsFromSearch = null;
         if ($useIndexForArtistTitle) {
-            $q = trim(
-                stripslashes((string) ($_REQUEST['artist'] ?? '')).' '
-                .stripslashes((string) ($_REQUEST['title'] ?? ''))
-            );
-            if ($q === '') {
-                $musicIdsFromSearch = [];
-            } else {
-                $musicIdsFromSearch = Search::searchSecondary(SecondarySearchIndex::Music, $q, 5000)['id'];
-            }
+            $musicIdsFromSearch = Search::searchSecondaryIdsByFields(SecondarySearchIndex::Music, [
+                'artist' => stripslashes((string) ($_REQUEST['artist'] ?? '')),
+                'title' => stripslashes((string) ($_REQUEST['title'] ?? '')),
+            ], 5000);
             if ($musicIdsFromSearch === []) {
                 return collect();
             }

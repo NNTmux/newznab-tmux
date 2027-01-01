@@ -126,7 +126,7 @@ class ManticoreSearchQueryTest extends TestCase
 
     #[Test]
     #[DataProvider('escapingQueriesProvider')]
-    public function it_still_escapes_dangerous_characters(string $input, string $expected): void
+    public function it_preserves_literal_punctuation_and_structured_field_scope(string $input, string $expected): void
     {
         $result = ManticoreSearchDriver::prepareUserSearchQuery($input);
         $this->assertSame($expected, $result);
@@ -137,11 +137,50 @@ class ManticoreSearchQueryTest extends TestCase
     {
         return [
             'escapes @' => ['@field test', '\@field test'],
-            'escapes ~' => ['test~2', 'test\~2'],
-            'escapes $' => ['test$', 'test\$'],
             'mid-word hyphen escaped' => ['spider-man', 'spider\-man'],
             'mid-word ! escaped' => ['wow!great', 'wow\!great'],
         ];
+    }
+
+    #[Test]
+    public function it_leaves_explicit_query_syntax_to_manticore(): void
+    {
+        foreach ([
+            'test$', '"^It Follows$"', '^It -Italian', '"Blue Moon"~3', '"Blue Moon Yellow"/2',
+            'Blue << Moon', 'Blue NEAR/2 Moon', 'Blue NOTNEAR/4 Moon', 'Blue MAYBE Moon',
+            'Blue SENTENCE Moon', 'Blue PARAGRAPH Moon', '=running', 'blue^1.5',
+            'm?on', 'colo%r', 's*son', '"a * b"', '"a (b|c) d"', 'REGEX(/te.t/)',
+            'ZONE:title Blue', 'ZONESPAN:title Blue', 'A \| B', 'Blue \(Moon\)',
+        ] as $expression) {
+            self::assertSame($expression, ManticoreSearchDriver::prepareUserSearchQuery($expression));
+            self::assertSame($expression, ManticoreSearchDriver::prepareUserSearchQuery($expression, releaseTitle: true, partial: true));
+        }
+    }
+
+    #[Test]
+    public function it_limits_native_expressions_to_the_requested_scope(): void
+    {
+        foreach (['@filename sample', '@(searchname,name) Blue', '@searchname[2] Blue'] as $expression) {
+            self::assertSame($expression, ManticoreSearchDriver::prepareUserSearchQuery($expression, releaseTitle: true));
+        }
+        foreach (['@* Blue', '@(searchname,passwordstatus) Blue', 'Blue) | (Moon', '"Blue', 'Blue\\',
+            str_repeat('(', 33).'Blue'.str_repeat(')', 33), str_repeat('Blue | ', 130).'Moon'] as $expression) {
+            self::assertSame('', ManticoreSearchDriver::prepareUserSearchQuery($expression, releaseTitle: true), $expression);
+        }
+    }
+
+    #[Test]
+    public function a_native_miss_is_never_retried_as_fuzzy_text(): void
+    {
+        $driver = $this->getMockBuilder(ManticoreSearchDriver::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['searchReleases', 'isFuzzyEnabled', 'fuzzySearchReleases'])
+            ->getMock();
+        $driver->expects(self::exactly(2))->method('searchReleases')->willReturn([]);
+        $driver->expects(self::never())->method('isFuzzyEnabled');
+        $driver->expects(self::never())->method('fuzzySearchReleases');
+        self::assertSame(['ids' => [], 'fuzzy' => false], $driver->searchReleasesWithFuzzy('Blue << Moon'));
+        self::assertSame(['ids' => [], 'fuzzy' => false], $driver->searchReleasesWithFuzzy(['searchname' => 'Moon$'], forceFuzzy: true));
     }
 
     #[Test]
@@ -369,11 +408,11 @@ class ManticoreSearchQueryTest extends TestCase
 
         $this->assertIsString($driverSource);
         $this->assertStringContainsString(
-            "\$terms[] = '@@relaxed '.self::scopeReleaseSearchQuery((string) \$value, \$prepared, '@'.\$key);",
+            "\$terms[] = self::scopeReleaseSearchQuery((string) \$value, \$prepared, '@'.\$key);",
             $driverSource
         );
         $this->assertStringNotContainsString(
-            "\$terms[] = '@@relaxed @'.\$key.' '.\$prepared;",
+            "\$terms[] = '@@relaxed ",
             $driverSource
         );
     }

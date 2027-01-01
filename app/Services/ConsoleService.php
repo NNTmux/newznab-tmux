@@ -153,15 +153,10 @@ class ConsoleService
             && Search::isAvailable();
         $consoleIdsFromSearch = null;
         if ($useIndexForTitlePlatform) {
-            $q = trim(
-                stripslashes((string) ($_REQUEST['title'] ?? '')).' '
-                .stripslashes((string) ($_REQUEST['platform'] ?? ''))
-            );
-            if ($q === '') {
-                $consoleIdsFromSearch = [];
-            } else {
-                $consoleIdsFromSearch = Search::searchSecondary(SecondarySearchIndex::Console, $q, 5000)['id'];
-            }
+            $consoleIdsFromSearch = Search::searchSecondaryIdsByFields(SecondarySearchIndex::Console, [
+                'title' => stripslashes((string) ($_REQUEST['title'] ?? '')),
+                'platform' => stripslashes((string) ($_REQUEST['platform'] ?? '')),
+            ], 5000);
             if ($consoleIdsFromSearch === []) {
                 return collect();
             }

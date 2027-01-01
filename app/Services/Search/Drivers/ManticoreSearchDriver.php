@@ -878,117 +878,80 @@ class ManticoreSearchDriver implements SearchDriverInterface
     }
 
     /**
-     * Prepares a user search query for ManticoreSearch, preserving search operators.
-     *
-     * Unlike escapeString() which escapes ALL special characters, this method
-     * recognizes and preserves user-facing search operators:
-     *
-     * - Negation: !word or -word (excludes results containing "word")
-     * - Phrase search: "exact phrase"
-     * - Negated phrase: !"exact phrase" or -"exact phrase"
-     * - OR operator: word1 | word2
-     * - Wildcards: word*, *word, *word*
-     * - Grouping: (word1 | word2) -word3
-     *
-     * Characters that are not useful as user operators are still escaped:
-     * \, @, ~, &, /, $, =, ', [, ]
+     * Send explicit expressions as JSON query_string values. Manticore owns the
+     * grammar, including operator case, phrase modifiers and escaped literals.
+     * Only plain release titles need our partial-title and season expansion.
      */
-    public static function prepareUserSearchQuery(string $query): string
+    public static function prepareUserSearchQuery(string $query, bool $releaseTitle = false, bool $partial = false): string
     {
         $query = trim($query);
-        if ($query === '' || $query === '*') {
+        if ($query === '' || ! preg_match('/[\p{L}\p{N}]/u', $query)) {
             return '';
         }
 
-        // Tokenize while preserving quoted phrases intact
-        // Matches: optional negation prefix (! or -) + "quoted strings", OR non-whitespace sequences
-        preg_match_all('/[-!]?"[^"]*"|\S+/', $query, $matches);
-        $tokens = $matches[0];
+        if (! self::hasSearchOperators($query)) {
+            return $partial ? ReleaseNameQuery::fromString($query)->manticore() : str_replace(['!', '-'], ['\!', '\-'], $query);
+        }
 
-        if (empty($tokens)) {
+        // Manticore only applies the field anchor inside the opening quote.
+        $query = preg_replace('/(^|[\s(|!-])\^"/u', '$1"^', $query) ?? '';
+
+        // Keep each input inside its own field group. Ignore escaped characters
+        // and quoted text when checking the surrounding parentheses.
+        $structure = preg_replace('/\\\\.|"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"/s', ' word ', $query);
+        if ($structure === null || strpbrk($structure, '"\\') !== false
+            || preg_match_all('/[()|]|[^\s()|]+/u', $structure, $tokens) > 256) {
+            return '';
+        }
+        $depth = 0;
+        foreach ($tokens[0] as $token) {
+            $depth += match ($token) {
+                '(' => 1,
+                ')' => -1,
+                default => 0,
+            };
+            if ($depth < 0 || $depth > 32) {
+                return '';
+            }
+        }
+        if ($depth !== 0) {
             return '';
         }
 
-        // Characters that should always be escaped (not meaningful as user-facing search operators)
-        // Includes " for unmatched quotes that appear in non-quoted tokens
-        $escapeFrom = ['\\', '@', '~', '&', '/', '$', '=', "'", '[', ']', '"'];
-        $escapeTo = ['\\\\', '\@', '\~', '\&', '\/', '\$', '\=', "\'", '\[', '\]', '\"'];
-
-        $processed = [];
-        foreach ($tokens as $token) {
-            // Preserve OR operator
-            if ($token === '|') {
-                $processed[] = '|';
-
-                continue;
+        // Inline field selectors may override @searchname. Keep structured
+        // fields scoped and restrict selectors to public release text fields.
+        if (str_contains($structure, '@')) {
+            if (! $releaseTitle) {
+                return preg_replace('/\\\\.(*SKIP)(*F)|@/s', '\\\\@', $query) ?? '';
             }
-
-            // Extract leading/trailing parentheses for grouping: (word) or ((word))
-            $leadingParens = '';
-            $trailingParens = '';
-            while (str_starts_with($token, '(')) {
-                $leadingParens .= '(';
-                $token = substr($token, 1);
-            }
-            while (str_ends_with($token, ')') && ! str_starts_with($token, '"')) {
-                $trailingParens = ')'.$trailingParens;
-                $token = substr($token, 0, -1);
-            }
-
-            if ($token === '') {
-                // Only parens, no word content
-                if ($leadingParens !== '' || $trailingParens !== '') {
-                    $processed[] = $leadingParens.$trailingParens;
+            preg_match_all('/@(\([a-zA-Z0-9_,]+\)|[a-zA-Z0-9_]+)?/', $structure, $selectors);
+            foreach ($selectors[1] as $selector) {
+                if (array_diff(explode(',', trim($selector, '()')), self::RELEASE_FIELD_SEARCH_FIELDS) !== []) {
+                    return '';
                 }
-
-                continue;
-            }
-
-            // Detect negation prefix (! or -) at the start of a word
-            $negation = '';
-            if (strlen($token) > 1 && ($token[0] === '!' || $token[0] === '-')) {
-                $negation = $token[0];
-                $token = substr($token, 1);
-            }
-
-            // Handle quoted phrases: "exact phrase" (possibly with negation prefix)
-            if (str_starts_with($token, '"') && str_ends_with($token, '"') && strlen($token) > 1) {
-                $inner = substr($token, 1, -1);
-                $inner = str_replace($escapeFrom, $escapeTo, $inner);
-                // Escape ! and - inside phrases (they're literal text, not operators)
-                $inner = str_replace(['!', '-'], ['\!', '\-'], $inner);
-                $processed[] = $leadingParens.$negation.'"'.$inner.'"'.$trailingParens;
-
-                continue;
-            }
-
-            // Detect wildcard prefix/suffix on non-quoted tokens
-            $wildcardPrefix = '';
-            $wildcardSuffix = '';
-            if (str_starts_with($token, '*')) {
-                $wildcardPrefix = '*';
-                $token = ltrim($token, '*');
-            }
-            if (str_ends_with($token, '*')) {
-                $wildcardSuffix = '*';
-                $token = rtrim($token, '*');
-            }
-
-            // Escape non-operator special characters within the word
-            $token = str_replace($escapeFrom, $escapeTo, $token);
-
-            // Escape ! and - that appear INSIDE a word (not at the start as operators)
-            // e.g., "spider-man" → "spider\-man", but "-circus" keeps the leading -
-            $token = str_replace(['!', '-'], ['\!', '\-'], $token);
-
-            if ($token !== '' || $wildcardPrefix !== '' || $wildcardSuffix !== '') {
-                $processed[] = $leadingParens.$negation.$wildcardPrefix.$token.$wildcardSuffix.$trailingParens;
             }
         }
 
-        $result = implode(' ', $processed);
+        return $query;
+    }
 
-        return trim($result);
+    /** @param array<string, mixed>|string $phrases */
+    private static function hasSearchOperators(array|string $phrases): bool
+    {
+        foreach ((array) $phrases as $value) {
+            if (is_string($value) && $value !== '-1'
+                && (ReleaseNameQuery::hasOperators($value) || ReleaseNameQuery::requiresManticore($value))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function isInvalidExpression(\Throwable $e): bool
+    {
+        return $e instanceof ResponseException
+            && preg_match('/query error:.*(?:syntax error|non-computable)/i', $e->getMessage()) === 1;
     }
 
     private static function scopePreparedQueryToField(string $preparedQuery, string $fieldSelector = ''): string
@@ -1020,7 +983,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
     {
         $primary = self::scopePreparedQueryToField($preparedQuery, $fieldSelector);
 
-        if ($fieldSelector !== '@searchname' || self::queryHasNegation($rawQuery)) {
+        if ($fieldSelector !== '@searchname' || self::hasSearchOperators($rawQuery)) {
             return $primary;
         }
 
@@ -1045,10 +1008,6 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
     /**
      * Check if a search query contains negation operators (! or - prefix on words).
-     *
-     * Used to prevent fuzzy fallback from reversing the user's negation intent.
-     * For example, if the user searches "!harry", fuzzy should not strip the !
-     * and return "harry" results.
      *
      * @param  array<string, mixed>  $phrases
      */
@@ -1287,31 +1246,16 @@ class ManticoreSearchDriver implements SearchDriverInterface
      */
     public function searchReleasesWithFuzzy(array|string $phrases, int $limit = 1000, bool $forceFuzzy = false): array
     {
-        // First try exact search unless forcing fuzzy
+        // Fuzzy search discards operators, even when forced.
+        if (self::hasSearchOperators($phrases)) {
+            return ['ids' => $this->searchReleases($phrases, $limit), 'fuzzy' => false];
+        }
+
         if (! $forceFuzzy) {
             $exactResults = $this->searchReleases($phrases, $limit);
             if (! empty($exactResults)) {
-                return [
-                    'ids' => $exactResults,
-                    'fuzzy' => false,
-                ];
+                return ['ids' => $exactResults, 'fuzzy' => false];
             }
-        }
-
-        // Skip fuzzy fallback when the query contains negation operators (! or -).
-        // Fuzzy search strips all special characters, which would reverse the user's
-        // intent: "!harry" would become "harry" and return exactly what they wanted to exclude.
-        if (self::queryHasNegation($phrases)) {
-            if (config('app.debug')) {
-                Log::debug('ManticoreSearch::searchReleasesWithFuzzy skipping fuzzy - query contains negation operators', [
-                    'phrases' => $phrases,
-                ]);
-            }
-
-            return [
-                'ids' => [],
-                'fuzzy' => false,
-            ];
         }
 
         // If exact search returned nothing (or forcing fuzzy) and fuzzy is enabled, try fuzzy search
@@ -1379,7 +1323,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
      */
     public function fuzzySearchIndexes(string $index, array $searchArray, int $limit = 1000): array
     {
-        if (empty($index) || empty($searchArray)) {
+        if (empty($index) || empty($searchArray) || self::hasSearchOperators($searchArray)) {
             return [];
         }
 
@@ -1611,12 +1555,15 @@ class ManticoreSearchDriver implements SearchDriverInterface
             ]);
         }
 
-        // Create cache key for search results
+        // Keep strongly matching titles in the candidate window before SQL ordering.
+        $preferTitle = $searchArray === [] && in_array($logical, ['movies', 'tvshows'], true);
         $cacheKey = md5(serialize([
             'generation' => config('search.index_generation', '1'),
+            'matching' => ReleaseNameQuery::VERSION,
             'index' => $rt_index,
             'search' => $searchString,
             'columns' => $column,
+            ...($preferTitle ? ['prefer_title' => true] : []),
             'array' => $searchArray,
             'limit' => $normalizedLimit,
             'profile' => $profile,
@@ -1634,22 +1581,23 @@ class ManticoreSearchDriver implements SearchDriverInterface
             return $cached;
         }
 
-        // Build query string once so we can retry if needed
-        // Use prepareUserSearchQuery() to preserve search operators (!, -, "", |, *)
+        // Build the expression once so a retry uses the same field constraints.
         $searchExpr = null;
         if (! empty($searchArray)) {
             $terms = [];
             foreach ($searchArray as $key => $value) {
                 if (! empty($value)) {
                     $rawValue = (string) $value;
-                    $preparedValue = self::prepareUserSearchQuery($rawValue);
-                    if (! empty($preparedValue)) {
-                        $terms[] = '@@relaxed '.self::scopeReleaseSearchQuery($rawValue, $preparedValue, '@'.$key);
+                    $preparedValue = self::prepareUserSearchQuery($rawValue, $key === 'searchname');
+                    if ($preparedValue === '') {
+                        return [];
                     }
+                    $terms[] = self::scopeReleaseSearchQuery($rawValue, $preparedValue, '@'.$key);
                 }
             }
             if (! empty($terms)) {
-                $searchExpr = implode(' ', $terms);
+                // Manticore accepts @@relaxed only at the beginning of the entire expression.
+                $searchExpr = '@@relaxed '.implode(' ', $terms);
             } else {
                 if (config('app.debug')) {
                     Log::debug('ManticoreSearch::searchIndexes no terms after escaping searchArray');
@@ -1658,7 +1606,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                 return [];
             }
         } elseif (! empty($searchString)) {
-            $preparedSearch = self::prepareUserSearchQuery($searchString);
+            $preparedSearch = self::prepareUserSearchQuery($searchString, $logical === 'releases');
             if (empty($preparedSearch)) {
                 if (config('app.debug')) {
                     Log::debug('ManticoreSearch::searchIndexes preparedSearch is empty');
@@ -1702,12 +1650,18 @@ class ManticoreSearchDriver implements SearchDriverInterface
                 ->stripBadUtf8(true)
                 ->search($searchExpr);
 
+            if ($preferTitle) {
+                $query->sort('_score', 'desc');
+            }
             if (! $avoidSortForIndex) {
                 $query->sort('id', 'desc');
             }
 
             $results = $query->get();
         } catch (ResponseException $e) {
+            if (self::isInvalidExpression($e)) {
+                return [];
+            }
             // If we hit Manticore's "too many sort-by attributes" limit, retry once without explicit sorting
             if (stripos($e->getMessage(), 'too many sort-by attributes') !== false) {
                 try {
@@ -1812,17 +1766,17 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
         $query = trim($query);
         $minLength = $autocompleteConfig['min_length'] ?? 2;
-        if (strlen($query) < $minLength) {
+        if (mb_strlen($query) < $minLength || self::hasSearchOperators($query)) {
             return [];
         }
 
         $index = $index ?? ($this->config['indexes']['releases'] ?? 'releases_rt');
         $logical = ManticoreIndexRegistry::logicalName($index, $this->config['indexes'] ?? []);
-        $fields = ManticoreIndexRegistry::autocompleteFields($logical ?? '');
+        $fields = $logical === 'releases' ? ['searchname'] : ManticoreIndexRegistry::autocompleteFields($logical ?? '');
         if ($fields === []) {
             return [];
         }
-        $cacheKey = 'manticore:autocomplete:'.config('search.index_generation', '1').':'.md5($index.$query);
+        $cacheKey = 'manticore:autocomplete:v2:'.config('search.index_generation', '1').':'.md5($index.$query);
 
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
@@ -1831,6 +1785,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
         $suggestions = [];
         $maxResults = $autocompleteConfig['max_results'] ?? 10;
+        $prefix = mb_strtolower(str_replace(['.', '_'], ' ', $query));
 
         try {
             // Search releases index for matching searchnames
@@ -1844,8 +1799,10 @@ class ManticoreSearchDriver implements SearchDriverInterface
             $search = (new Search($this->manticoreSearch))
                 ->setTable($index)
                 ->search($searchExpr)
+                ->setSource($fields)
+                ->option('ranker', 'none')
                 ->sort('id', 'desc')
-                ->limit($maxResults * 3)
+                ->limit($maxResults * 2)
                 ->stripBadUtf8(true);
 
             $results = $search->get();
@@ -1878,7 +1835,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
                             'suggest' => $suggestion,
                             'distance' => 0,
                             'docs' => 0,
-                            'prefix' => str_starts_with($normalized, mb_strtolower($query)) ? 1 : 0,
+                            'prefix' => str_starts_with($normalized, $prefix) ? 1 : 0,
                         ];
                     }
                     $ranked[$normalized]['docs']++;
@@ -1927,30 +1884,20 @@ class ManticoreSearchDriver implements SearchDriverInterface
             return null;
         }
 
-        // If the clean name is reasonable length, use it
-        if (strlen($clean) <= 80) {
+        // Collapse release variants for a title prefix, keeping explicitly typed details.
+        $title = preg_split('/\s+(?:s\d{1,3}(?:e\d+)*|\d{3,4}[pi]|web[ -]?dl|blu[ -]?ray|webrip|[xh] ?26[45])\b/iu', $clean, 2)[0] ?? '';
+        $prefix = str_replace(['.', '_'], ' ', $query);
+        if ($title !== '' && mb_stripos($title, $prefix) !== false) {
+            $clean = $title;
+        }
+        if (mb_strlen($clean) <= 80) {
             return $clean;
         }
 
-        // For very long names, try to extract the relevant part
-        // Find where the query matches and extract context around it
-        $pos = stripos($clean, $query);
-        if ($pos !== false) {
-            // Get up to 80 chars starting from the match position, or from beginning if match is early
-            $start = max(0, $pos - 10);
-            $extracted = substr($clean, $start, 80);
+        $start = mb_stripos($clean, $prefix) ?: 0;
+        $excerpt = mb_substr($clean, $start, 80);
 
-            // Clean up - don't cut mid-word
-            if ($start > 0) {
-                $extracted = (string) preg_replace('/^\S*\s/', '', $extracted);
-            }
-            $extracted = (string) preg_replace('/\s\S*$/', '', $extracted);
-
-            return trim($extracted);
-        }
-
-        // Fallback: just truncate
-        return substr($clean, 0, 80);
+        return $start + 80 < mb_strlen($clean) ? preg_replace('/\s+\S*$/u', '', $excerpt) : $excerpt;
     }
 
     /**
@@ -1972,65 +1919,98 @@ class ManticoreSearchDriver implements SearchDriverInterface
         }
 
         $query = trim($query);
-        if (empty($query)) {
+        // Only correct plain title words. Leave operators, release tags and years intact.
+        if (mb_strlen($query) > 128 || self::hasSearchOperators($query) || ! preg_match('/^((?:[\p{L}\p{N}]+\s+)*)([\p{L}]{3,}|\d{5,})$/uD', $query, $parts)
+            || preg_match('/\b(?:s\d+(?:e\d+)*|\d{3,4}[pi]|[xh]26[45]|web|webrip|bluray|hdtv|hevc|avc|ddp?\d*|aac|dts|flac|remux|proper|repack)\b/i', $query)) {
             return [];
         }
-
-        // Don't suggest spelling corrections for queries with negation operators.
-        // Suggesting "harry" for "!harry" would be misleading since the user
-        // intentionally wants to exclude that term.
-        if (self::queryHasNegation($query)) {
-            return [];
-        }
+        [, $prefix, $word] = $parts;
 
         $index = $index ?? ($this->config['indexes']['releases'] ?? 'releases_rt');
-        $cacheKey = 'manticore:suggest:'.config('search.index_generation', '1').':'.md5($index.$query);
+        $cacheKey = 'manticore:suggest:v2:'.config('search.index_generation', '1').':'.md5($index.$query);
 
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
             return $this->normalizeSuggestions($cached);
         }
 
-        $suggestions = [];
-
+        $distance = min(mb_strlen($word) < 5 ? 1 : 2, (int) ($suggestConfig['max_edits'] ?? 4));
         try {
-            // Try native CALL SUGGEST first
-            $result = $this->manticoreSearch->suggest([
-                'table' => $index,
-                'body' => [
-                    'query' => $query,
-                    'options' => [
-                        'limit' => 5,
-                        'max_edits' => $suggestConfig['max_edits'] ?? 4,
-                    ],
-                ],
-            ]);
-
-            if (! empty($result) && is_array($result)) {
-                foreach ($this->normalizeSuggestions($result) as $item) {
-                    if ($item['suggest'] !== $query) {
-                        $suggestions[] = $item;
-                    }
-                }
-            }
+            // CALL SUGGEST corrects only the first word, dropping the rest of a phrase.
+            $result = $prefix !== ''
+                ? $this->suggestInContext($index, $prefix, $word, $distance)
+                : $this->manticoreSearch->suggest([
+                    'table' => $index,
+                    'body' => ['query' => $word, 'options' => ['limit' => 5, 'max_edits' => $distance]],
+                ]);
         } catch (\Throwable $e) {
-            if (config('app.debug')) {
-                Log::debug('ManticoreSearch native suggest failed: '.$e->getMessage());
+            Log::debug('ManticoreSearch suggest failed: '.$e->getMessage());
+            $result = $prefix === '' ? $this->suggestFallback($word, $index) : [];
+        }
+
+        $suggestions = [];
+        foreach ($this->normalizeSuggestions($result) as $item) {
+            $key = mb_strtolower($item['suggest']);
+            if ($key === mb_strtolower($word)) {
+                return [];
+            }
+            if ($item['distance'] <= $distance && preg_match('/^[\p{L}\p{N}]+$/uD', $key)) {
+                $item['suggest'] = $prefix.$item['suggest'];
+                $suggestions[$key] = $item;
             }
         }
+        usort($suggestions, static fn (array $a, array $b): int => $a['distance'] <=> $b['distance'] ?: $b['docs'] <=> $a['docs']);
 
-        // If native suggest didn't return results, try a fuzzy search fallback
-        if (empty($suggestions)) {
-            $suggestions = $this->suggestFallback($query, $index);
-        }
-
-        $suggestions = $this->normalizeSuggestions($suggestions);
-
+        $suggestions = array_slice($suggestions, 0, 5);
         if (! empty($suggestions)) {
             Cache::put($cacheKey, $suggestions, now()->addMinutes($this->config['cache_minutes'] ?? 5));
         }
 
         return $suggestions;
+    }
+
+    /**
+     * Only propose words that follow the supplied prefix in an indexed title.
+     *
+     * @return array<string, array{suggest: string, distance: int, docs: int}>
+     */
+    private function suggestInContext(string $index, string $prefix, string $word, int $maxEdits): array
+    {
+        $logical = ManticoreIndexRegistry::logicalName($index, $this->config['indexes'] ?? []);
+        $field = ManticoreIndexRegistry::autocompleteFields($logical ?? '')[0] ?? null;
+        if ($field === null) {
+            return [];
+        }
+
+        $word = mb_strtolower($word);
+        $stem = mb_substr($word, 0, mb_strlen($word) < 5 ? 2 : 3);
+        $hits = (new Search($this->manticoreSearch))->setTable($index)
+            ->search('@'.$field.' "'.$prefix.$stem.'*"')->setSource([$field])
+            ->option('ranker', 'none')->option('cutoff', 12)->limit(12)->get();
+
+        $separator = '[^\p{L}\p{N}]+';
+        $context = implode($separator, preg_split('/\s+/u', trim($prefix)) ?: []);
+        $pattern = '/(?:^|'.$separator.')'.$context.$separator.'('.$stem.'\p{L}*)\b/iu';
+        $words = [];
+        foreach ($hits as $hit) {
+            if (! preg_match($pattern, (string) ($hit->getData()[$field] ?? ''), $match)) {
+                continue;
+            }
+            $candidate = mb_strtolower($match[1]);
+            if ($candidate === $word) {
+                return [];
+            }
+            if (! isset($words[$candidate])) {
+                $distance = levenshtein($word, $candidate);
+                if ($distance > $maxEdits) {
+                    continue;
+                }
+                $words[$candidate] = ['suggest' => $match[1], 'distance' => $distance, 'docs' => 0];
+            }
+            $words[$candidate]['docs']++;
+        }
+
+        return $words;
     }
 
     /**
@@ -2044,7 +2024,11 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
         $normalized = [];
 
-        foreach ($suggestions as $suggestion) {
+        foreach ($suggestions as $key => $suggestion) {
+            // manticoresearch-php 4 keys native results by word and removes the suggest column.
+            if (is_array($suggestion) && ! array_key_exists('suggest', $suggestion) && isset($suggestion['distance'], $suggestion['docs'])) {
+                $suggestion['suggest'] = $key;
+            }
             if (! is_array($suggestion) || ! is_scalar($suggestion['suggest'] ?? null)) {
                 continue;
             }
@@ -2301,7 +2285,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
     {
         $searchString = is_array($searchTerm) ? implode(' ', $searchTerm) : $searchTerm;
 
-        return $this->searchIndexes($this->getMoviesIndex(), $searchString, ['title', 'actors', 'director'], []); // @phpstan-ignore argument.type
+        return $this->searchIndexes($this->getMoviesIndex(), $searchString, ['title', 'actors', 'director'], [], $limit); // @phpstan-ignore argument.type
     }
 
     /**
@@ -2567,7 +2551,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
     {
         $searchString = is_array($searchTerm) ? implode(' ', $searchTerm) : $searchTerm;
 
-        return $this->searchIndexes($this->getTvShowsIndex(), $searchString, ['title'], []); // @phpstan-ignore argument.type
+        return $this->searchIndexes($this->getTvShowsIndex(), $searchString, ['title'], [], $limit); // @phpstan-ignore argument.type
     }
 
     /**
@@ -2821,16 +2805,16 @@ class ManticoreSearchDriver implements SearchDriverInterface
         // Filter out invalid category IDs
         $validCategoryIds = array_filter($categoryIds, fn ($id) => $id > 0);
 
-        $cacheKey = 'manticore:releases:search_cat:'.md5($searchTerm.':'.serialize($validCategoryIds).':'.$limit);
+        $cacheKey = 'manticore:releases:search_cat:'.md5(ReleaseNameQuery::VERSION.':'.$searchTerm.':'.serialize($validCategoryIds).':'.$limit);
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
             return $cached;
         }
 
         try {
-            $preparedSearch = self::prepareUserSearchQuery($searchTerm);
+            $preparedSearch = self::prepareUserSearchQuery($searchTerm, releaseTitle: true);
             if (empty($preparedSearch)) {
-                return $this->searchReleasesByCategory($categoryIds, $limit);
+                return [];
             }
 
             $searchExpr = '@@relaxed '.self::scopeReleaseSearchQuery($searchTerm, $preparedSearch, '@searchname');
@@ -2860,6 +2844,9 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
             return $resultIds; // @phpstan-ignore return.type
         } catch (\Throwable $e) {
+            if (self::isInvalidExpression($e)) {
+                return [];
+            }
             $this->recordSearchFailure($e);
             Log::error('ManticoreSearch searchReleasesWithCategoryFilter error: '.$e->getMessage(), [
                 'searchTerm' => $searchTerm,
@@ -2884,7 +2871,8 @@ class ManticoreSearchDriver implements SearchDriverInterface
         $phrases = $criteria['phrases'] ?? null;
         $hasText = $phrases !== null && $phrases !== '' && $phrases !== -1;
         $partialNames = (bool) ($criteria['partial_release_name'] ?? false);
-        $tryFuzzy = ! $partialNames && (bool) ($criteria['try_fuzzy'] ?? true) && ! self::hasMediaInfoFieldQuery($phrases);
+        $tryFuzzy = $hasText && ! $partialNames && (bool) ($criteria['try_fuzzy'] ?? true)
+            && ! self::hasMediaInfoFieldQuery($phrases) && ! self::hasSearchOperators($phrases);
 
         $execute = function (bool $useFuzzy) use ($criteria, $limit, $offset, $hasText, $phrases, $partialNames): array {
             $includeDocuments = (bool) ($criteria['include_documents'] ?? false);
@@ -2895,9 +2883,6 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
             if ($hasText) {
                 if ($useFuzzy && $this->isFuzzyEnabled()) {
-                    if (self::queryHasNegation($phrases)) {
-                        return ['ids' => [], 'total' => 0, 'fuzzy' => false];
-                    }
                     $searchString = $this->phrasesToFuzzyString($phrases);
                     if ($searchString === '') {
                         return ['ids' => [], 'total' => 0, 'fuzzy' => false];
@@ -2918,25 +2903,22 @@ class ManticoreSearchDriver implements SearchDriverInterface
                         if (! is_string($key) || ! in_array($key, self::RELEASE_FIELD_SEARCH_FIELDS, true) || $value === '' || $value === null) {
                             continue;
                         }
-                        if ($partialNames && $key === 'searchname') {
-                            $prepared = ReleaseNameQuery::fromString((string) $value)->manticore();
-                            if ($prepared === '') {
-                                return ['ids' => [], 'total' => 0, 'fuzzy' => false];
-                            }
-                            $terms[] = '@@relaxed '.self::scopePreparedQueryToField($prepared, '@searchname');
-
-                            continue;
+                        $partial = $partialNames && $key === 'searchname';
+                        $prepared = self::prepareUserSearchQuery((string) $value, $key === 'searchname', $partial);
+                        if ($prepared === '') {
+                            return ['ids' => [], 'total' => 0, 'fuzzy' => false, 'available' => true];
                         }
-                        $prepared = self::prepareUserSearchQuery((string) $value);
-                        if ($prepared !== '') {
-                            $terms[] = '@@relaxed '.self::scopeReleaseSearchQuery((string) $value, $prepared, '@'.$key);
+                        if ($partial) {
+                            $terms[] = self::scopePreparedQueryToField($prepared, '@searchname');
+                        } else {
+                            $terms[] = self::scopeReleaseSearchQuery((string) $value, $prepared, '@'.$key);
                         }
                     }
                     if ($terms === []) {
                         return ['ids' => [], 'total' => 0, 'fuzzy' => false];
                     }
                     $profile = ManticoreIndexRegistry::profile('releases');
-                    $query->search(implode(' ', $terms))
+                    $query->search('@@relaxed '.implode(' ', $terms))
                         ->option('ranker', $profile['ranker'])
                         ->option('field_weights', $profile['fields']);
                 }
@@ -2967,6 +2949,9 @@ class ManticoreSearchDriver implements SearchDriverInterface
             try {
                 $results = $query->get();
             } catch (\Throwable $e) {
+                if (self::isInvalidExpression($e)) {
+                    return ['ids' => [], 'total' => 0, 'fuzzy' => false, 'available' => true];
+                }
                 $this->recordSearchFailure($e);
                 Log::error('ManticoreSearch searchReleasesFiltered error: '.$e->getMessage(), [
                     'criteria' => $criteria,
@@ -3002,7 +2987,7 @@ class ManticoreSearchDriver implements SearchDriverInterface
 
         if ($hasText) {
             $first = $execute(false);
-            if ($first['ids'] !== [] || ($first['available'] ?? true) === false || ! $tryFuzzy || ! $this->isFuzzyEnabled() || self::queryHasNegation($phrases)) {
+            if ($first['ids'] !== [] || ($first['available'] ?? true) === false || ! $tryFuzzy || ! $this->isFuzzyEnabled()) {
                 return $first;
             }
 
@@ -3318,10 +3303,123 @@ class ManticoreSearchDriver implements SearchDriverInterface
     }
 
     /**
+     * @param  array<string, string>  $fields
+     * @return list<int>
+     */
+    public function searchSecondaryIdsByFields(SecondarySearchIndex $index, array $fields, int $limit, string $text = ''): array
+    {
+        $table = $this->getSecondaryIndexName($index);
+        $limit = $this->normalizeSearchLimit($limit);
+        $columns = $index->fulltextFields();
+        $platform = '';
+        // Console platform is a string attribute, so MATCH can only target title.
+        if ($index === SecondarySearchIndex::Console) {
+            $platform = trim($fields['platform'] ?? '');
+            unset($fields['platform']);
+            $columns = ['title'];
+        }
+
+        $terms = [];
+        foreach ($fields as $field => $value) {
+            if (! in_array($field, $columns, true)) {
+                return [];
+            }
+            if (trim($value) !== '') {
+                $prepared = self::prepareUserSearchQuery($value);
+                if ($prepared === '') {
+                    return [];
+                }
+                $terms[] = self::scopePreparedQueryToField($prepared, '@'.$field);
+            }
+        }
+        if (trim($text) !== '') {
+            $prepared = self::prepareUserSearchQuery($text);
+            if ($prepared === '') {
+                return [];
+            }
+            $terms[] = self::scopePreparedQueryToField($prepared, '@('.implode(',', $columns).')');
+        }
+        if ($terms === [] && $platform === '') {
+            return [];
+        }
+
+        $cacheKey = 'manticore:catalog:'.md5(serialize([config('search.index_generation'), $table, $terms, $platform, $limit]));
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $search = (new Search($this->manticoreSearch))->setTable($table)
+            ->setSource(['id'])->sort('id', 'desc')->maxMatches($limit)->limit($limit)
+            ->option('ranker', 'none')->stripBadUtf8(true);
+        if ($terms !== []) {
+            $search->search(implode(' ', $terms));
+        }
+        if ($platform !== '') {
+            $search->filter('platform', '=', $platform);
+        }
+
+        try {
+            $ids = [];
+            foreach ($search->get() as $hit) {
+                $ids[] = (int) $hit->getId();
+            }
+        } catch (\Throwable $e) {
+            if (self::isInvalidExpression($e)) {
+                return [];
+            }
+            $this->recordSearchFailure($e);
+            Log::error('Manticore catalog search failed', ['table' => $table, 'exception' => $e]);
+
+            return [];
+        }
+        if ($ids !== []) {
+            Cache::put($cacheKey, $ids, now()->addMinutes($this->config['cache_minutes'] ?? 5));
+        }
+
+        return $ids;
+    }
+
+    /**
      * @return list<int>
      */
     public function searchAnimeTitle(string $query, int $limit = 100): array
     {
+        $prepared = self::prepareUserSearchQuery($query);
+        if ($prepared === '') {
+            return [];
+        }
+        $table = $this->getSecondaryIndexName(SecondarySearchIndex::Anime);
+        $limit = $this->normalizeSearchLimit($limit);
+        $key = 'manticore:anime:'.md5(serialize([config('search.index_generation'), $table, $prepared, $limit]));
+        $cached = Cache::get($key);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        // Group alternate and translated titles before applying the show limit.
+        try {
+            $results = (new Search($this->manticoreSearch))->setTable($table)
+                ->search(self::scopePreparedQueryToField($prepared, '@title'))
+                ->filter('anidbid', 'gt', 0)->option('ranker', 'none')
+                ->maxMatches($limit)->limit(0)
+                ->facet('anidbid', 'shows', $limit, 'anidbid', 'desc')->get();
+            $buckets = $results->getFacets()['shows']['buckets'] ?? null;
+            if (is_array($buckets)) {
+                $ids = array_map('intval', array_column($buckets, 'key'));
+                if ($ids !== []) {
+                    Cache::put($key, $ids, now()->addMinutes($this->config['cache_minutes'] ?? 5));
+                }
+
+                return $ids;
+            }
+        } catch (\Throwable $e) {
+            if (self::isInvalidExpression($e)) {
+                return [];
+            }
+            Log::debug('Manticore anime aggregation unavailable', ['exception' => $e]);
+        }
+
         $hits = $this->searchSecondary(SecondarySearchIndex::Anime, $query, $limit);
         $seen = [];
         foreach ($hits['data'] as $row) {

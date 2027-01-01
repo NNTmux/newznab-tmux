@@ -46,6 +46,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static void deleteSecondary(\App\Enums\SecondarySearchIndex $index, int $id)
  * @method static array bulkInsertSecondary(\App\Enums\SecondarySearchIndex $index, array $documents)
  * @method static array searchSecondary(\App\Enums\SecondarySearchIndex $index, string $query, int $limit = 100)
+ * @method static list<int> searchSecondaryIdsByFields(\App\Enums\SecondarySearchIndex $index, array<string, string> $fields, int $limit, string $text = '')
  * @method static array searchAnimeTitle(string $query, int $limit = 100)
  * @method static array searchMoviesByFields(array $fieldTerms, int $limit = 5000)
  *

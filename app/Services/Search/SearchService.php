@@ -551,6 +551,15 @@ class SearchService extends Manager implements SearchServiceInterface
     }
 
     /**
+     * @param  array<string, string>  $fields
+     * @return list<int>
+     */
+    public function searchSecondaryIdsByFields(SecondarySearchIndex $index, array $fields, int $limit, string $text = ''): array
+    {
+        return $this->driver()->searchSecondaryIdsByFields($index, $fields, $limit, $text);
+    }
+
+    /**
      * @param  array<int, array<string, mixed>>  $documents
      */
     public function bulkInsertSecondary(SecondarySearchIndex $index, array $documents): array

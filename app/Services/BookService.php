@@ -193,15 +193,10 @@ class BookService
             && Search::isAvailable();
         $bookIdsFromSearch = null;
         if ($useIndexForAuthorTitle) {
-            $q = trim(
-                stripslashes((string) ($_REQUEST['author'] ?? '')).' '
-                .stripslashes((string) ($_REQUEST['title'] ?? ''))
-            );
-            if ($q === '') {
-                $bookIdsFromSearch = [];
-            } else {
-                $bookIdsFromSearch = Search::searchSecondary(SecondarySearchIndex::Books, $q, 5000)['id'];
-            }
+            $bookIdsFromSearch = Search::searchSecondaryIdsByFields(SecondarySearchIndex::Books, [
+                'author' => stripslashes((string) ($_REQUEST['author'] ?? '')),
+                'title' => stripslashes((string) ($_REQUEST['title'] ?? '')),
+            ], 5000);
             if ($bookIdsFromSearch === []) {
                 return collect();
             }

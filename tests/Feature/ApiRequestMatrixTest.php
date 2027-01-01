@@ -1981,7 +1981,7 @@ class ApiRequestMatrixTest extends TestCase
     public function test_v2_music_verifies_index_candidates_against_the_requested_fields(): void
     {
         $this->prepareMedia(true);
-        Search::shouldReceive('searchSecondary')->once()->with(SecondarySearchIndex::Music, 'Artist Album', 2000)->andReturn(['id' => [1, 2]]);
+        Search::shouldReceive('searchSecondaryIdsByFields')->once()->with(SecondarySearchIndex::Music, ['artist' => 'Artist', 'title' => 'Album'], 2000, '')->andReturn([1, 2]);
         DB::table('musicinfo')->insert([
             ['id' => 1, 'artist' => 'Artist', 'title' => 'Album'],
             ['id' => 2, 'artist' => 'Album', 'title' => 'Artist'],

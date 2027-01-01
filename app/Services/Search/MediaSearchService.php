@@ -58,7 +58,7 @@ class MediaSearchService
      */
     public function searchMovieReleases(string $title, int $limit = 1000): array
     {
-        $cacheKey = 'media:movie_releases:'.md5($title.$limit);
+        $cacheKey = 'media:movie_releases:v2:'.md5(serialize([config('search.index_generation'), $title, $limit]));
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
             return $cached;
@@ -117,7 +117,7 @@ class MediaSearchService
      */
     public function searchTvShowReleases(string $title, int $limit = 1000): array
     {
-        $cacheKey = 'media:tvshow_releases:'.md5($title.$limit);
+        $cacheKey = 'media:tvshow_releases:v2:'.md5(serialize([config('search.index_generation'), $title, $limit]));
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
             return $cached;

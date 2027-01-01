@@ -98,6 +98,7 @@ final readonly class ApiReleaseFilters
     {
         $music = $index === SecondarySearchIndex::Music;
         $query = DB::table($music ? 'musicinfo' : 'bookinfo')->select('id');
+        $fields = [];
         foreach ($this->metadata as $key => $value) {
             $column = match ($key) {
                 default => throw new \LogicException('Unsupported metadata filter'),
@@ -106,6 +107,7 @@ final readonly class ApiReleaseFilters
             if ($key === 'year') {
                 $query->where($column, $value);
             } else {
+                $fields[$column] = $value;
                 $query->whereRaw("$column LIKE ? ESCAPE '!'", [self::pattern($value)]);
             }
         }
@@ -118,9 +120,8 @@ final readonly class ApiReleaseFilters
 
         // Use the text index for candidates, then verify each field against its own column.
         // Year-only queries and index misses can still use the local metadata tables.
-        $terms = trim(implode(' ', [$text, $this->metadata['artist'] ?? $this->metadata['author'] ?? '', $this->metadata['album'] ?? $this->metadata['title'] ?? '']));
-        if ($terms !== '' && Search::isAvailable()) {
-            $candidates = Search::searchSecondary($index, $terms, 2000)['id'];
+        if (($fields !== [] || $text !== '') && Search::isAvailable()) {
+            $candidates = Search::searchSecondaryIdsByFields($index, $fields, 2000, $text);
             if ($candidates !== []) {
                 $query->whereIntegerInRaw('id', $candidates);
             }

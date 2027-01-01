@@ -194,8 +194,6 @@ class SearchController extends BasePageController
             return null;
         }
 
-        usort($suggestions, static fn (array $a, array $b): int => (int) $b['docs'] <=> (int) $a['docs']);
-
         return $suggestions[0]['suggest'] !== $searchQuery ? $suggestions[0]['suggest'] : null;
     }
 }

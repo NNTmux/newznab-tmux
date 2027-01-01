@@ -634,6 +634,7 @@ class ElasticSearchDriver implements SearchDriverInterface
             $suggestions = $this->suggestFallback($query, $index);
         }
 
+        usort($suggestions, static fn (array $a, array $b): int => $b['docs'] <=> $a['docs']);
         if (! empty($suggestions)) {
             Cache::put($cacheKey, $suggestions, now()->addMinutes($this->config['cache_minutes'] ?? self::CACHE_TTL_MINUTES));
         }
@@ -3563,6 +3564,16 @@ class ElasticSearchDriver implements SearchDriverInterface
 
             return ['id' => [], 'data' => []];
         }
+    }
+
+    /**
+     * @param  array<string, string>  $fields
+     * @return list<int>
+     */
+    public function searchSecondaryIdsByFields(SecondarySearchIndex $index, array $fields, int $limit, string $text = ''): array
+    {
+        // Keep the existing combined Elasticsearch query and candidate order.
+        return $this->searchSecondary($index, trim(implode(' ', [$text, ...array_values($fields)])), $limit)['id'];
     }
 
     /**

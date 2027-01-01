@@ -151,7 +151,7 @@ class Video extends Model
      */
     public static function getSeriesList(mixed $uid, string $letter = '', string $showname = ''): array
     {
-        $cacheKey = 'video_series_list:'.md5(serialize([(string) $uid, $letter, $showname]));
+        $cacheKey = 'video_series_list:v2:'.md5(serialize([config('search.index_generation'), (string) $uid, $letter, $showname]));
 
         return Cache::remember($cacheKey, now()->addMinutes((int) config('nntmux.cache_expiry_medium', 60)), function () use ($uid, $letter, $showname): array {
             return self::getSeriesListUncached($uid, $letter, $showname);

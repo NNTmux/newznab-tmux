@@ -138,4 +138,38 @@ final class ReleaseNameQueryTest extends TestCase
         self::assertSame('acronis*', ReleaseNameQuery::fromString('acronis*')->manticore());
         self::assertSame('"acronis"', ReleaseNameQuery::fromString('"acronis"')->manticore());
     }
+
+    public function test_short_titles_are_whole_words_unless_wildcards_are_explicit(): void
+    {
+        foreach (['It', 'Up', 'ÅÄ', 'A2'] as $title) {
+            $query = ReleaseNameQuery::fromString($title);
+            self::assertSame(mb_strtolower($title), $query->manticore());
+            self::assertSame(mb_strtolower($title), $query->elasticsearch()['query_string']['query']);
+            [, $bindings] = $query->sqlPredicate('searchname');
+            self::assertSame(0, preg_match('~'.$bindings[0].'~u', mb_strtolower($title).'x'));
+        }
+        self::assertSame('*it*', ReleaseNameQuery::fromString('*It*')->manticore());
+        self::assertSame('*its*', ReleaseNameQuery::fromString('Its')->manticore());
+    }
+
+    public function test_start_anchor_is_preserved_on_terms_phrases_and_explicit_prefixes(): void
+    {
+        $query = ReleaseNameQuery::fromString('^It');
+        self::assertSame('^it', $query->manticore());
+        self::assertSame(['span_first' => ['match' => ['span_term' => ['plainsearchname' => 'it']], 'end' => 1]], $query->elasticsearch());
+        self::assertSame('^matrix', ReleaseNameQuery::fromString('^Matrix')->manticore());
+        self::assertSame('(^it !(x265))', ReleaseNameQuery::fromString('^it -x265')->manticore());
+        self::assertSame('(^it | ^up)', ReleaseNameQuery::fromString('^it | ^up')->manticore());
+        self::assertSame('', ReleaseNameQuery::fromString('^')->manticore());
+        self::assertSame('', ReleaseNameQuery::fromString('^*')->manticore());
+
+        $prefix = ReleaseNameQuery::fromString('^it*');
+        self::assertSame('^it*', $prefix->manticore());
+        self::assertSame('it*', $prefix->elasticsearch()['span_first']['match']['span_multi']['match']['wildcard']['plainsearchname']);
+        foreach (['^"It Follows"', '"^It Follows"'] as $input) {
+            $phrase = ReleaseNameQuery::fromString($input);
+            self::assertSame('"^it follows"', $phrase->manticore());
+            self::assertSame(2, $phrase->elasticsearch()['span_first']['end']);
+        }
+    }
 }

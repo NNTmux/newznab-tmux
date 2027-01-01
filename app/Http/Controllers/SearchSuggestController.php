@@ -44,7 +44,7 @@ class SearchSuggestController extends Controller
             ]);
         }
 
-        if (strlen($query) < 2) {
+        if (mb_strlen($query) < 2) {
             return response()->json([
                 'success' => true,
                 'suggestions' => [],
@@ -103,18 +103,11 @@ class SearchSuggestController extends Controller
         try {
             $suggestions = $this->searchEngine->suggest($query, $index);
 
-            // Get the best suggestion (highest doc count)
-            $bestSuggestion = null;
-            if (! empty($suggestions)) {
-                usort($suggestions, fn ($a, $b) => $b['docs'] - $a['docs']);
-                $bestSuggestion = $suggestions[0]['suggest'] ?? null;
-            }
-
             return response()->json([
                 'success' => true,
                 'query' => $query,
                 'suggestions' => array_map(fn ($s) => $s['suggest'], $suggestions),
-                'best' => $bestSuggestion,
+                'best' => $suggestions[0]['suggest'] ?? null,
             ]);
         } catch (\Throwable $e) {
             return response()->json([
@@ -152,7 +145,7 @@ class SearchSuggestController extends Controller
 
         try {
             // Get autocomplete suggestions
-            if ($this->searchEngine->isAutocompleteEnabled() && strlen($query) >= 2) {
+            if ($this->searchEngine->isAutocompleteEnabled() && mb_strlen($query) >= 2) {
                 $autocomplete = $this->searchEngine->autocomplete($query, $index);
                 $response['autocomplete'] = array_map(fn ($s) => $s['suggest'], $autocomplete);
             }
@@ -161,7 +154,6 @@ class SearchSuggestController extends Controller
             if ($this->searchEngine->isSuggestEnabled() && ! empty($query)) {
                 $suggestions = $this->searchEngine->suggest($query, $index);
                 if (! empty($suggestions)) {
-                    usort($suggestions, fn ($a, $b) => $b['docs'] - $a['docs']);
                     $response['suggest'] = $suggestions[0]['suggest'] ?? null;
                 }
             }
