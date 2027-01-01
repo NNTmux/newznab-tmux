@@ -19,7 +19,7 @@ final readonly class MiscReview
 
     private const string EPISODE = '/^(.*?)\b(?:s(\d+)[ ._-]?ep?|(\d+)x)[ ._-]?(\d+)\b/i';
 
-    private const string MOVIE = '/^(.+?)\s*\(((?:19|20)\d{2})\)(.*)$/u';
+    private const string MOVIE = '/^(.+?)(?:\s*\(|[ ._-]+)((?:19|20)\d{2})(?=$|[) ._-])\)?(.*)$/u';
 
     public function __construct(public string $reason, public ?int $category = null) {}
 
@@ -33,7 +33,7 @@ final readonly class MiscReview
         string $subject = '',
         string $poster = '',
     ): self {
-        $videos = $documents = $audio = $installers = [];
+        $videos = $documents = $audio = $installers = $dvd = [];
         foreach (array_unique($files) as $file) {
             $file = str_replace('\\', '/', $file);
             if (preg_match('/(?:^|[ ._\/-])(?:sample|trailer|proof|extras?)(?:[ ._\/-]|$)/i', $file)) {
@@ -41,6 +41,8 @@ final readonly class MiscReview
             }
             if (preg_match(ReleaseContent::INSTALLER, $file) || preg_match('/\.(dll|pak|unity3d|uasset|vpk|bsa|ba2)$/i', $file)) {
                 $installers[] = $file;
+            } elseif (preg_match('~(?:^|/)VIDEO_TS/(VIDEO_TS\.IFO|VTS_\d{2}_[1-9]\.VOB)$~i', $file, $part)) {
+                $dvd[] = $part[1];
             } elseif (preg_match(ReleaseContent::VIDEO, $file)) {
                 $videos[] = pathinfo($file, PATHINFO_FILENAME);
             } elseif (preg_match(ReleaseContent::AUDIO, $file)) {
@@ -49,7 +51,7 @@ final readonly class MiscReview
                 $documents[] = $file;
             }
         }
-        if (count(array_filter([$videos, $documents, $audio, $installers])) > 1 || count($videos) > 1) {
+        if (count(array_filter([$videos, $documents, $audio, $installers, $dvd])) > 1) {
             return new self('Conflicting payloads');
         }
 
@@ -58,22 +60,54 @@ final readonly class MiscReview
         $match = $pass->bestResult;
         $stem = $videos[0] ?? '';
         $name = $context->releaseName;
-        $resolution = VideoResolution::detect($name.' '.$stem);
+        $resolution = VideoResolution::detect($name.' '.implode(' ', $videos));
         if ($resolution === VideoResolution::Ambiguous) {
             return new self('Conflicting resolutions');
         }
 
-        if ($match->categoryId === Category::XXX_JAV && XxxCategorizer::productCode($context) !== null
-            && $documents === [] && $installers === [] && $audio === []
+        if ($documents === [] && $installers === [] && $audio === [] && $dvd === [] && count($videos) <= 1
             && ($stem === '' || self::key($stem) === self::key($title))) {
-            return new self($match->matchedBy, Category::XXX_JAV);
+            if ($match->categoryId === Category::XXX_JAV && XxxCategorizer::productCode($context) !== null) {
+                return new self($match->matchedBy, Category::XXX_JAV);
+            }
+            if ($context->isAdultGroup() && ! AdultContent::hasMainstreamStructure($context)) {
+                if ($context->hasConfirmedAdultContent() && in_array($match->categoryId,
+                    [Category::XXX_VR, Category::XXX_HD, Category::XXX_UHD, Category::XXX_SD, Category::XXX_OTHER], true)) {
+                    return new self('Adult studio or video markers', $match->categoryId);
+                }
+                if ($stem !== '' && ($quality = AdultContent::videoCategory($stem)) !== null
+                    && preg_match('/(?:creampie|threesome|step(?:son|mom|sister)|pornovideoshub|^n0\d{3}[ ._-]|^ph[a-f0-9]{13}[_ .-])/i', $stem)) {
+                    return new self('Matching adult clip and resolution', $quality);
+                }
+            }
         }
 
+        // DVD rips may bundle advertising shortcuts unrelated to the film.
+        if ($dvd !== []) {
+            $files = preg_grep('/\.url$/i', $files, PREG_GREP_INVERT) ?: [];
+        }
         // A comic or film in an adult post must never become a general publication or movie.
         if ($context->hasAdultMarkers() || $context->isAdultGroup()
             || preg_match('/erotic|xxx|hentai|anime/i', $context->groupName)
             || preg_match('/eroti[ck]|xxx|porn|hentai|incest|bdsm|18\+|\b(?:sex|adult|nsfw)\b/i', $title.' '.$subject.' '.implode(' ', $files))) {
             return new self('Protected content');
+        }
+
+        if ($context->hasStandaloneSeasonToken() && $videos !== []) {
+            return self::season($pass, $videos);
+        }
+        if (count($videos) > 1) {
+            return new self('Conflicting payloads');
+        }
+        if ($dvd !== []) {
+            if (preg_grep('/^VIDEO_TS\.IFO$/i', $dvd) && preg_grep('/^VTS_/i', $dvd)
+                && preg_match(self::MOVIE, $title, $film) && preg_match('/\b(?:nl[ ._-]*subs?|subbed)\b/i', $film[3])
+                && ! preg_match('/\b(?:season|episode|series|seizoen|concert|dvds)\b/i', $name) && ! $context->hasStandaloneSeasonToken()
+                && ! $context->hasEpisodeToken()) {
+                return new self('Film title and DVD structure', Category::MOVIE_DVD);
+            }
+
+            return new self('Unverified DVD');
         }
 
         if ($documents !== []) {
@@ -103,6 +137,34 @@ final readonly class MiscReview
         }
 
         return self::video($pipeline, $pass, $title, $stem, $resolution);
+    }
+
+    /** @param list<string> $videos */
+    private static function season(CategorizationPassable $pass, array $videos): self
+    {
+        $match = $pass->bestResult;
+        if (! in_array($match->categoryId, Category::TV_GROUP, true)
+            || ! preg_match('/^(.+?)[ ._-]+S(\d{1,3})\b/i', $pass->context->releaseName, $season)) {
+            return new self('Unverified season');
+        }
+        $series = self::key($season[1]);
+        $episodes = [];
+        foreach ($videos as $stem) {
+            if (! preg_match(self::EPISODE, str_replace('_', ' ', $stem), $episode)
+                || (int) ($episode[2].$episode[3]) !== (int) $season[2]
+                || AdultContent::hasExplicitMarker($stem)) {
+                return new self('Season mismatch');
+            }
+            $show = self::key($episode[1]);
+            if ($show !== $series && ! ($show === 'disney '.$series && $pass->context->matchesPattern('/\bDSNP\b/i'))) {
+                return new self('Series mismatch');
+            }
+            $episodes[(int) $episode[4]] = true;
+        }
+
+        return count($episodes) >= 2
+            ? new self('Matching season episodes', $match->categoryId)
+            : new self('Unverified season');
     }
 
     /** @param list<string> $installers */
@@ -159,6 +221,10 @@ final readonly class MiscReview
             return new self($match->matchedBy, $match->categoryId);
         }
         if ($stem === '') {
+            if (preg_match('/^.+? - (?:[2-9]|[1-9]\d) (?:films|movies) - (?:mp4|mkv) - .+subs?$/i', $name)) {
+                return new self('Counted movie collection', Category::MOVIE_OTHER);
+            }
+
             return new self('Insufficient title evidence');
         }
 
@@ -185,15 +251,43 @@ final readonly class MiscReview
             }
         }
         if ($context->hasEpisodeToken() || $context->hasStandaloneSeasonToken() || $file->hasEpisodeToken()
-            || $file->hasStandaloneSeasonToken() || preg_match('/\b(?:season|episode|staffel|seizoen|series?|miniseries?|folge|aflevering)\b/i', $name.' '.$stem)) {
+            || $file->hasStandaloneSeasonToken() || $context->hasSportSourceTag()
+            || preg_match('/\b(?:season|episode|staffel|seizoen|series?|miniseries?|folge|aflevering|grand[ ._-]prix|formul[ae][ ._-]?1|kwalificatie|qualifying|concert)\b/i', $name.' '.$stem)) {
             return new self('Possible series');
+        }
+
+        return self::movie($pipeline, $pass, $title, $stem, $resolution);
+    }
+
+    private static function movie(CategorizationPipeline $pipeline, CategorizationPassable $pass, string $title, string $stem, ?VideoResolution $resolution): self
+    {
+        $context = $pass->context;
+        $category = $pass->bestResult->categoryId;
+        $isMovie = in_array($category, Category::MOVIES_GROUP, true);
+
+        // Compact scene basenames need an independently recognizable release format.
+        if (self::key($title) === self::key($stem)
+            && preg_match('/^(?:watchable-[a-z0-9]{4,}(?:19|20)\d{2}(?:-readnfo)?(?:-us)?-2160|afo-[a-z]{6,}-2160(?:hdr|dv)-web|undertakers-[a-z0-9]{6,}-rn-h265-uhd)$/i', $stem)) {
+            return new self('Matching UHD scene video', Category::MOVIE_UHD);
+        }
+        // An opaque display name can hide a complete scene name in both the subject and the video.
+        if ($pass->lockedToMisc && preg_match(self::MOVIE, $stem, $video)
+            && $resolution !== null && preg_match(ReleaseContext::WEB_SOURCE, $stem)
+            && str_contains(' '.self::key($context->sourceName).' ', ' '.self::key($stem).' ')) {
+            $film = $pipeline->evaluate($context->groupId, $stem, groupName: $context->groupName)->bestResult;
+            if (in_array($film->categoryId, Category::MOVIES_GROUP, true)) {
+                return new self('Matching movie subject and video', $film->categoryId);
+            }
         }
         if (preg_match(self::MOVIE, $title, $movie) && preg_match(self::MOVIE, $stem, $video)
             && $movie[2] === $video[2] && self::key($movie[1]) === self::key($video[1])
             && preg_match('/\pL/u', $movie[1]) && ! $pass->lockedToMisc
+            && ($isMovie || $category === Category::OTHER_MISC)
+            && (str_contains($title, '('.$movie[2].')') || $isMovie
+                || preg_match('/\b(?:nl[ ._-]*subs?|gp[ ._-]m|blu[ ._-]?ray|web[ ._-]?(?:rip|dl)|dvd[ ._-]?rip)\b/i', $movie[3]))
+            && ! preg_match('/\b(?:19|20)\d{2}[ ._-]\d{2}[ ._-]\d{2}\b/', $context->releaseName.' '.$stem)
             && preg_match('/\b(?:nl[ ._-]*subs?|subbed|subtitles?|(?:480|576|720|1080|2160)[pi]|blu[ ._-]?ray|web[ ._-]?(?:rip|dl)|dvd[ ._-]?rip|[xh]26[45]|hevc)\b/i', $movie[3].' '.$video[3])) {
-            return new self('Matching film and video', in_array($match->categoryId, Category::MOVIES_GROUP, true)
-                ? $match->categoryId : ($resolution?->category(true) ?? Category::MOVIE_OTHER));
+            return new self('Matching film and video', $isMovie ? $category : ($resolution?->category(true) ?? Category::MOVIE_OTHER));
         }
 
         return new self('Insufficient video evidence');

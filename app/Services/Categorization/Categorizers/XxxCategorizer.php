@@ -160,7 +160,11 @@ class XxxCategorizer extends AbstractCategorizer
             return new CategorizationResult(Category::XXX_JAV, 0.95, 'jav_code');
         }
 
-        if ($context->isAdultGroup() && preg_match(self::JAV_CODE_AT_START, $name) && ! preg_match(self::SCENE_DATE, $name)) {
+        // Compact codes and short serials need both an adult group and a separate video height.
+        if ($context->isAdultGroup() && ! preg_match(self::SCENE_DATE, $name)
+            && (preg_match(self::JAV_CODE_AT_START, $name)
+                || (preg_match('/^(?!(?:cam|vid|img|dsc|clip|video|part|vol|disc|file)(?:\d|[ .-]))[a-z]{3,5}(?:\d{3}|[ .-]\d{2})[ .-]\d{3,4}[pi]$/i', $name)
+                    && AdultContent::videoCategory($name) !== null))) {
             return new CategorizationResult(Category::XXX_JAV, 0.9, 'jav_code_adult_group');
         }
 

@@ -324,6 +324,7 @@ class AdditionalProcessingReleaseFileManagerTest extends TestCase
 
     public function test_season_pack_files_are_not_matched_to_predb_one_by_one(): void
     {
+        $this->createReleaseCategoriesTable();
         DB::table('releases')->insert(['searchname' => 'Show.S01.1080p.WEB-DL-GRP'] + $this->releaseRow());
         Search::shouldReceive('updateRelease')->with(1);
         $nameFixing = new CountingNameFixingService;
@@ -332,11 +333,13 @@ class AdditionalProcessingReleaseFileManagerTest extends TestCase
         $context->seasonPack = true;
 
         $manager->addFileInfo(['name' => 'Show.S01E01.1080p.WEB-DL-GRP.mkv', 'size' => 2048], $context, '\\.sfv');
+        $manager->addFileInfo(['name' => 'Show.S01E02.1080p.WEB-DL-GRP.mkv', 'size' => 2048], $context, '\\.sfv');
         $manager->processReleaseNameFromRar(['file_list' => [['name' => 'Show.S01E10.1080p.WEB-DL-GRP.mkv']]], $context);
         $manager->finalizeRelease($context, false);
 
         $this->assertSame(0, $nameFixing->matchPreDbFilesCalls);
         $this->assertSame('Show.S01.1080p.WEB-DL-GRP', DB::table('releases')->where('id', 1)->value('searchname'));
+        self::assertContains((int) $context->release->categories_id, [Category::TV_HD, Category::TV_WEBDL]);
     }
 
     public function test_season_pack_lists_every_episode_while_other_releases_keep_eleven_files(): void

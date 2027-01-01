@@ -134,6 +134,47 @@ final class RepairMiscTest extends TestCase
         }
     }
 
+    public function test_season_pack_is_previewed_then_applied_as_a_whole(): void
+    {
+        $season = 'Sherlock-S04-1080p-NF-WEBDL-H264-EAC3-GP-TV-NLSubs';
+        $this->release(1, $season, 20, 2);
+        DB::table('release_files')->delete();
+        foreach (['Sherlock-S04E01-First-1080p.mkv', 'Sherlock-S04E03-Last-1080p.mkv', 'sample.mkv'] as $file) {
+            DB::table('release_files')->insert(['releases_id' => 1, 'name' => $season.'/'.$file]);
+        }
+        $this->artisan('releases:repair-misc', ['--details' => true])->expectsOutputToContain('Matching season episodes')->assertSuccessful();
+        $this->assertDatabaseHas('releases', ['id' => 1, 'categories_id' => 20]);
+        Search::shouldReceive('bulkInsertReleases')->once()->andReturn(['success' => 1, 'errors' => 0]);
+        $this->artisan('releases:repair-misc', ['--execute' => true])->assertSuccessful();
+        $release = DB::table('releases')->first();
+        self::assertContains((int) $release->categories_id, Category::TV_GROUP);
+        self::assertSame($season, $release->searchname);
+    }
+
+    public function test_garbled_name_needs_both_movie_subject_and_matching_file(): void
+    {
+        $pipeline = app(CategorizationPipeline::class);
+        $file = 'In.The.Heart.Of.The.Sea.2015.1080p.AMZN.WEB-DL.H264-GPRS';
+        $title = 'testtwhwhh rywhwyhwyrh';
+        $movie = MiscReview::inspect($pipeline, $title, 2, '', [$file.'.mkv'], $file.'.par2 yEnc');
+        self::assertContains($movie->category, Category::MOVIES_GROUP);
+        self::assertNull(MiscReview::inspect($pipeline, $title, 2, '', [$file.'.mkv'], 'Other.par2 yEnc')->category);
+    }
+
+    public function test_compact_codes_are_restricted_to_adult_groups_and_video_heights(): void
+    {
+        $service = app(CategorizationService::class);
+        foreach (['SMA528.450p', 'TBL021.420p', 'IRO.65.1088p', 'hnd489.1080p'] as $name) {
+            foreach ([$name, str_replace('.', ' ', $name)] as $form) {
+                self::assertSame(Category::XXX_JAV, $service->determineImportedCategory(20, 1, $form, null, ''), $form);
+                self::assertNotSame(Category::XXX_JAV, $service->determineCategory(2, $form)['categories_id']);
+            }
+        }
+        foreach (['IMG123.720p', 'SMA528', 'CAM.65.1080p', 'SMA2025.1080p', 'SMA528.100p'] as $name) {
+            self::assertNotSame(Category::XXX_JAV, $service->determineCategory(1, $name)['categories_id'], $name);
+        }
+    }
+
     public function test_reports_index_failure_after_commit(): void
     {
         $this->release(1);
@@ -152,6 +193,25 @@ final class RepairMiscTest extends TestCase
     /** @return iterable<string,array{string,list<string>,?int,3?:string}> */
     public static function cases(): iterable
     {
+        yield 'season mixed shows' => ['Example-S04-1080p-WEBDL-H264', ['Example.S04E01.mkv', 'Another.S04E02.mkv'], null];
+        yield 'season mismatch' => ['Example-S04-1080p-WEBDL-H264', ['Example.S04E01.mkv', 'Example.S03E02.mkv'], null];
+        yield 'same episode twice' => ['Example-S04-1080p-WEBDL-H264', ['Example.S04E01.mkv', 'Example.S04E01.mp4'], null];
+        yield 'season conflicting quality' => ['Example-S04-1080p-WEBDL-H264', ['Example.S04E01.mkv', 'Example.S04E02.2160p.mkv'], null];
+        yield 'season mixed media' => ['Example-S04-1080p-WEBDL-H264', ['Example.S04E01.mkv', 'Example.S04E02.mkv', 'setup.exe'], null];
+        yield 'studio' => ['Shoplyfter - Example Name', ['Shoplyfter - Example Name.mp4'], Category::XXX_OTHER, self::ADULT];
+        yield 'numbered adult clip' => ['n0264.1080p', ['n0264.1080p.mp4'], Category::XXX_HD, self::ADULT];
+        yield 'numbered clip outside group' => ['n0264.1080p', ['n0264.1080p.mp4'], null];
+        yield 'unverified adult clip' => ['n0264.1080p', [], null, self::ADULT];
+        yield 'VR' => ['Example4K.3840p_VR', ['Example4K.3840p_VR.mp4'], Category::XXX_VR, self::ADULT];
+        yield 'opaque' => ['dc49bb14239a61ba9230a53b021da0ea', ['dc49bb14239a61ba9230a53b021da0ea.mkv'], null];
+        yield 'opaque adult' => ['dc49bb14239a61ba9230a53b021da0ea.1080p', ['dc49bb14239a61ba9230a53b021da0ea.1080p.mp4'], null, self::ADULT];
+        yield 'short movie' => ['Musk.2026.1080p.x264-MP4', ['Musk.2026.1080p.x264-MP4.mp4'], Category::MOVIE_HD];
+        yield 'compact UHD' => ['watchable-runner2026-2160', ['watchable-runner2026-2160.mkv'], Category::MOVIE_UHD];
+        yield 'unverified UHD' => ['watchable-runner2026-2160', ['different.mkv'], null];
+        yield 'collection' => ['Dirty Harry - 5 films - mp4 - dutch subs', [], Category::MOVIE_OTHER];
+        yield 'DVD' => ['T-34 2018 NL subs', ['film/VIDEO_TS/VIDEO_TS.IFO', 'film/VIDEO_TS/VTS_01_1.VOB', 'Adult advertisement.url'], Category::MOVIE_DVD];
+        yield 'incomplete DVD' => ['T-34 2018 NL subs', ['film/VIDEO_TS/VIDEO_TS.IFO'], null];
+        yield 'sports' => ['Formule1.2026.Grand.Prix.Kwalificatie.1080p', ['Formule1.2026.Grand.Prix.Kwalificatie.1080p.mkv'], null];
         yield 'film' => ['Because of the Cats (1973) NLsub', ['Because of the Cats (1973) NLsub.mkv', 'trailer.mp4', 'cover.jpg', 'sub.srt'], 2999];
         yield 'year only' => ['Film (1973)', ['Film (1973).mkv'], null];
         yield 'different film' => ['Film (1973) NLsub', ['Other (1973).mkv'], null];

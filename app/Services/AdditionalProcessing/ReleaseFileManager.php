@@ -15,6 +15,7 @@ use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
 use App\Services\Categorization\CategorizationPipeline;
 use App\Services\Categorization\MiscReview;
 use App\Services\Categorization\ReleaseContent;
+use App\Services\Categorization\ReleaseContext;
 use App\Services\Categorization\SecondaryCategories;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\NameFixing\Data\ReleaseIdentity;
@@ -265,9 +266,12 @@ class ReleaseFileManager
             $this->matchFileNamesToPreDb(array_values($context->pendingReleaseFiles), $context);
         }
 
+        // A season can gain a category without allowing any one episode to rename it.
         $reviewFiles = ! $context->releaseHasPassword && ! $context->archiveListingIncomplete
-            && ! $context->protectsReleaseNameFromFileNames()
-            && in_array((int) $context->release->categories_id, MiscReview::CATEGORIES, true);
+            && in_array((int) $context->release->categories_id, MiscReview::CATEGORIES, true)
+            && ! $context->archivesAreCompanions
+            && (! $context->protectsReleaseNameFromFileNames()
+                || (new ReleaseContext((string) $context->release->searchname, $context->release->groups_id))->hasStandaloneSeasonToken());
         $updateRows = ['haspreview' => 0];
 
         // Check for existing samples

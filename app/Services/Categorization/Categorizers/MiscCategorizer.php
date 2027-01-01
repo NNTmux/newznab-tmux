@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Categorization\Categorizers;
 
 use App\Models\Category;
+use App\Services\Categorization\AdultContent;
 use App\Services\Categorization\CategorizationResult;
 use App\Services\Categorization\ReleaseContext;
 use App\Traits\DetectsHashedNames;
@@ -34,15 +35,20 @@ class MiscCategorizer extends AbstractCategorizer
         $analysis ??= $this->inspectSignals($name);
         $coreName = $analysis['coreName'];
 
-        $structured = in_array('scene_audio', $analysis['markers'], true)
-            || ($context->hasEpisodeToken() && array_intersect(['resolution', 'codec', 'source'], $analysis['markers']) !== []);
+        $markers = $analysis['markers'];
+        $structured = in_array('scene_audio', $markers, true)
+            || (($context->hasEpisodeToken() || $context->hasStandaloneSeasonToken())
+                && array_intersect(['resolution', 'codec', 'source'], $markers) !== [])
+            || (in_array('year', $markers, true) && in_array('resolution', $markers, true)
+                && ! preg_match('/\b(?:19|20)\d{2}[ ._-]\d{2}[ ._-]\d{2}\b/', $name));
         if ($result = $this->checkHash($name, $coreName, $structured)) {
             return $result;
         }
 
         // Separators distinguish a label and number or a short film title and year
         // from one long digit run. Leave identification to the domain pipes.
-        if (in_array('numbered_video', $analysis['markers'], true)
+        if (in_array('numbered_video', $markers, true)
+            || ($context->isAdultGroup() && (AdultContent::hasExplicitMarker($name) || AdultContent::hasGroupEvidence($context)))
             || $structured || XxxCategorizer::productCode($context) !== null) {
             return $this->noMatch();
         }
