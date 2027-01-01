@@ -469,7 +469,8 @@ class BookCategorizer extends AbstractCategorizer
 
     protected function hasVideoReleaseMarkers(string $name): bool
     {
-        return preg_match('/\b(?:720p|1080p|2160p|4k)\b/i', $name) === 1
-            && preg_match('/\b(?:WEB[._ -]?DL|WEBRip|HDTV|BluRay|BDRip|DVDRip|x264|x265|HEVC|HDR|Remux|AVC)\b/i', $name) === 1;
+        return preg_match('/\b(?:[xh][ ._-]?26[45]|HEVC|AV1|480p|576p|720p|1080[pi]|2160p|UHD|Remux)\b/i', $name) === 1
+            || (preg_match('/\b(?:4k|S\d{1,3}E\d+)\b/i', $name) === 1
+                && preg_match('/\b(?:WEB[._ -]?DL|WEBRip|HDTV|BluRay|BDRip|DVDRip|HDR|AVC)\b/i', $name) === 1);
     }
 }

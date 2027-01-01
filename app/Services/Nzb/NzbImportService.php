@@ -12,6 +12,7 @@ use App\Models\Release;
 use App\Models\UsenetGroup;
 use App\Services\BlacklistService;
 use App\Services\Categorization\CategorizationService;
+use App\Services\Categorization\MiscReview;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\ReleaseCleaningService;
 use App\Services\Releases\ReleaseDuplicateFinder;
@@ -361,11 +362,15 @@ class NzbImportService
     protected function scanNZBFile(mixed &$nzbXML, mixed $nzbFileName = '', mixed $source = ''): NzbImportStatus
     {
         $totalFiles = $totalSize = $groupID = 0;
+        $fileNames = [];
         $isBlackListed = $groupName = $firstName = $posterName = $postDate = false;
 
         // Go through the NZB, get the details, look if it's blacklisted, look if we have the groups.
         foreach ($nzbXML->file as $file) {
             $totalFiles++;
+            if (preg_match('/"([^"]+)"\s*(?:yEnc|$)/i', (string) $file->attributes()->subject, $posted)) {
+                $fileNames[] = $posted[1];
+            }
             $groupID = -1;
 
             // Get the nzb info.
@@ -460,6 +465,7 @@ class NzbImportService
                 'groups_id' => $groupID,
                 'groupName' => $groupName,
                 'totalFiles' => $totalFiles,
+                'fileNames' => $fileNames,
                 'totalSize' => $totalSize,
                 'nzbCategoryId' => $this->resolveNzbCategoryId($nzbXML),
             ]
@@ -606,6 +612,10 @@ class NzbImportService
             $escapedFromName,
             (string) $subject,
         );
+        if (in_array($categoryId, MiscReview::CATEGORIES, true) && ! empty($nzbDetails['fileNames'])) {
+            $categoryId = MiscReview::inspect($this->category->getPipeline(), $escapedSearchName,
+                $nzbDetails['groups_id'], null, $nzbDetails['fileNames'], (string) $subject, (string) $escapedFromName)->category ?? $categoryId;
+        }
 
         $relID = Release::insertRelease(
             [

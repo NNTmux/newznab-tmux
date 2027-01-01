@@ -34,14 +34,16 @@ class MiscCategorizer extends AbstractCategorizer
         $analysis ??= $this->inspectSignals($name);
         $coreName = $analysis['coreName'];
 
-        if ($result = $this->checkHash($name, $coreName)) {
+        $structured = in_array('scene_audio', $analysis['markers'], true)
+            || ($context->hasEpisodeToken() && array_intersect(['resolution', 'codec', 'source'], $analysis['markers']) !== []);
+        if ($result = $this->checkHash($name, $coreName, $structured)) {
             return $result;
         }
 
         // Separators distinguish a label and number or a short film title and year
         // from one long digit run. Leave identification to the domain pipes.
         if (in_array('numbered_video', $analysis['markers'], true)
-            || in_array('scene_audio', $analysis['markers'], true)) {
+            || $structured || XxxCategorizer::productCode($context) !== null) {
             return $this->noMatch();
         }
 
@@ -89,8 +91,8 @@ class MiscCategorizer extends AbstractCategorizer
         $coreName = $this->getCoreNameWithoutSeparators($cleaned);
 
         $patterns = [
-            'numbered_video' => '/^[a-z]{2,3}[ ._-]\d{3,5}[ ._-](?:480p|576p|720p|1080[pi]|2160p)$/i',
-            'scene_audio' => '/^[a-z0-9]+(?:-[a-z0-9]+)+-(?:FLAC|MP3)-(?:19|20)\d{2}-[a-z0-9]{1,12}$/i',
+            'numbered_video' => '/^(?=[a-z0-9]*[a-z])[a-z0-9]{2,6}[ ._-]\d{3,5}[ ._-]\d{3,4}[pi]$/i',
+            'scene_audio' => '/^(?:[a-z0-9]+(?:-[a-z0-9]+)+-(?:FLAC|MP3)-(?:19|20)\d{2}|[a-z0-9][a-z0-9 ._&\x27-]*-[a-z0-9][a-z0-9 ._&\x27-]*-WEB-FLAC-(?:16|24)bit)-[a-z0-9]{1,12}$/i',
             'season_episode' => '/\bS\d{1,3}[._ -]?E\d{1,4}\b/i',
             'season_pack' => '/\bS\d{1,3}\b/i',
             'resolution' => '/\b(480p|576p|720p|1080[pi]?|2160p|4k|uhd)\b/i',
@@ -126,7 +128,7 @@ class MiscCategorizer extends AbstractCategorizer
         ];
     }
 
-    protected function checkHash(string $name, string $coreName): ?CategorizationResult
+    protected function checkHash(string $name, string $coreName, bool $structured): ?CategorizationResult
     {
         // MD5 hash (32 hex characters)
         if ($this->isBoundedMd5Hash($name)) {
@@ -148,7 +150,8 @@ class MiscCategorizer extends AbstractCategorizer
             return $this->matched(Category::OTHER_HASHED, 0.95, 'hash_generic');
         }
 
-        if ($this->isBase64LikeToken($name)) {
+        // A hyphenated scene suffix can resemble one encoded token. Still check each component.
+        if ($this->isBase64LikeToken($structured ? str_replace('-', ' ', $name) : $name)) {
             return $this->matched(Category::OTHER_HASHED, 0.9, 'hash_base64_like');
         }
 

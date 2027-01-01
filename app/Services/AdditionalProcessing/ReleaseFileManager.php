@@ -12,7 +12,10 @@ use App\Models\ReleaseFile;
 use App\Services\AdditionalProcessing\Config\ProcessingConfiguration;
 use App\Services\AdditionalProcessing\State\PersistenceMetricsCollector;
 use App\Services\AdditionalProcessing\State\ReleaseProcessingContext;
+use App\Services\Categorization\CategorizationPipeline;
+use App\Services\Categorization\MiscReview;
 use App\Services\Categorization\ReleaseContent;
+use App\Services\Categorization\SecondaryCategories;
 use App\Services\Configuration\ConfigurationProvider;
 use App\Services\NameFixing\Data\ReleaseIdentity;
 use App\Services\NameFixing\FileNameCleaner;
@@ -262,6 +265,9 @@ class ReleaseFileManager
             $this->matchFileNamesToPreDb(array_values($context->pendingReleaseFiles), $context);
         }
 
+        $reviewFiles = ! $context->releaseHasPassword && ! $context->archiveListingIncomplete
+            && ! $context->protectsReleaseNameFromFileNames()
+            && in_array((int) $context->release->categories_id, MiscReview::CATEGORIES, true);
         $updateRows = ['haspreview' => 0];
 
         // Check for existing samples
@@ -296,6 +302,7 @@ class ReleaseFileManager
             $updateRows,
             $processPasswords,
             $passwordStatus,
+            $reviewFiles,
         ): int {
             $inserted = $pendingReleaseFiles === []
                 ? 0
@@ -328,6 +335,10 @@ class ReleaseFileManager
                 DB::table('releases')->where('id', $context->release->id)->update($updateRows);
             }
 
+            if ($reviewFiles && $releaseFilesCount > 0) {
+                $this->reviewMiscFiles($context);
+            }
+
             return $inserted;
         }, 3);
 
@@ -339,6 +350,33 @@ class ReleaseFileManager
             $this->searchSyncCoordinator->request((int) $context->release->id);
         } catch (\Throwable) {
             Log::warning('Additional processing search synchronization failed', ['release_id' => $context->release->id]);
+        }
+    }
+
+    /** The release row is already locked by the finalization update. */
+    private function reviewMiscFiles(ReleaseProcessingContext $context): void
+    {
+        $release = $context->release;
+        $id = (int) $release->id;
+        $files = DB::table('release_files')->where('releases_id', $id)->pluck('name')->all();
+        $review = MiscReview::inspect(app(CategorizationPipeline::class), (string) $release->searchname,
+            $release->groups_id, $context->releaseGroupName, [...$files, ...$context->archiveFileNames],
+            (string) $release->name, (string) $release->fromname);
+        if ($review->category === null) {
+            return;
+        }
+
+        $changed = DB::table('releases')->where('id', $id)->where('guid', $release->guid)
+            ->where('categories_id', $release->categories_id)->where('searchname', $release->searchname)
+            ->where('groups_id', $release->groups_id)->where('passwordstatus', '<=', 0)
+            ->update(['categories_id' => $review->category, 'iscategorized' => 1]);
+        if ($changed) {
+            SecondaryCategories::syncChanges($release, ['categories_id' => $review->category]);
+            DB::afterCommit(static function () use ($release, $review): void {
+                $release->categories_id = $review->category;
+                $release->iscategorized = 1;
+                ReleaseBrowseService::bumpCacheVersion(60);
+            });
         }
     }
 

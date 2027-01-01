@@ -13,6 +13,7 @@ use App\Facades\Elasticsearch;
 use App\Facades\Search;
 use App\Models\Category;
 use App\Models\Predb;
+use App\Services\BlacklistService;
 use App\Services\CollectionCleanupService;
 use App\Services\IRCScraper;
 use App\Services\NameFixing\NameFixingService;
@@ -358,6 +359,23 @@ final class PredbMatchingTest extends TestCase
         $this->assertDatabaseHas('releases', ['id' => 1, 'searchname' => $episode, 'categories_id' => Category::TV_WEBDL, 'predb_id' => 7]);
         $this->assertDatabaseCount('release_categories', 1);
         $this->assertDatabaseHas('release_categories', ['releases_id' => 1, 'categories_id' => Category::TV_HD]);
+    }
+
+    public function test_import_uses_the_principal_video_in_later_nzb_subjects(): void
+    {
+        $this->app->instance(NzbService::class, $this->createMock(NzbService::class));
+        Search::shouldReceive('matchPredbExact')->andReturnNull();
+        Search::shouldReceive('updateRelease')->once()->with(1);
+        $service = new NzbImportService;
+        (new ReflectionProperty($service, 'blacklistService'))->setValue($service, $this->createStub(BlacklistService::class));
+        (new ReflectionProperty($service, 'allGroups'))->setValue($service, ['alt.binaries.test' => 1]);
+        $nzb = new \SimpleXMLElement('<nzb>
+            <file subject="&quot;example.par2&quot; yEnc" poster="poster" date="1790000000"><groups><group>alt.binaries.test</group></groups><segments><segment bytes="12">1</segment></segments></file>
+            <file subject="&quot;Lady in the Lake (1946).mkv&quot; yEnc" poster="poster" date="1790000000"><groups><group>alt.binaries.test</group></groups><segments><segment bytes="1024">2</segment></segments></file>
+        </nzb>');
+        $result = (new ReflectionMethod($service, 'scanNZBFile'))->invokeArgs($service, [&$nzb, 'Lady in the Lake (1946) NLsub']);
+        self::assertSame(NzbImportStatus::Inserted, $result);
+        $this->assertDatabaseHas('releases', ['id' => 1, 'categories_id' => Category::MOVIE_OTHER]);
     }
 
     public function test_import_continues_when_backend_fails(): void

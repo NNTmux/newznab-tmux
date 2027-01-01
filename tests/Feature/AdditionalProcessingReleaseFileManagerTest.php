@@ -171,6 +171,25 @@ class AdditionalProcessingReleaseFileManagerTest extends TestCase
         $this->assertNull(DB::table('releases')->where('id', 1)->value('additional_pp_claim_token'));
     }
 
+    #[TestWith([false, 2999])]
+    #[TestWith([true, 10])]
+    public function test_misc_review_uses_complete_files_at_finalization_without_renaming(bool $incomplete, int $expected): void
+    {
+        $name = 'Lady in the Lake (1946) NLsub';
+        DB::table('releases')->insert(['searchname' => $name, 'predb_id' => 42] + $this->releaseRow());
+        Search::shouldReceive('updateRelease')->once()->with(1);
+        $manager = $this->makeManager();
+        $context = new ReleaseProcessingContext(Release::query()->findOrFail(1));
+        $context->releaseGroupName = 'alt.binaries.misc';
+        $context->nzbHasRawMediaFile = true;
+        $context->archiveListingIncomplete = $incomplete;
+        $manager->addRawFileInfo(['name' => 'Lady in the Lake (1946).mkv', 'size' => 2048, 'date' => now(), 'pass' => false, 'crc32' => ''], $context);
+        $manager->finalizeRelease($context, false);
+
+        $this->assertDatabaseHas('releases', ['id' => 1, 'categories_id' => $expected, 'searchname' => $name, 'predb_id' => 42]);
+        self::assertSame($expected, (int) $context->release->categories_id);
+    }
+
     public function test_raw_media_files_are_queued_and_written_once_when_the_release_is_finalized(): void
     {
         DB::table('releases')->insert($this->releaseRow());

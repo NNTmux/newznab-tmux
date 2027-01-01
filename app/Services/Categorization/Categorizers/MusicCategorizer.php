@@ -89,7 +89,7 @@ class MusicCategorizer extends AbstractCategorizer
             return $this->matched(Category::MUSIC_PODCAST, 0.7, 'fallback_podcast_group');
         }
 
-        if ($result = $this->checkMusicVideo($name, $context->categorizeForeign)) {
+        if ($result = $this->checkMusicVideo($name, $context->categorizeForeign, $isFromAudioGroup)) {
             return $result;
         }
 
@@ -242,7 +242,7 @@ class MusicCategorizer extends AbstractCategorizer
         return null;
     }
 
-    protected function checkMusicVideo(string $name, bool $categorizeForeign): ?CategorizationResult
+    protected function checkMusicVideo(string $name, bool $categorizeForeign, bool $audioGroup): ?CategorizationResult
     {
         // Music video indicators
         if (preg_match('/(?:^|[^a-zA-Z0-9])(?:Music\s*Video|Concert|Live\s*Show|Tour(?![a-z0-9])|Festival|MV|MTV)|\b(?:MVID|MVid)\b/i', $name)) {
@@ -258,7 +258,11 @@ class MusicCategorizer extends AbstractCategorizer
             }
         }
 
-        // Artist-title pattern with video format
+        // Film subtitles use the same dash as artist names.
+        if (! $audioGroup && ! preg_match('/\b(?:Official[ ._-]+(?:Music[ ._-]+)?Video|Unplugged|Acoustic|Live[ ._-]+(?:at|in)|Lyrics?[ ._-]+Video)\b/i', $name)) {
+            return null;
+        }
+
         if (preg_match('/^[A-Z0-9][A-Za-z0-9\.\s\&\'\(\)\-]+\s+\-\s+[A-Z0-9][A-Za-z0-9\.\s\&\'\(\)\-]+.*?\b(720p|1080[pi]|2160p|Bluray|x264|x265)\b/i', $name)) {
             if ($categorizeForeign && $this->checkForeign($name)) {
                 return $this->matched(Category::MUSIC_FOREIGN, 0.8, 'music_video_foreign');

@@ -141,16 +141,27 @@ class XxxCategorizer extends AbstractCategorizer
             return $this->matched(Category::XXX_JAV, 0.95, 'jav_fc2');
         }
 
-        if (preg_match('/\b(?:'.self::JAV_LABELS.')-(?!(?:19|20)\d{2}\b)\d{3,5}\b/i', $name) || preg_match(self::JAV_LABEL_AT_START, $name)) {
-            return $this->matched(Category::XXX_JAV, 0.95, 'jav_code');
+        if ($code = self::productCode($context)) {
+            return $code;
         }
 
         if (preg_match('/\bJAV\b/i', $name)) {
             return $this->matched(Category::XXX_JAV, 0.9, 'jav');
         }
 
+        return null;
+    }
+
+    /** Shared with the early hash check so its heuristics cannot hide a recognized product code. */
+    public static function productCode(ReleaseContext $context): ?CategorizationResult
+    {
+        $name = str_replace('_', ' ', $context->releaseName);
+        if (preg_match('/\b(?:'.self::JAV_LABELS.')-(?!(?:19|20)\d{2}\b)\d{3,5}\b/i', $name) || preg_match(self::JAV_LABEL_AT_START, $name)) {
+            return new CategorizationResult(Category::XXX_JAV, 0.95, 'jav_code');
+        }
+
         if ($context->isAdultGroup() && preg_match(self::JAV_CODE_AT_START, $name) && ! preg_match(self::SCENE_DATE, $name)) {
-            return $this->matched(Category::XXX_JAV, 0.9, 'jav_code_adult_group');
+            return new CategorizationResult(Category::XXX_JAV, 0.9, 'jav_code_adult_group');
         }
 
         return null;

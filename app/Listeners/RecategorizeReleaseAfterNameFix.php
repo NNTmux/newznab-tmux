@@ -7,6 +7,7 @@ namespace App\Listeners;
 use App\Events\ReleaseNameFixed;
 use App\Models\Release;
 use App\Services\Categorization\CategorizationService;
+use App\Services\Categorization\MiscReview;
 use App\Services\Categorization\SecondaryCategories;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -40,12 +41,19 @@ class RecategorizeReleaseAfterNameFix
         );
 
         $newCategoryId = (int) ($result['categories_id'] ?? $release->categories_id);
+        if (in_array($newCategoryId, MiscReview::CATEGORIES, true)) {
+            $files = DB::table('release_files')->where('releases_id', $release->id)->pluck('name')->all();
+            if ($files !== []) {
+                $newCategoryId = MiscReview::inspect($this->categorization->getPipeline(), $event->newName,
+                    $release->groups_id, null, $files, (string) $release->name, (string) $release->fromname)->category ?? $newCategoryId;
+            }
+        }
 
         if ((int) $release->categories_id === $newCategoryId && (int) $release->iscategorized === 1) {
             return;
         }
 
-        SecondaryCategories::update(Release::query()->whereKey($release->id)->where('searchname', $event->newName), [
+        SecondaryCategories::update(Release::query()->whereKey($release->id)->where('categories_id', $release->categories_id)->where('searchname', $event->newName), [
             'categories_id' => $newCategoryId,
             'iscategorized' => 1,
         ]);
