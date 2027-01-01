@@ -5101,16 +5101,16 @@
         },
         {
             "name": "propaganistas/laravel-disposable-email",
-            "version": "3.0.2",
+            "version": "3.0.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Propaganistas/Laravel-Disposable-Email.git",
-                "reference": "4b19f26967ea1f767b37adf4c16a4019a2f3627c"
+                "reference": "f5d80d3e7a902826478042e26b6876bd6f8763ff"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Propaganistas/Laravel-Disposable-Email/zipball/4b19f26967ea1f767b37adf4c16a4019a2f3627c",
-                "reference": "4b19f26967ea1f767b37adf4c16a4019a2f3627c",
+                "url": "https://api.github.com/repos/Propaganistas/Laravel-Disposable-Email/zipball/f5d80d3e7a902826478042e26b6876bd6f8763ff",
+                "reference": "f5d80d3e7a902826478042e26b6876bd6f8763ff",
                 "shasum": ""
             },
             "require": {
@@ -5166,7 +5166,7 @@
             ],
             "support": {
                 "issues": "https://github.com/Propaganistas/Laravel-Disposable-Email/issues",
-                "source": "https://github.com/Propaganistas/Laravel-Disposable-Email/tree/3.0.2"
+                "source": "https://github.com/Propaganistas/Laravel-Disposable-Email/tree/3.0.3"
             },
             "funding": [
                 {
@@ -5174,8 +5174,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-06T18:57:56+00:00",
-            "published-time": "2026-12-06T18:58:24+00:00"
+            "time": "2027-01-01T04:32:23+00:00",
+            "published-time": "2027-01-01T04:32:28+00:00"
         },
         {
             "name": "psr/cache",
@@ -7038,16 +7038,16 @@
         },
         {
             "name": "spomky-labs/cbor-php",
-            "version": "3.5.1",
+            "version": "3.5.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Spomky-Labs/cbor-php.git",
-                "reference": "0fe47ba58ebba10c7748cdcca0ec69650dc669db"
+                "reference": "803cc0592deae69340e0f1834fc60a5b1252ddc0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Spomky-Labs/cbor-php/zipball/0fe47ba58ebba10c7748cdcca0ec69650dc669db",
-                "reference": "0fe47ba58ebba10c7748cdcca0ec69650dc669db",
+                "url": "https://api.github.com/repos/Spomky-Labs/cbor-php/zipball/803cc0592deae69340e0f1834fc60a5b1252ddc0",
+                "reference": "803cc0592deae69340e0f1834fc60a5b1252ddc0",
                 "shasum": ""
             },
             "require": {
@@ -7093,7 +7093,7 @@
             ],
             "support": {
                 "issues": "https://github.com/Spomky-Labs/cbor-php/issues",
-                "source": "https://github.com/Spomky-Labs/cbor-php/tree/3.5.1"
+                "source": "https://github.com/Spomky-Labs/cbor-php/tree/3.5.2"
             },
             "funding": [
                 {
@@ -7105,8 +7105,8 @@
                     "type": "patreon"
                 }
             ],
-            "time": "2026-12-23T15:14:15+00:00",
-            "published-time": "2026-12-24T22:22:43+00:00"
+            "time": "2026-12-31T16:23:27+00:00",
+            "published-time": "2026-12-31T16:27:47+00:00"
         },
         {
             "name": "spomky-labs/pki-framework",
