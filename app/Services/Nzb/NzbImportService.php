@@ -507,7 +507,8 @@ class NzbImportService
             } else {
                 $normalizedValue = mb_strtolower($value);
                 $matchingCategories = $activeCategories->filter(
-                    static fn (Category $category): bool => mb_strtolower($category->title) === $normalizedValue
+                    // An unqualified "AI" label can refer to any subject. Only trust the numeric XXX ID.
+                    static fn (Category $category): bool => $category->id !== Category::XXX_AI && mb_strtolower($category->title) === $normalizedValue
                 );
             }
 

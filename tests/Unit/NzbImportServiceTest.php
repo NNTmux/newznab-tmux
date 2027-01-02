@@ -263,6 +263,13 @@ final class NzbImportServiceTest extends TestCase
         ));
     }
 
+    public function test_only_numeric_ai_metadata_identifies_the_adult_category(): void
+    {
+        $this->insertCategory(Category::XXX_AI, 'AI', Category::STATUS_ACTIVE);
+        self::assertNull($this->resolveNzbCategory('<meta type="category">ai</meta>'));
+        self::assertSame(Category::XXX_AI, $this->resolveNzbCategory('<meta type="category">6049</meta>'));
+    }
+
     public function test_nzb_category_metadata_rejects_unknown_inactive_disabled_and_ambiguous_values(): void
     {
         $this->insertCategory(2040, 'HD', Category::STATUS_ACTIVE);

@@ -50,7 +50,13 @@ class XxxCategorizer extends AbstractCategorizer
         $name = str_replace('_', ' ', $context->releaseName);
         $javResult = $this->checkJav($context);
 
-        if ($javResult === null && ! $context->hasConfirmedAdultContent() && ! $this->looksLikeXxx($name, $context)) {
+        $adultMatch = $javResult !== null || $context->hasConfirmedAdultContent() || $this->looksLikeXxx($name, $context);
+        if (($context->aiTag || AdultContent::hasAiLabel($name, $context->sourceName))
+            && AdultContent::supportsAiCategory($context, $adultMatch)) {
+            return $this->matched(Category::XXX_AI, 0.95, 'xxx_ai');
+        }
+
+        if (! $adultMatch) {
             return $this->noMatch();
         }
 

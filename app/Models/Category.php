@@ -167,6 +167,8 @@ class Category extends Model
 
     public const int XXX_JAV = 6048;
 
+    public const int XXX_AI = 6049;
+
     public const int XXX_PACK = 6050;
 
     public const int XXX_IMAGESET = 6060;
@@ -326,7 +328,7 @@ class Category extends Model
     public static function getCategorySearch(array $cat = [], ?string $searchType = null, mixed $builder = false): string|array|null
     {
         // Generate a cache key based on the input parameters
-        $cacheKey = 'cat_search_v3_'.md5(serialize($cat).(string) ($searchType ?? '').($builder ? '1' : '0'));
+        $cacheKey = 'cat_search_v4_'.md5(serialize($cat).(string) ($searchType ?? '').($builder ? '1' : '0'));
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
             return $cached;
@@ -546,7 +548,7 @@ class Category extends Model
     }
 
     /**
-     * @param  array<string, mixed>  $excludedCats
+     * @param  array<int, int|string>  $excludedCats
      * @return array<string, mixed>
      */
     public static function getForMenu(array $excludedCats = []): array

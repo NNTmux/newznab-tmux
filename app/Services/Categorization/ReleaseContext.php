@@ -40,6 +40,8 @@ class ReleaseContext
         public readonly ?string $contentExtension = null,
         public readonly string $sourceName = '',
         public readonly bool $animeGroupPrefix = false,
+        public readonly bool $aiTag = false,
+        public readonly bool $knownAdult = false,
     ) {}
 
     public function hasSportSourceTag(): bool

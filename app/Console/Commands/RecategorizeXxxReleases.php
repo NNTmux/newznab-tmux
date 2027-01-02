@@ -8,6 +8,7 @@ use App\Facades\Search;
 use App\Models\Category;
 use App\Models\Release;
 use App\Models\User;
+use App\Services\Categorization\AdultContent;
 use App\Services\Categorization\CategorizationService;
 use App\Services\Categorization\SecondaryCategories;
 use App\Services\Releases\ReleaseBrowseService;
@@ -29,6 +30,7 @@ class RecategorizeXxxReleases extends Command
         Category::XXX_VR,
         Category::XXX_ONLYFANS,
         Category::XXX_JAV,
+        Category::XXX_AI,
         Category::XXX_PACK,
         Category::XXX_IMAGESET,
         Category::XXX_DVD,
@@ -36,7 +38,8 @@ class RecategorizeXxxReleases extends Command
     ];
 
     protected $signature = 'releases:recategorize-xxx
-                            {--apply : Save the new categories and remove the retired XXX categories (otherwise preview only)}
+                            {--ai-only : Only move labelled XXX releases to AI, without cleaning up retired categories}
+                            {--apply : Save changes and, for a full re-sort, remove retired XXX categories (otherwise preview only)}
                             {--limit= : Stop after inspecting this many releases}
                             {--details : List every release that would change}';
 
@@ -48,7 +51,8 @@ class RecategorizeXxxReleases extends Command
             ->where('root_categories_id', Category::XXX_ROOT)
             ->pluck('title', 'id');
 
-        $missing = array_diff(self::TARGET_CATEGORIES, $categories->keys()->all());
+        $aiOnly = (bool) $this->option('ai-only');
+        $missing = array_diff($aiOnly ? [Category::XXX_AI] : self::TARGET_CATEGORIES, $categories->keys()->all());
         if ($missing !== []) {
             $this->error(sprintf('XXX categories missing: %s. Run php artisan migrate first. No releases were changed.', implode(', ', $missing)));
 
@@ -67,10 +71,16 @@ class RecategorizeXxxReleases extends Command
         }
 
         Release::query()
-            ->select(['id', 'searchname', 'categories_id', 'groups_id', 'fromname'])
+            ->select(['id', 'name', 'searchname', 'categories_id', 'groups_id', 'fromname'])
             ->whereBetween('categories_id', [Category::XXX_ROOT, Category::XXX_OTHER])
+            ->when($aiOnly, static function ($query): void {
+                $query->where('categories_id', '!=', Category::XXX_AI)
+                    ->where(static function ($candidate): void {
+                        $candidate->whereLike('searchname', '%ai%')->orWhereLike('name', '%ai%');
+                    });
+            })
             ->chunkById(500, function (Collection $releases) use (
-                $categorizationService, $categories, $apply, $details, $limit,
+                $categorizationService, $categories, $apply, $details, $limit, $aiOnly,
                 &$inspected, &$changes, &$updated, &$refreshRequested, &$skipped, &$failed, &$moves
             ): bool {
                 foreach ($releases as $release) {
@@ -82,14 +92,20 @@ class RecategorizeXxxReleases extends Command
                     $current = (int) $release->categories_id;
 
                     try {
+                        if ($aiOnly && ! AdultContent::hasAiLabel($release->searchname, (string) $release->name)) {
+                            continue;
+                        }
+
                         $result = $categorizationService->determineCategory(
                             $release->groups_id,
                             $release->searchname,
                             $release->fromname ?? '',
+                            sourceName: (string) $release->name,
+                            knownAdult: true,
                         );
                         $target = $this->targetCategory($current, (int) $result['categories_id']);
 
-                        if ($target === $current) {
+                        if ($target === $current || ($aiOnly && $target !== Category::XXX_AI)) {
                             continue;
                         }
 
@@ -157,7 +173,9 @@ class RecategorizeXxxReleases extends Command
         }
 
         $this->info(sprintf('Database categories updated: %d; Search refreshes requested: %d.', $updated, $refreshRequested));
-        $this->removeRetiredCategories($categories->all());
+        if (! $aiOnly) {
+            $this->removeRetiredCategories($categories->all());
+        }
 
         return $failed > 0 ? self::FAILURE : self::SUCCESS;
     }
@@ -183,9 +201,10 @@ class RecategorizeXxxReleases extends Command
     private function updateCategory(Release $release, int $target): bool
     {
         return DB::transaction(function () use ($release, $target): bool {
-            $current = Release::query()->lockForUpdate()->find($release->id, ['searchname', 'categories_id']);
+            $current = Release::query()->lockForUpdate()->find($release->id, ['name', 'searchname', 'categories_id', 'groups_id']);
 
             if ($current === null || $current->searchname !== $release->searchname ||
+                $current->name !== $release->name || $current->groups_id !== $release->groups_id ||
                 $current->categories_id !== $release->categories_id) {
                 return false;
             }

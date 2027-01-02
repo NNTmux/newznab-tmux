@@ -64,6 +64,40 @@ final class AdultContent
 
     public const string IMAGE_SET = '/\b(?:(?:image|picture|photo)[ ._-]?sets?|ABPEA|JPE?Gs?|wallpapers?)\b/i';
 
+    private const string AI_TAG = '(?:\[\s*AI\s*\]|\(\s*AI\s*\))';
+
+    /** Bare Ai is also a performer's name. Match generation labels, not subtitles or upscaling. */
+    public static function hasAiLabel(string $name, string $subject = ''): bool
+    {
+        return ($subject !== '' && self::hasAiTag($subject))
+            || (stripos($name, 'ai') !== false && preg_match('/'.self::AI_TAG
+                .'|(?<![\pL\pN])AI(?:[ ._-]*(?:Generated|Porn)|[ ._-]+Futa)(?![\pL\pN])'
+                .'|^\s*AI[ ._-]+Drama(?![\pL\pN])/iu', $name) === 1);
+    }
+
+    /** The title extractor can discard a leading tag before the XXX pipe runs. */
+    public static function hasAiTag(string $subject): bool
+    {
+        return preg_match('/^\s*'.self::AI_TAG.'/i', $subject) === 1;
+    }
+
+    public static function supportsAiCategory(ReleaseContext $context, bool $adultMatch): bool
+    {
+        if (self::hasNonVideoEvidence($context) || $context->hasSportSourceTag()) {
+            return false;
+        }
+
+        if ($adultMatch || $context->knownAdult) {
+            return true;
+        }
+
+        // Most labelled clips have only an adult group and a video height as supporting evidence.
+        return $context->isAdultGroup() && ! $context->hasEpisodeToken() && ! self::hasMainstreamStructure($context)
+            && (self::videoCategory($context->releaseName) !== null
+                || preg_match(self::VIDEO_MARKERS, $context->releaseName)
+                || preg_match('/\b(?:photos?|pictures?|images?|pics?)\b/i', $context->releaseName));
+    }
+
     public static function hasExplicitMarker(string $name): bool
     {
         $name = str_replace('_', ' ', $name);

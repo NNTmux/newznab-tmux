@@ -577,6 +577,16 @@ class CategoriesTableSeeder extends Seeder
                 'minsizetoformrelease' => 0,
                 'maxsizetoformrelease' => 0,
             ],
+            6049 => [
+                'id' => 6049,
+                'title' => 'AI',
+                'root_categories_id' => 6000,
+                'status' => 1,
+                'description' => 'AI-generated adult content',
+                'disablepreview' => 0,
+                'minsizetoformrelease' => 0,
+                'maxsizetoformrelease' => 0,
+            ],
             60 => [
                 'id' => 6050,
                 'title' => 'Pack',

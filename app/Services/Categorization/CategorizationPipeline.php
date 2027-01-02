@@ -85,8 +85,9 @@ class CategorizationPipeline
         bool $debug = false,
         ?string $sourceName = null,
         ?string $contentFileName = null,
+        bool $knownAdult = false,
     ): array {
-        return $this->evaluate($groupId, $releaseName, $poster, $debug, $sourceName, $contentFileName)->toArray();
+        return $this->evaluate($groupId, $releaseName, $poster, $debug, $sourceName, $contentFileName, knownAdult: $knownAdult)->toArray();
     }
 
     /** Keep the normalized context available for import decisions without enabling debug output. */
@@ -98,6 +99,7 @@ class CategorizationPipeline
         ?string $sourceName = null,
         ?string $contentFileName = null,
         ?string $groupName = null,
+        bool $knownAdult = false,
     ): CategorizationPassable {
         $split = $this->nzbSplitUnwrapper->parse($releaseName);
         if ($split !== null) {
@@ -120,6 +122,7 @@ class CategorizationPipeline
 
         // The extractor strips leading bracketed tags, including fansub groups.
         $animeGroupPrefix = ReleaseContext::startsWithAnimeGroup($releaseName);
+        $aiTag = AdultContent::hasAiTag($releaseName);
 
         // Normalizing dots to spaces would erase the explicit OF. site prefix.
         if (! (new ReleaseContext($releaseName, $groupId))->hasOnlyFansMarker()) {
@@ -139,6 +142,8 @@ class CategorizationPipeline
             contentExtension: $contentExtension,
             sourceName: $sourceName ?? '',
             animeGroupPrefix: $animeGroupPrefix,
+            aiTag: $aiTag,
+            knownAdult: $knownAdult,
         );
 
         $passable = new CategorizationPassable($context, $debug);

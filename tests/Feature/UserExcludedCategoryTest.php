@@ -75,6 +75,20 @@ final class UserExcludedCategoryTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_ai_respects_adult_permissions_and_individual_exclusions(): void
+    {
+        DB::table('root_categories')->insert(['id' => Category::XXX_ROOT, 'title' => 'XXX']);
+        DB::table('categories')->insert(['id' => Category::XXX_AI, 'title' => 'AI', 'root_categories_id' => Category::XXX_ROOT]);
+        $id = $this->user->id;
+        self::assertNotContains(Category::XXX_AI, User::getCachedCategoryExclusionById($id));
+        $this->user->syncExcludedCategories([Category::XXX_AI]);
+        self::assertContains(Category::XXX_AI, User::getCachedCategoryExclusionById($id));
+        $this->user->syncExcludedCategories([]);
+        $this->user->revokePermissionTo('view adult');
+        Cache::put('user_category_exclusions_v2_'.$id, [], 300);
+        self::assertContains(Category::XXX_AI, User::getCachedCategoryExclusionById($id));
+    }
+
     public function test_profile_preferences_save_with_all_password_fields_blank(): void
     {
         DB::statement('ALTER TABLE users ADD COLUMN style TEXT');

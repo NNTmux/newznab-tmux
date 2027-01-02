@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Listeners;
 
 use App\Events\ReleaseNameFixed;
+use App\Models\Category;
 use App\Models\Release;
 use App\Services\Categorization\CategorizationService;
 use App\Services\Categorization\MiscReview;
@@ -38,6 +39,7 @@ class RecategorizeReleaseAfterNameFix
             $event->newName,
             (string) ($release->fromname ?? $event->poster),
             sourceName: (string) ($release->name ?? ''),
+            knownAdult: $release->categories_id >= Category::XXX_ROOT && $release->categories_id <= Category::XXX_OTHER,
         );
 
         $newCategoryId = (int) ($result['categories_id'] ?? $release->categories_id);

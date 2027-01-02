@@ -43,13 +43,24 @@ class CategorizationService
         bool $debug = false,
         ?string $sourceName = null,
         ?string $contentFileName = null,
+        bool $knownAdult = false,
     ): array {
-        return $this->pipeline->categorize($groupId, $releaseName, $poster, $debug, $sourceName, $contentFileName);
+        return $this->pipeline->categorize($groupId, $releaseName, $poster, $debug, $sourceName, $contentFileName, $knownAdult);
     }
 
     /** Only explicit contradictions can displace a valid NZB category. */
     public function determineImportedCategory(?int $supplied, int|string $groupId, string $name, ?string $poster, string $subject): int
     {
+        if ($supplied !== null && $supplied >= Category::XXX_ROOT && $supplied <= Category::XXX_OTHER) {
+            if ($supplied === Category::XXX_AI || ! AdultContent::hasAiLabel($name, $subject)) {
+                return $supplied;
+            }
+
+            $result = $this->pipeline->evaluate($groupId, $name, $poster, sourceName: $subject, knownAdult: true);
+
+            return $result->bestResult->categoryId === Category::XXX_AI ? Category::XXX_AI : $supplied;
+        }
+
         $misc = in_array($supplied, [Category::OTHER_MISC, Category::OTHER_HASHED], true);
         if ($supplied !== null && ! $misc && ! SecondaryCategories::eligible($supplied)) {
             return $supplied;

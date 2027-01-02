@@ -66,7 +66,8 @@ class MiscSafetyNetPipe extends AbstractCategorizationPipe
         // A short product code and quality alone cannot identify a movie or TV show.
         $markers = $passable->miscAnalysis['markers'] ?? [];
         if (in_array('numbered_video', $markers, true) && ! in_array('year', $markers, true)) {
-            return $passable->bestResult->isSuccessful() && $passable->bestResult->categoryId !== Category::XXX_JAV;
+            return $passable->bestResult->isSuccessful()
+                && ! in_array($passable->bestResult->categoryId, [Category::XXX_JAV, Category::XXX_AI], true);
         }
 
         return ($passable->miscAnalysis['lowSignal'] ?? false) === true

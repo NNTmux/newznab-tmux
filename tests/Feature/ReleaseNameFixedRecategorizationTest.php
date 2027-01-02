@@ -96,6 +96,19 @@ class ReleaseNameFixedRecategorizationTest extends TestCase
         $this->assertDatabaseCount('release_categories', 0);
     }
 
+    public function test_renaming_an_adult_release_can_reveal_an_ai_label_in_a_general_group(): void
+    {
+        Search::shouldReceive('updateRelease')->twice();
+        $group = UsenetGroup::query()->create(['name' => 'alt.binaries.misc', 'active' => 1, 'backfill' => 0]);
+        $release = Release::factory()->create([
+            'name' => 'Clip.1080p', 'searchname' => 'Clip.1080p',
+            'categories_id' => Category::XXX_HD, 'groups_id' => $group->id, 'iscategorized' => 1,
+        ]);
+        app(ReleaseUpdateService::class)->applyRename(ReleaseIdentity::fromRelease($release->fresh()), 'Clip.AI.Generated.1080p', recategorize: true);
+        $this->assertDatabaseHas('releases', ['id' => $release->getKey(), 'categories_id' => Category::XXX_AI]);
+        $this->assertDatabaseCount('release_categories', 0);
+    }
+
     public function test_renaming_hashed_release_recategorizes_it_synchronously(): void
     {
         Search::shouldReceive('updateRelease')->twice();

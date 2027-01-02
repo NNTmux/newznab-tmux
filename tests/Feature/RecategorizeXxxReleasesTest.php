@@ -35,6 +35,7 @@ class RecategorizeXxxReleasesTest extends TestCase
             ['id' => Category::XXX_VR, 'root_categories_id' => Category::XXX_ROOT, 'title' => 'VR'],
             ['id' => Category::XXX_ONLYFANS, 'root_categories_id' => Category::XXX_ROOT, 'title' => 'OnlyFans'],
             ['id' => Category::XXX_JAV, 'root_categories_id' => Category::XXX_ROOT, 'title' => 'JAV'],
+            ['id' => Category::XXX_AI, 'root_categories_id' => Category::XXX_ROOT, 'title' => 'AI'],
             ['id' => Category::XXX_PACK, 'root_categories_id' => Category::XXX_ROOT, 'title' => 'Pack'],
             ['id' => Category::XXX_IMAGESET, 'root_categories_id' => Category::XXX_ROOT, 'title' => 'ImgSet'],
             ['id' => Category::XXX_DVD, 'root_categories_id' => Category::XXX_ROOT, 'title' => 'DVD'],
@@ -74,6 +75,49 @@ class RecategorizeXxxReleasesTest extends TestCase
             $table->string('regex');
             $table->integer('categories_id');
         });
+    }
+
+    public function test_ai_only_previews_then_moves_only_labelled_releases_without_cleanup(): void
+    {
+        $id = $this->insertRelease('Clip.AI.Generated.1080p', Category::XXX_HD);
+        $tagged = $this->insertRelease('Studio.Example.1080p', Category::XXX_JAV);
+        DB::table('releases')->where('id', $tagged)->update(['name' => '[AI] Studio.Example.1080p']);
+        $ambiguous = $this->insertRelease('XXX.Ai.Misaki.1080p', Category::XXX_PACK);
+        $outside = $this->insertRelease('Movie.AI.Generated.1080p', Category::MOVIE_HD);
+        $this->insertRelease('Clip.AI.Generated.720p', Category::XXX_AI);
+        $this->insertRelease('XXX.Unrelated.720p', Category::XXX_OTHER);
+        DB::table('usenet_groups')->update(['name' => 'alt.binaries.misc']);
+        DB::table('user_excluded_categories')->insert(['users_id' => 1, 'categories_id' => 6041]);
+        $version = Cache::get('releases:cache_version', 1);
+        Search::shouldReceive('updateRelease')->once()->with($id);
+        Search::shouldReceive('updateRelease')->once()->with($tagged);
+
+        $this->artisan('releases:recategorize-xxx', ['--ai-only' => true, '--details' => true, '--limit' => 1])
+            ->expectsOutput("#{$id} Clip.AI.Generated.1080p: XXX > HD (6040) -> XXX > AI (6049)")
+            ->expectsOutput('Would update: 1. No releases were changed.')->assertSuccessful();
+        $this->assertDatabaseHas('releases', ['id' => $id, 'categories_id' => Category::XXX_HD]);
+        self::assertSame($version, Cache::get('releases:cache_version', 1));
+
+        $options = ['--ai-only' => true, '--apply' => true];
+        $this->artisan('releases:recategorize-xxx', $options)
+            ->expectsOutput('Inspected: 3; Changes: 2; Skipped: 0; Failed: 0.')
+            ->expectsOutput('Database categories updated: 2; Search refreshes requested: 2.')->assertSuccessful();
+        $this->artisan('releases:recategorize-xxx', $options)
+            ->expectsOutput('Database categories updated: 0; Search refreshes requested: 0.')->assertSuccessful();
+        self::assertSame($version + 1, Cache::get('releases:cache_version', 1));
+        foreach ([$id => Category::XXX_AI, $tagged => Category::XXX_AI, $ambiguous => Category::XXX_PACK, $outside => Category::MOVIE_HD] as $release => $category) {
+            $this->assertDatabaseHas('releases', ['id' => $release, 'categories_id' => $category]);
+        }
+        $this->assertDatabaseHas('categories', ['id' => 6041]);
+        $this->assertDatabaseCount('user_excluded_categories', 1);
+    }
+
+    public function test_full_sort_also_targets_ai(): void
+    {
+        $id = $this->insertRelease('AI.Drama.Episode.Title.720p', Category::XXX_HD);
+        Search::shouldReceive('updateRelease')->once()->with($id);
+        $this->artisan('releases:recategorize-xxx', ['--apply' => true])->assertSuccessful();
+        $this->assertDatabaseHas('releases', ['id' => $id, 'categories_id' => Category::XXX_AI]);
     }
 
     public function test_preview_reports_changes_without_writing(): void
